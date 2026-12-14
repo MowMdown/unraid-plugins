@@ -1,0 +1,197 @@
+Menu="Buttons:199"
+Link="nav-user"
+---
+<style>
+/* Unraid task window: wrap long lines (paths) instead of scrolling sideways. */
+pre#swaltext{white-space:pre-wrap;word-break:break-all}
+tr.sb-hist td{opacity:.5;font-style:italic;white-space:nowrap}
+tr.sb-hist td.sb-hact{opacity:1;font-style:normal}
+tr.sb-hist a{cursor:pointer}
+/* Popup as wide as its widest row (never wider than the screen). */
+.sweet-alert.sb-wide{width:max-content!important;min-width:min(600px,95vw);max-width:95vw!important;left:50%!important;top:50%!important;margin:0!important;transform:translate(-50%,-50%)}
+.sb-scroll{max-height:55vh;overflow:auto;margin-top:10px}
+.sb-vtable td.sb-acts a{margin:0 7px;font-size:1.4rem}
+.sb-vtable{width:100%;font-size:1.2rem;text-align:left;border-collapse:collapse}
+.sb-vtable td{padding:6px 8px;white-space:nowrap}
+.sb-vtable thead td{font-weight:bold;text-transform:uppercase;font-size:1.1rem;opacity:.8}
+.sb-vtable tbody tr:nth-child(odd){background:rgba(128,128,128,.08)}
+.sb-vtable a{cursor:pointer;margin-right:10px;white-space:nowrap}
+</style>
+<script>
+// File browser additions:
+// - icons for zfs datasets, btrfs subvolumes and snapshots
+// - Action menu: Restore (versions popup), History (files: versions as rows
+//   under the file), View snapshots (datasets/subvolumes)
+// - deleted files and folders still in a snapshot as gray history rows
+$(function(){
+  if (!/\/Browse$/.test(location.pathname)) return;
+  var dir = new URLSearchParams(location.search).get('dir') || '';
+  if (!/^\/mnt\//.test(dir) || /^\/mnt\/user0?(\/|$)/.test(dir)) return;
+  var pool = '', url = '/plugins/snapshot-browser/include/actions.php';
+  var icons = {dataset:['database','ZFS dataset'], subvolume:['database','Btrfs subvolume'], snapshot:['camera','Snapshot'],
+    store:['database','Btrfs subvolume']};
+  function esc(s){ return $('<div>').text(s).html(); }
+  function size(b){ if (b === null) return ''; var u=['B','KB','MB','GB','TB'], i=0; while (b >= 1000 && i < 4) { b /= 1000; i++; } return (i ? b.toFixed(1) : b)+' '+u[i]; }
+  // Short date for table rows: 2026-12-13 20:30
+  function stamp(t){ var d = new Date(t*1000), z = function(n){ return (n < 10 ? '0' : '')+n; };
+    return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes()); }
+  function browse(p){ return '<a href="/Main/Browse?dir='+encodeURIComponent(p)+'" title="Browse"><i class="fa fa-folder-open-o"></i></a>'; }
+  function when(t){ return new Date(t*1000).toLocaleString(); }
+  function post(args, done){
+    $.extend(args, {pool:pool, csrf_token:csrf_token});
+    if (!args.pool) delete args.pool;
+    $.post(url, args, function(r){ if (r && r.error) swal({title:'Error', text:r.error, type:'error'}); else done(r); }, 'json')
+      .fail(function(x){ swal({title:'Error', text:x.responseText || 'Request failed', type:'error'}); });
+  }
+
+  function versions(path){
+    post({cmd:'versions', path:path}, function(r){
+      // Laid out like the Subvolumes tab: one row per snapshot, Browse first.
+      var name = path.split('/').pop(), gone = !r.current, rows = r.versions.map(function(v){
+        var where = v.type == 'd' ? v.path : v.path.replace(/\/[^\/]*$/, '');
+        // Icon buttons, labeled on hover, so the row fits.
+        var acts = browse(where) +
+          (v.type == 'f' ? '<a class="sb-vact" data-a="download" title="Download"><i class="fa fa-download"></i></a>' : '') +
+          (gone ? '<a class="sb-vact" data-a="replace" title="Restore"><i class="fa fa-history"></i></a>'
+            : '<a class="sb-vact" data-a="copy" title="Restore a copy next to it"><i class="fa fa-history"></i></a>' +
+              (v.same ? '' : '<a class="sb-vact" data-a="replace" title="Replace current"><i class="fa fa-undo"></i></a>'));
+        return '<tr data-snap="'+esc(v.snap)+'"><td><i class="fa fa-camera"></i> '+esc(v.snap)+'</td><td>'+stamp(v.created)+'</td>'+
+          '<td>'+(v.type == 'd' ? '&lt;folder&gt;' : size(v.size))+'</td><td>'+stamp(v.mtime)+(v.same ? ' <i class="fa fa-check" title="Same as now"></i>' : '')+'</td><td class="sb-acts">'+acts+'</td></tr>';
+      });
+      var head = '<thead><tr><td>Snapshot</td><td>Created</td><td>Size</td><td>Modified</td><td>Actions</td></tr></thead>';
+      var cur = r.current ? 'Now: '+(r.current.size !== null ? size(r.current.size)+', ' : '')+'modified '+when(r.current.mtime) : 'Deleted. In history:';
+      swal({title:esc(name), html:true, confirmButtonText:'Close', customClass:'sb-wide',
+        text: esc(cur) + (rows.length ? '<div class="sb-scroll"><table class="sb-vtable" data-path="'+esc(path)+'">'+head+'<tbody>'+rows.join('')+'</tbody></table></div>' : '<p>Not in any snapshot.</p>')});
+    });
+  }
+
+  $(document).on('click', '.sb-hist-restore', function(){ versions($(this).attr('data-path')); });
+  $(document).on('click', '.sb-vact', function(){
+    var tr = $(this).closest('tr'), a = $(this).data('a'), snap = tr.attr('data-snap'), path = tr.attr('data-path') || $(this).closest('table').attr('data-path');
+    if (a == 'download') {
+      var f = $('<form method="POST" style="display:none">').attr('action', url);
+      $.each({cmd:'download', pool:pool, path:path, snap:snap, csrf_token:csrf_token}, function(k, v){ f.append($('<input type="hidden">').attr({name:k, value:v})); });
+      f.appendTo('body').submit().remove();
+      return;
+    }
+    var name = esc(path.split('/').pop());
+    var text = a == 'copy' ? 'Copies it next to the original as <b>'+name+'.restore_'+esc(snap)+'</b>.'
+      : 'Puts <b>'+name+'</b> back as it was in <b>'+esc(snap)+'</b>, replacing what is there now.';
+    setTimeout(function(){
+      swal({title:a == 'copy' ? 'Restore a copy?' : 'Replace current?', text:text, type:a == 'copy' ? 'info' : 'warning', html:true,
+        showCancelButton:true, confirmButtonText:a == 'copy' ? 'Restore' : 'Replace', closeOnConfirm:false, showLoaderOnConfirm:true}, function(){
+        // The server checks it, then the work runs as an Unraid task.
+        post({cmd:'restore', path:path, snap:snap, mode:a}, function(r){
+          swal.close();
+          openPlugin(r.task, 'Restore '+path.split('/').pop()+' from '+snap, '', window.sbRestored ? 'sbRestored' : 'loadList');
+        });
+      });
+    }, 100);
+  });
+
+  // The server finds which pool or disk holds this folder.
+  $.post(url, {cmd:'marks', path:dir, csrf_token:csrf_token}, function(r){
+    if (!r || !r.marks) return;
+    pool = r.pool;
+    var inHist = function(p){ return r.snapped.some(function(h){ return p.indexOf(h + '/') === 0; }); };
+    // History: deleted entries still in a snapshot, as gray italic rows at the bottom.
+    var hist = null, gone = false, here = dir.replace(/\/+$/, '');
+    if (r.snapped.some(function(h){ return here == h || here.indexOf(h + '/') === 0; }))
+      post({cmd:'history', path:here}, function(g){ hist = g.entries; gone = g.gone; mark(); });
+    // After a restore: fetch history again, then reload the list.
+    window.sbRestored = function(){
+      post({cmd:'history', path:here}, function(g){ hist = g.entries; $('tbody.sb-hist').remove(); if (typeof loadList == 'function') loadList(); else mark(); });
+    };
+    var addHistory = function(){
+      var table = $('table.indexer');
+      if (!hist || !hist.length || !table.find('thead').length || table.find('tbody.sb-hist').length) return;
+      var rows = hist.map(function(g){
+        var p = here + '/' + g.name;
+        var name = g.type == 'd' ? '<a href="/Main/Browse?dir='+encodeURIComponent(p)+'">'+esc(g.name)+'</a>' : esc(g.name);
+        return '<tr class="sb-hist" title="Deleted; in history (snapshot '+esc(g.snap)+')"><td></td><td><i class="fa fa-'+(g.type == 'd' ? 'folder-o' : 'file-o')+'"></i></td>'+
+          '<td>'+name+' <small>(history: '+esc(g.snap)+')</small></td><td></td><td></td><td>'+(g.type == 'd' ? '&lt;folder&gt;' : size(g.size))+
+          '</td><td>'+stamp(g.mtime)+'</td><td></td><td class="sb-hact"><a class="sb-hist-restore" data-path="'+esc(p)+'" title="Restore"><i class="fa fa-history"></i></a></td></tr>';
+      });
+      if (gone) {
+        // A folder that only exists in history: drop Unraid's "Invalid path" row, add a parent link.
+        table.find('tbody').not('.sb-hist').remove();
+        var up = here.replace(/\/[^\/]*$/, '');
+        rows.unshift('<tr><td></td><td><i class="fa fa-folder-open-o"></i></td><td><a href="/Main/Browse?dir='+encodeURIComponent(up)+'">Parent Directory</a> <small>(this folder is only in history)</small></td><td colspan="6"></td></tr>');
+      }
+      var tb = $('<tbody class="sb-hist tablesorter-infoOnly">').html(rows.join(''));
+      var tf = table.find('tfoot');
+      if (tf.length) tf.before(tb); else table.append(tb);
+    };
+    var mark = function(){
+      addHistory();
+      placeShown();
+      $('a[id^="name_"]').each(function(){
+        var p = new URLSearchParams(this.search).get('dir'), k = p && r.marks[p.replace(/\/+$/, '')];
+        if (!k) return;
+        $(this).closest('tr').find('i.fa-folder-o').removeClass('fa-folder-o').addClass('fa-'+icons[k][0])
+          .attr('title', icons[k][1]);
+      });
+    };
+    // Hook Unraid's row Action menu (it builds each menu with context.attach)
+    // and add our items before its divider.
+    if (window.context && context.attach) {
+      var attach = context.attach;
+      context.attach = function(sel, opts){
+        var row = $(sel).closest('tr').find('i[id^="row_"]'), p = (row.attr('data') || '').replace(/\/+$/, '');
+        if (p && opts.some(function(o){ return o.header; })) {
+          var add = function(text, icon, fn){
+            var i = opts.findIndex(function(o){ return o.divider; });
+            opts.splice(i < 0 ? opts.length : i, 0, {text:text, icon:icon, action:function(e){ e.preventDefault(); fn(p); }});
+          };
+          var live = inHist(p) && !/\/\.(zfs|snapshots)(\/|$)/.test(p), k = r.marks[p];
+          if (live) add('Restore', 'fa-history', versions);
+          if (live && row.attr('type') == 'f') add((p in shown) ? 'Hide history' : 'History', 'fa-clock-o', toggleHistory);
+          if (k == 'dataset' || k == 'subvolume') add('View snapshots', 'fa-camera', snapshots);
+        }
+        return attach.apply(this, arguments);
+      };
+    }
+    // History of a file: every snapshot version as gray rows right
+    // under it. Toggled from the Action menu.
+    var shown = {};
+    // One row per snapshot holding the file, newest first.
+    var versionRows = function(p, r2){
+      var rows = r2.versions;
+      if (!rows.length) return '<tr class="sb-hist" data-for="'+esc(p)+'"><td></td><td></td><td style="padding-left:28px">not in any snapshot</td><td colspan="6"></td></tr>';
+      return rows.map(function(v){
+        var acts = '<a class="sb-vact" data-a="download" title="Download"><i class="fa fa-download"></i></a> '+
+          '<a class="sb-vact" data-a="copy" title="Restore a copy next to it"><i class="fa fa-history"></i></a>'+
+          (v.same ? '' : ' <a class="sb-vact" data-a="replace" title="Replace current"><i class="fa fa-undo"></i></a>');
+        return '<tr class="sb-hist" data-for="'+esc(p)+'" data-path="'+esc(p)+'" data-snap="'+esc(v.snap)+'" title="Version in snapshot '+esc(v.snap)+'"><td></td><td><i class="fa fa-camera"></i></td>'+
+          '<td style="padding-left:28px">'+esc(p.split('/').pop())+' <small>(history: '+esc(v.snap)+')</small>'+(v.same ? ' <i class="fa fa-check" title="Same as now"></i>' : '')+'</td><td></td><td></td><td>'+size(v.size)+
+          '</td><td>'+stamp(v.mtime)+'</td><td></td><td class="sb-hact">'+acts+'</td></tr>';
+      }).join('');
+    };
+    var placeShown = function(){
+      $.each(shown, function(p, list){
+        if (!list || $('tr[data-for]').filter(function(){ return this.getAttribute('data-for') == p; }).length) return;
+        var row = $('i[id^="row_"]').filter(function(){ return ($(this).attr('data') || '').replace(/\/+$/, '') == p; }).closest('tr');
+        if (row.length) row.after(versionRows(p, list));
+      });
+    };
+    var toggleHistory = function(p){
+      if (p in shown) { delete shown[p]; $('tr[data-for]').filter(function(){ return this.getAttribute('data-for') == p; }).remove(); return; }
+      shown[p] = null;
+      post({cmd:'versions', path:p}, function(v){ if (!(p in shown)) return; shown[p] = v; placeShown(); });
+    };
+    // Snapshots of a dataset/subvolume, newest first, each opening in the file browser.
+    var snapshots = function(p){
+      var list = (r.snaps[p] || []).slice().reverse();
+      var rows = list.map(function(x){
+        return '<tr><td><i class="fa fa-camera"></i> '+esc(x.name)+'</td><td>'+stamp(x.created)+'</td><td>'+(x.used === null ? '—' : size(x.used))+'</td><td class="sb-acts">'+browse(x.path)+'</td></tr>';
+      });
+      var head = '<thead><tr><td>Snapshot</td><td>Created</td><td>Used</td><td>Actions</td></tr></thead>';
+      swal({title:esc(p.split('/').pop())+' snapshots', html:true, confirmButtonText:'Close', customClass:'sb-wide',
+        text: rows.length ? '<div class="sb-scroll"><table class="sb-vtable">'+head+'<tbody>'+rows.join('')+'</tbody></table></div>' : 'No snapshots.'});
+    };
+    var t = null;
+    new MutationObserver(function(){ clearTimeout(t); t = setTimeout(mark, 50); }).observe(document.body, {childList:true, subtree:true});
+    mark();
+  }, 'json');
+});
+</script>

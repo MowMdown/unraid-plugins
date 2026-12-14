@@ -1,0 +1,17 @@
+#!/usr/bin/php -q
+<?php
+// Unraid task: snapshot-browser-task <base64url JSON> nchan
+// Runs a restore or replicate started by openPlugin(); actions.php checks
+// everything again before it touches anything.
+define('SNAPSHOT_BROWSER_TASK', 1);
+$docroot = '/usr/local/emhttp';
+require_once "$docroot/webGui/include/publish.php";
+$a = json_decode(base64_decode(strtr($argv[1] ?? '', '-_', '+/')), true);
+if (!is_array($a) || !in_array($a['cmd'] ?? '', ['restore', 'replicate'], true)) {
+  publish('plugins', "Error: bad arguments\n", 1, false);
+  publish('plugins', '_ERROR_', 1, false);
+  publish('plugins', '_DONE_', 1, false);
+  exit(1);
+}
+$_POST = array_intersect_key($a, array_flip(['cmd', 'pool', 'path', 'snap', 'mode', 'rel', 'target']));
+include "$docroot/plugins/snapshot-browser/include/actions.php";

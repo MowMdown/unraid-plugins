@@ -1,0 +1,70 @@
+#!/bin/bash
+# replicate <zfs|btrfs> <source pool> <relative name> <target pool>
+# Snapshots the source and sends it to the same name on the target pool,
+# incrementally from the newest snapshot both sides share.
+#   zfs:   pool/rel@repl_<time>  ->  target/rel (unmounted, read-only)
+#   btrfs: pool/.snapshots/rel/repl_<time>  ->  target/.snapshots/rel/
+set -uo pipefail
+fs=$1 spool=$2 rel=$3 tpool=$4
+# Output goes to the Unraid task window (actions.php streams it).
+
+ts=$(date +%Y-%m-%d_%H-%M-%S)
+say() { echo "$*"; }
+fail() {
+    say "FAILED: $*"
+    logger -t snapshot-browser "replicate $spool/$rel to $tpool failed: $*"
+    exit 1
+}
+
+say "Replicating $spool/$rel to $tpool ($fs)"
+
+if [ "$fs" = zfs ]; then
+    src="$spool/$rel" dst="$tpool/$rel" snap="$spool/$rel@repl_$ts"
+    zfs snapshot "$snap" || fail "snapshot $snap"
+    if zfs list -H -o name "$dst" >/dev/null 2>&1; then
+        declare -A have
+        while read -r g; do have[$g]=1; done < <(zfs list -H -p -o guid -t snapshot -d 1 "$dst")
+        base=""
+        while read -r n g; do [ -n "${have[$g]:-}" ] && base=$n; done \
+            < <(zfs list -H -p -o name,guid -t snapshot -d 1 -s createtxg "$src")
+        [ -n "$base" ] || fail "$dst exists but shares no snapshot with $src"
+        say "Incremental from ${base#*@}"
+        zfs send -i "$base" "$snap" | zfs recv -u "$dst" || fail "send/recv"
+    else
+        parent=${dst%/*}
+        if [ "$parent" != "$tpool" ] && ! zfs list -H "$parent" >/dev/null 2>&1; then
+            zfs create -p "$parent" || fail "create $parent"
+        fi
+        say "Full send"
+        zfs send "$snap" | zfs recv -u -o canmount=noauto -o readonly=on "$dst" || fail "send/recv"
+    fi
+else
+    for p in "$spool" "$tpool"; do
+        [ -e "/mnt/$p/.snapshots" ] || btrfs subvolume create "/mnt/$p/.snapshots" || fail "create /mnt/$p/.snapshots"
+    done
+    src="/mnt/$spool/$rel" sdir="/mnt/$spool/.snapshots/$rel" tdir="/mnt/$tpool/.snapshots/$rel"
+    mkdir -p "$sdir" "$tdir" || fail "mkdir"
+    snap="$sdir/repl_$ts"
+    btrfs subvolume snapshot -r "$src" "$snap" || fail "snapshot $snap"
+    btrfs filesystem sync "/mnt/$spool"
+    # Timestamped names sort by time; the newest one on both sides is the parent.
+    base=""
+    for s in "$sdir"/repl_*; do
+        n=${s##*/}
+        [ "$n" != "repl_$ts" ] && [ -e "$tdir/$n" ] && base=$n
+    done
+    if [ -n "$base" ]; then
+        say "Incremental from $base"
+        btrfs send -p "$sdir/$base" "$snap" | btrfs receive "$tdir"
+    else
+        say "Full send"
+        btrfs send "$snap" | btrfs receive "$tdir"
+    fi
+    if [ $? -ne 0 ]; then
+        [ -e "$tdir/repl_$ts" ] && btrfs subvolume delete "$tdir/repl_$ts"
+        btrfs subvolume delete "$snap"
+        fail "send/receive"
+    fi
+fi
+
+say "Done: $spool/$rel to $tpool"

@@ -1,0 +1,40 @@
+<?xml version="1.0" standalone="yes"?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name      "snapshot-browser">
+<!ENTITY author    "mowmdown">
+<!ENTITY version   "##version##">
+<!ENTITY md5       "##md5##">
+<!ENTITY gitURL    "https://github.com/mowmdown/unraid-snapshot-browser">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-snapshot-browser/main/snapshot-browser.plg">
+<!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&pluginURL;" support="&gitURL;/issues" icon="camera" min="7.4.0">
+
+<CHANGES>
+###&version;
+##changes##
+</CHANGES>
+
+<FILE Name="/boot/config/plugins/&name;/&name;-&version;.tgz">
+<URL>&gitURL;/releases/download/&version;/&name;-&version;.tgz</URL>
+<MD5>&md5;</MD5>
+</FILE>
+
+<FILE Run="/bin/bash">
+<INLINE>
+rm -rf &emhttp;
+mkdir -p &emhttp;
+tar -C &emhttp; -xzf /boot/config/plugins/&name;/&name;-&version;.tgz
+chmod +x &emhttp;/scripts/*
+find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete
+echo "&name; &version; installed"
+</INLINE>
+</FILE>
+
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+rm -rf &emhttp; /boot/config/plugins/&name;
+echo "&name; removed"
+</INLINE>
+</FILE>
+</PLUGIN>
