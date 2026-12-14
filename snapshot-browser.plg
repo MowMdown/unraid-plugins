@@ -3,7 +3,7 @@
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
 <!ENTITY version   "2026.12.14">
-<!ENTITY md5       "eb69de228079c96db407d7d51b11d217">
+<!ENTITY md5       "616e6f0f74c9e58660e87d7ea898aba8">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-snapshot-browser">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-snapshot-browser/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,7 +12,7 @@
 
 <CHANGES>
 ###&version;
-- pool-subvolumes: pool Subvolumes tab, file browser history and restore
+- snapshot-browser: pool Subvolumes tab, file browser history and restore
 </CHANGES>
 
 <FILE Name="/boot/config/plugins/&name;/&name;-&version;.tgz">
