@@ -341,7 +341,7 @@ if ($cmd == 'history') {
       if (file_exists("$live/$e") || is_link("$live/$e")) continue;
       $i = info("$sd/$e");
       if (!$i) continue;
-      $entries[] = $i + ['name' => $e, 'snap' => $s];
+      $entries[] = $i + ['name' => $e, 'snap' => $s, 'path' => "$sd/$e"];
     }
   }
   reply(['entries' => $entries, 'gone' => $gone]);

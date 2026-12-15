@@ -127,7 +127,9 @@ $(function(){
       if (!hist || !hist.length || !table.find('thead').length || table.find('tbody.sb-hist').length) return;
       var rows = hist.map(function(g){
         var p = here + '/' + g.name;
-        var name = g.type == 'd' ? '<a href="/Main/Browse?dir='+encodeURIComponent(p)+'">'+esc(g.name)+'</a>' : esc(g.name);
+        // A deleted folder opens its copy in the snapshot: the live path is
+        // gone, and Unraid's file browser can't open a missing folder.
+        var name = g.type == 'd' ? '<a href="/Main/Browse?dir='+encodeURIComponent(g.path)+'" title="Browse it in snapshot '+esc(g.snap)+'">'+esc(g.name)+'</a>' : esc(g.name);
         return '<tr class="sb-hist" title="Deleted; in history (snapshot '+esc(g.snap)+')"><td></td><td><i class="fa fa-'+(g.type == 'd' ? 'folder-o' : 'file-o')+'"></i></td>'+
           '<td>'+name+' <small>(history: '+esc(g.snap)+')</small></td><td></td><td></td><td>'+(g.type == 'd' ? '&lt;folder&gt;' : size(g.size))+
           '</td><td>'+stamp(g.mtime)+'</td><td></td><td class="sb-hact"><a class="sb-hist-restore" data-path="'+esc(p)+'" title="Restore"><i class="fa fa-history"></i></a></td></tr>';
