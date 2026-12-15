@@ -24,15 +24,28 @@
 rm -rf &emhttp;
 mkdir -p &emhttp;
 tar -C &emhttp; -xzf /boot/config/plugins/&name;/&name;-&version;.tgz
-chmod +x &emhttp;/scripts/*
+chmod +x &emhttp;/scripts/* &emhttp;/event/*
 find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete
+# Scheduled snapshots and replications: one check each every 15 minutes
+# (see the Schedules tab); each has its own lock.
+echo '# snapshot-browser scheduled snapshots
+*/15 * * * * &emhttp;/scripts/autosnap --quiet &gt;/dev/null 2&gt;&amp;1
+*/15 * * * * &emhttp;/scripts/autorepl --quiet &gt;/dev/null 2&gt;&amp;1' &gt; /boot/config/plugins/&name;/&name;.cron
+/usr/local/sbin/update_cron
 echo "&name; &version; installed"
 </INLINE>
 </FILE>
 
 <FILE Run="/bin/bash" Method="remove">
 <INLINE>
-rm -rf &emhttp; /boot/config/plugins/&name;
+# Stop the cron entry first, then any run still going (autosnap stops
+# between steps, replication takes back its half-received copy).
+rm -f /boot/config/plugins/&name;/&name;.cron
+/usr/local/sbin/update_cron
+[ -x &emhttp;/scripts/stop-runs ] &amp;&amp; &emhttp;/scripts/stop-runs 20
+rm -rf &emhttp; /var/run/snapshot-browser.stopping /var/run/snapshot-browser-auto*
+# Settings and schedules (*.json) stay on the flash for a reinstall.
+rm -f /boot/config/plugins/&name;/&name;-*.tgz
 echo "&name; removed"
 </INLINE>
 </FILE>

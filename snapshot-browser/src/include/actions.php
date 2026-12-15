@@ -3,319 +3,88 @@
 // POST cmd=... plus pool=... (or a path, which picks the pool); replies JSON.
 // Every target is checked against a fresh listing of the pool first.
 header('Content-Type: application/json');
-
-const REPLICATE = '/usr/local/emhttp/plugins/snapshot-browser/scripts/replicate';
-
-// Restores and replicates run as Unraid tasks (scripts/snapshot-browser-task):
-// output goes to the task window and the process lives outside the web request.
-define('TASK', defined('SNAPSHOT_BROWSER_TASK'));
-// task hands $args to an Unraid task (base64url JSON: no spaces, no '=').
-function task($args) {
-  reply(['task' => 'snapshot-browser-task '.rtrim(strtr(base64_encode(json_encode($args)), '+/', '-_'), '=')]);
-}
-function out($s) { publish('plugins', $s, 1, false); }
-function reply($data) {
-  if (!TASK) { echo json_encode($data); exit; }
-  if (isset($data['error'])) { out("Error: {$data['error']}\n"); out('_ERROR_'); out('_DONE_'); exit(1); }
-  if (isset($data['msg'])) out($data['msg']."\n");
-  out('_DONE_');
-  exit(0);
-}
-function fail($msg)   { reply(['error' => $msg]); }
-
-// run executes argv without a shell; returns [exit code, stdout, stderr].
-function run(array $argv) {
-  $p = proc_open($argv, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-  if (!is_resource($p)) return [1, '', 'cannot run '.$argv[0]];
-  $out = stream_get_contents($pipes[1]);
-  $err = stream_get_contents($pipes[2]);
-  fclose($pipes[1]); fclose($pipes[2]);
-  return [proc_close($p), $out, $err];
-}
-// must runs argv or fails; $stream sends its output to the task window.
-function must(array $argv, $stream = false) {
-  if (TASK && $stream) {
-    // Stream combined output into the task window.
-    $p = proc_open($argv, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
-    if (!is_resource($p)) fail('cannot run '.$argv[0]);
-    // Send whole lines; a progress update (rsync starts it with \r) is sent
-    // ending in \r, which the task window redraws in place.
-    $buf = '';
-    while (($c = fread($pipes[1], 8192)) !== false && $c !== '') {
-      $buf .= $c;
-      while (preg_match('/^([^\r\n]*)([\r\n])/', $buf, $m)) {
-        $buf = substr($buf, strlen($m[0]));
-        if ($m[1] !== '') out($m[1].$m[2]);
-      }
-    }
-    if ($buf !== '') out("$buf\n");
-    fclose($pipes[1]);
-    if (proc_close($p) != 0) fail($argv[0].' failed');
-    return '';
-  }
-  [$rc, $out, $err] = run($argv);
-  if ($rc != 0) fail(trim($err ?: $out) ?: implode(' ', $argv).' failed');
-  return $out;
-}
-
-// pools returns mounted btrfs/zfs filesystems as id => [fs, zfs root dataset],
-// found the way snapmgr does: from /proc/mounts, not Unraid's pool list, so
-// pools, array disks and Unassigned Devices drives all count. The id is the
-// mountpoint under /mnt ("cache", "disk2", "disks/recon"). btrfs counts only
-// where its top level (subvolid=5) is mounted; zfs only a pool's root dataset.
-function pools() {
-  $res = [];
-  foreach (@file('/proc/mounts') ?: [] as $l) {
-    [$src, $mnt, $type, $opts] = explode(' ', $l) + ['', '', '', ''];
-    $mnt = preg_replace_callback('/\\\\([0-7]{3})/', fn($m) => chr(octdec($m[1])), $mnt);
-    if (!preg_match('#^/mnt/(.+)$#', $mnt, $m) || isset($res[$m[1]])) continue;
-    if ($type == 'zfs' && strpos($src, '/') === false) $res[$m[1]] = ['fs' => 'zfs', 'z' => $src];
-    elseif ($type == 'btrfs' && preg_match('/(^|,)subvolid=5(,|$)/', $opts)) $res[$m[1]] = ['fs' => 'btrfs', 'z' => null];
-  }
-  return $res;
-}
-// pool_of finds the filesystem id holding an absolute path (deepest mount wins).
-function pool_of($pools, $path) {
-  $best = '';
-  foreach ($pools as $id => $_)
-    if (($path == "/mnt/$id" || strpos($path, "/mnt/$id/") === 0) && strlen($id) > strlen($best)) $best = $id;
-  return $best;
-}
-
-// store returns the btrfs snapshot folder at the top level, creating it
-// as a subvolume (like snapmgr) so snapshots of the top level skip it.
-function store($top) {
-  if (!is_dir("$top/.snapshots")) must(['btrfs', 'subvolume', 'create', "$top/.snapshots"]);
-  return "$top/.snapshots";
-}
-// snapdir makes .snapshots/<rel> (or .snapshots/.root for the top level).
-// Each folder it creates takes the owner, group and mode of the matching
-// folder in the live tree, so .snapshots/restic looks like restic.
-function snapdir($top, $rel) {
-  $dir = store($top);
-  foreach ($rel === '' ? ['.root'] : explode('/', $rel) as $i => $part) {
-    $dir .= "/$part";
-    if (is_dir($dir)) continue;
-    if (!@mkdir($dir, 0755)) fail("Cannot create $dir");
-    $src = $rel === '' ? $top : $top.'/'.implode('/', array_slice(explode('/', $rel), 0, $i + 1));
-    $st = @stat($src);
-    if ($st) { chmod($dir, $st['mode'] & 07777); chown($dir, $st['uid']); chgrp($dir, $st['gid']); }
-  }
-  return $dir;
-}
-
-// A relative name: path segments, no "..", nothing under a snapshot folder.
-function valid_rel($rel) {
-  if (!preg_match('#^[A-Za-z0-9_][A-Za-z0-9 _.:+-]*(/[A-Za-z0-9_][A-Za-z0-9 _.:+-]*)*$#', $rel)) return false;
-  return !preg_match('#(^|/)\.\.?(/|$)#', $rel) && !preg_match('#^\.snapshots(/|$)#', $rel);
-}
-function valid_snap($s) { return (bool)preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.:+-]*$/', $s); }
-
-// listing returns items: rel => [used, mnt, snaps => [name => [used, created, path]]].
-// rel '' is the pool root; snapshots are oldest first. On btrfs, a
-// .snapshots/<rel> folder with no subvolume <rel> on this pool (snapshots
-// replicated from another pool) is an item with orphan set and no mnt.
-function listing($top, $z, $fs) {
-  $items = [];
-  if ($fs == 'zfs') {
-    foreach (explode("\n", trim(must(['zfs', 'list', '-H', '-p', '-o', 'name,used,mountpoint,readonly,mounted,snapshot-browser:from', '-t', 'filesystem', '-r', $z]))) as $l) {
-      if ($l === '') continue;
-      [$n, $used, $mnt, $ro, $mounted, $from] = explode("\t", $l) + ['', '', '', '', '', '-'];
-      $rel = $n == $z ? '' : substr($n, strlen($z) + 1);
-      // A received dataset is often not mounted (replicate uses recv -u):
-      // it and its snapshots are listed, with nothing to browse.
-      $items[$rel] = ['used' => (int)$used, 'snaps' => [], 'mnt' => $mnt[0] == '/' && $mounted == 'yes' ? $mnt : null, 'ro' => $ro == 'on', 'from' => $from, 'mp' => $mnt[0] == '/' ? $mnt : null];
-      // Received by replicate: tagged with its source, or (older copies)
-      // read-only and not mounted. The tab shows it as a ghost to restore.
-      if ($rel !== '' && ($from != '-' || ($ro == 'on' && $mounted != 'yes'))) $items[$rel]['recv'] = true;
-    }
-    foreach (explode("\n", trim(must(['zfs', 'list', '-H', '-p', '-o', 'name,used,creation,guid', '-s', 'createtxg', '-t', 'snapshot', '-r', $z]))) as $l) {
-      if ($l === '') continue;
-      [$n, $used, $created, $guid] = explode("\t", $l) + ['', '', '', ''];
-      [$ds, $snap] = explode('@', $n, 2);
-      $rel = $ds == $z ? '' : substr($ds, strlen($z) + 1);
-      // zfs snapshots are always read-only.
-      if (isset($items[$rel])) $items[$rel]['snaps'][$snap] = ['used' => (int)$used, 'created' => (int)$created, 'ro' => true, 'guid' => $guid,
-        'path' => $items[$rel]['mnt'] ? $items[$rel]['mnt']."/.zfs/snapshot/$snap" : null];
-    }
-    return $items;
-  }
-  // The pool row shows the whole filesystem's used space, like zfs does.
-  $total = @disk_total_space($top); $free = @disk_free_space($top);
-  // Read-only subvolumes and snapshots (btrfs subvolume list -r).
-  $ro = [];
-  foreach (explode("\n", must(['btrfs', 'subvolume', 'list', '-r', $top])) as $l)
-    if (preg_match('/ path (.+)$/', $l, $m)) $ro[preg_replace('#^<FS_TREE>/#', '', $m[1])] = true;
-  $items[''] = ['used' => $total !== false && $free !== false ? (int)($total - $free) : null, 'snaps' => [], 'mnt' => $top, 'ro' => false];
-  // Per-subvolume sizes come from qgroups, which exist only with quotas on.
-  $qg = qgroups($top);
-  $snaps = [];
-  $ids = [];
-  foreach (explode("\n", trim(must(['btrfs', 'subvolume', 'list', $top]))) as $l) {
-    if (!preg_match('/^ID (\d+) .* path (.+)$/', $l, $m)) continue;
-    $p = preg_replace('#^<FS_TREE>/#', '', $m[2]);
-    $ids[$p] = (int)$m[1];
-    if ($p == '.snapshots') continue;
-    if (strpos($p, '.snapshots/') === 0) $snaps[] = $p;
-    // A subvolume shows how much data it holds (referenced) ...
-    else $items[$p] = ['used' => $qg[$ids[$p]][0] ?? null, 'snaps' => [], 'mnt' => "$top/$p", 'ro' => isset($ro[$p])];
-  }
-  // Creation times (otime, printed in local time); -s lists only real
-  // snapshots, so received ones fall back to the folder's change time.
-  $otime = [];
-  $tz = trim(must(['date', '+%z']));
-  foreach (explode("\n", must(['btrfs', 'subvolume', 'list', '-s', $top])) as $l)
-    if (preg_match('/ otime (\S+ \S+) path (.+)$/', $l, $m)) $otime[preg_replace('#^<FS_TREE>/#', '', $m[2])] = strtotime("$m[1] $tz");
-  // .snapshots/<rel>/<name> belongs to <rel>, matching snapmgr's layout;
-  // .snapshots/.root/<name> is the top level.
-  foreach ($snaps as $s) {
-    $rel = dirname(substr($s, strlen('.snapshots/')));
-    if ($rel == '.root') $rel = '';
-    $name = basename($s);
-    // No subvolume of that name here: snapshots received from another pool.
-    if (!isset($items[$rel])) $items[$rel] = ['used' => null, 'snaps' => [], 'mnt' => null, 'ro' => false, 'orphan' => true, 'recv' => true];
-    // ... and a snapshot what deleting it would free (exclusive), like zfs.
-    $items[$rel]['snaps'][$name] = ['used' => $qg[$ids[$s] ?? 0][1] ?? null, 'ro' => isset($ro[$s]), 'created' => $otime[$s] ?? (int)@filectime("$top/$s"), 'path' => "$top/$s"];
-  }
-  foreach ($items as &$it) uasort($it['snaps'], fn($a, $b) => $a['created'] <=> $b['created']);
-  return $items;
-}
-
-// shares marks replicated snapshots. A snapshot that another pool of the
-// same kind holds too (zfs: same guid; btrfs: same repl_* name under the
-// same .snapshots/<rel>) gets peers => [pools], and recv => true on the
-// side that received it. For each peer, the newest shared snapshot is the
-// replication base (base => [pools]): scripts/replicate sends changes from
-// it, picking it the same way.
-function shares(&$items, $pools, $pool, $fs, $top) {
-  // Which side received: btrfs records a received_uuid on a received
-  // snapshot; replicate tags a received zfs dataset with
-  // snapshot-browser:from, and older ones are read-only and unmounted.
-  $recv = [];
-  if ($fs == 'btrfs') {
-    [$rc, $out] = run(['btrfs', 'subvolume', 'list', '-R', $top]);
-    foreach ($rc == 0 ? explode("\n", $out) : [] as $l)
-      if (preg_match('/ received_uuid (\S+) .*path (.+)$/', $l, $m) && $m[1] != '-') $recv[preg_replace('#^<FS_TREE>/#', '', $m[2])] = true;
-  }
-  foreach ($items as $rel => &$it) {
-    if ($rel === '' || !$it['snaps']) continue;
-    $r = $fs == 'zfs' ? !empty($it['recv']) : null;
-    foreach ($it['snaps'] as $n => &$sn) $sn['recv'] = $r ?? isset($recv[".snapshots/$rel/$n"]);
-    unset($sn);
-  }
-  unset($it);
-  foreach ($pools as $q => $p) {
-    if ($q == $pool || $p['fs'] != $fs) continue;
-    $other = [];  // rel => set of zfs guids on pool $q
-    if ($fs == 'zfs') {
-      [$rc, $out] = run(['zfs', 'list', '-H', '-p', '-o', 'name,guid', '-t', 'snapshot', '-r', $p['z']]);
-      if ($rc != 0) continue;
-      foreach (explode("\n", trim($out)) as $l) {
-        if (!preg_match('/^([^@\t]+)@[^\t]+\t(\d+)$/', $l, $m)) continue;
-        $rel = $m[1] == $p['z'] ? '' : substr($m[1], strlen($p['z']) + 1);
-        $other[$rel][$m[2]] = 1;
-      }
-    }
-    foreach ($items as $rel => &$it) {
-      if ($rel === '' || !$it['snaps']) continue;
-      $base = null;
-      foreach ($it['snaps'] as $n => &$sn) {  // oldest first: the last match is the base
-        $shared = $fs == 'zfs' ? isset($other[$rel][$sn['guid'] ?? ''])
-          : strpos($n, 'repl_') === 0 && is_dir("/mnt/$q/.snapshots/$rel/$n");
-        if ($shared) { $sn['peers'][] = $q; $base = $n; }
-      }
-      unset($sn);
-      if ($base !== null) $it['snaps'][$base]['base'][] = $q;
-    }
-    unset($it);
-  }
-}
-
-// qgroups maps subvolume id => [referenced, exclusive] bytes from
-// `btrfs qgroup show`; empty when quotas are off. This only reads the
-// accounting: snapshot-browser never sets a qgroup limit.
-function qgroups($top) {
-  [$rc, $out] = run(['btrfs', 'qgroup', 'show', '--raw', $top]);
-  return $rc == 0 ? parse_qgroups($out) : [];
-}
-function parse_qgroups($out) {
-  $res = [];
-  foreach (explode("\n", $out) as $l)
-    if (preg_match('#^\s*0/(\d+)\s+(\d+)\s+(\d+)#', $l, $m)) $res[(int)$m[1]] = [(int)$m[2], (int)$m[3]];
-  return $res;
-}
-// quota_state is 'off', 'on', or 'counting' while btrfs rescans after quotas
-// are turned on (sizes are incomplete until it finishes).
-function quota_state($top) {
-  [$rc] = run(['btrfs', 'qgroup', 'show', $top]);
-  if ($rc != 0) return 'off';
-  [$rc, $out] = run(['btrfs', 'quota', 'rescan', '-s', $top]);
-  return $rc == 0 && stripos($out, 'rescan operation running') !== false ? 'counting' : 'on';
-}
-
-// container finds the deepest subvolume/dataset holding $path: [rel, path inside it].
-function container($items, $path) {
-  $best = null;
-  foreach ($items as $rel => $it) {
-    $m = $it['mnt'];
-    if (!$m || ($path != $m && strpos($path, "$m/") !== 0)) continue;
-    if ($best === null || strlen($m) > strlen($items[$best]['mnt'])) $best = $rel;
-  }
-  return $best === null ? null : [$best, substr($path, strlen($items[$best]['mnt']))];
-}
-// snappath is where $inner lives inside snapshot $snap of $rel.
-function snappath($items, $rel, $snap, $inner) {
-  return $items[$rel]['snaps'][$snap]['path'].$inner;
-}
-// A path on this pool, outside snapshot folders. It (and folders above
-// it) may be gone: the nearest existing folder is resolved, the rest kept.
-function livepath($top, $p) {
-  if ($p === '' || strpos($p, "\0") !== false) return false;
-  $rest = [];
-  for ($cur = $p; ($r = realpath($cur)) === false; $cur = dirname($cur)) {
-    $b = basename($cur);
-    if ($b === '' || $b == '.' || $b == '..' || $cur == dirname($cur)) return false;
-    array_unshift($rest, $b);
-  }
-  if ($rest) $r = rtrim($r, '/').'/'.implode('/', $rest);
-  if ($r === false || ($r != $top && strpos($r, "$top/") !== 0)) return false;
-  if (preg_match('#/\.zfs(/|$)#', $r) || preg_match('#^'.preg_quote($top, '#').'/\.snapshots(/|$)#', $r)) return false;
-  return $r;
-}
-function info($p) {
-  $st = @lstat($p);
-  if (!$st) return null;
-  $dir = is_dir($p) && !is_link($p);
-  return ['type' => $dir ? 'd' : 'f', 'size' => $dir ? null : $st['size'], 'mtime' => $st['mtime']];
-}
-
-// child_kinds checks the folders directly inside $dir: a btrfs subvolume
-// root is inode 256, a zfs dataset is a mountpoint (another device). This
-// marks them even where the drive itself isn't recognized.
-function child_kinds($dir) {
-  $d = realpath($dir);
-  if ($d === false || !is_dir($d) || !preg_match('#^/mnt/#', $d) || preg_match('#^/mnt/user0?(/|$)#', $d)) return [];
-  [$rc, $type] = run(['stat', '-f', '-c', '%T', $d]);
-  $type = trim($type);
-  if ($rc != 0 || !in_array($type, ['btrfs', 'zfs'])) return [];
-  $dev = @stat($d)['dev'];
-  $res = [];
-  foreach (scandir($d) ?: [] as $e) {
-    if ($e == '.' || $e == '..' || $e == '.zfs' || is_link("$d/$e") || !is_dir("$d/$e")) continue;
-    $st = @stat("$d/$e");
-    if (!$st) continue;
-    if ($type == 'btrfs' && $st['ino'] == 256) $res["$d/$e"] = 'subvolume';
-    if ($type == 'zfs' && $st['dev'] != $dev) $res["$d/$e"] = 'dataset';
-  }
-  return $res;
-}
+require_once __DIR__.'/lib.php';
 
 $pools = pools();
 $cmd = $_POST['cmd'] ?? '';
+if ($cmd == 'pools') {
+  // Every btrfs/zfs mount, by name: pools and drives (Unassigned Devices
+  // under disks/) together, as the table shows them.
+  $ids = array_keys($pools);
+  usort($ids, fn($a, $b) => strnatcasecmp(basename($a), basename($b)));
+  reply(['pools' => $ids, 'settings' => settings()]);
+}
+if ($cmd == 'settings') {
+  $set = ['hide_docker' => !empty($_POST['hide_docker']), 'hide' => array_values(array_filter(array_map('trim', explode("\n", $_POST['hide'] ?? '')), 'strlen'))] + settings();
+  if (!save_settings($set)) fail('Cannot save settings');
+  reply(['ok' => true, 'settings' => $set]);
+}
+if ($cmd == 'destructive') {
+  // Destructive mode: Rollback shows on snapshots, and is allowed.
+  $set = ['destructive' => !empty($_POST['on'])] + settings();
+  if (!save_settings($set)) fail('Cannot save settings');
+  reply(['ok' => true, 'destructive' => $set['destructive']]);
+}
+if ($cmd == 'schedules') {
+  // The Schedules tab: policies and jobs, what can be scheduled on each
+  // pool (not received copies or excluded ones), what snapmgr already
+  // schedules, the exclusions and the end of the log.
+  $set = settings();
+  $can = [];
+  foreach ($pools as $id => $p) {
+    $rels = [];
+    foreach (listing("/mnt/$id", $p['z'], $p['fs']) as $k => $it) {
+      $k = (string)$k;
+      if ($k === '.snapshots' || !empty($it['recv']) || hidden($k, $set)) continue;
+      $rels[] = $k;
+    }
+    sort($rels, SORT_NATURAL | SORT_FLAG_CASE);
+    $can[$id] = ['fs' => $p['fs'], 'rels' => $rels];
+  }
+  uksort($can, fn($a, $b) => strnatcasecmp(basename($a), basename($b)));
+  $log = @file('/var/log/snapshot-browser-autosnap.log', FILE_IGNORE_NEW_LINES) ?: [];
+  // Replication results (scripts/autorepl), and the one running now.
+  $replstate = @json_decode(@file_get_contents('/var/run/snapshot-browser-autorepl.json'), true) ?: [];
+  $running = '';
+  if (($l = @fopen('/var/run/snapshot-browser-autorepl.lock', 'r')) && !flock($l, LOCK_SH | LOCK_NB)) $running = trim((string)@file_get_contents('/var/run/snapshot-browser-autorepl.running'));
+  reply(schedules() + ['pools' => (object)$can, 'snapmgr' => array_keys(snapmgr_jobs($pools)),
+    'defaults' => array_map('keep_counts', POLICIES), 'settings' => $set, 'log' => array_slice($log, -200),
+    'replstate' => (object)$replstate, 'replrunning' => $running]);
+}
+if ($cmd == 'saveschedules') {
+  try {
+    save_schedules(json_decode($_POST['policies'] ?? '{}', true) ?: [], json_decode($_POST['jobs'] ?? '[]', true) ?: [], json_decode($_POST['repls'] ?? '[]', true) ?: []);
+  } catch (RuntimeException $e) { fail($e->getMessage()); }
+  reply(['ok' => true] + schedules());
+}
+if ($cmd == 'runschedule') {
+  // Run now (or preview) one saved schedule; replies with what it did.
+  $job = (string)($_POST['job'] ?? '');
+  if (!preg_match('#^[A-Za-z0-9_.-]+(/[A-Za-z0-9_. -]+)*$#', $job)) fail('Bad schedule');
+  if (file_exists(STOPPING)) fail('The array is stopping');
+  $argv = [__DIR__.'/../scripts/autosnap', '--job', $job];
+  if (!empty($_POST['dry'])) $argv[] = '--dry-run';
+  [$rc, $out, $err] = run($argv);
+  reply(['ok' => $rc == 0, 'out' => trim($out."\n".$err)]);
+}
+if ($cmd == 'runrepl') {
+  // Preview a saved replication schedule (waits for the answer), or start
+  // it now in the background: a send can take hours.
+  $job = (string)($_POST['job'] ?? '');
+  if (!preg_match('#^[A-Za-z0-9_.-]+(/[A-Za-z0-9_. -]+)*>[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$#', $job)) fail('Bad replication');
+  if (file_exists(STOPPING)) fail('The array is stopping');
+  $script = __DIR__.'/../scripts/autorepl';
+  if (!empty($_POST['dry'])) {
+    [$rc, $out, $err] = run([$script, '--job', $job, '--dry-run']);
+    reply(['ok' => $rc == 0, 'out' => trim($out."\n".$err)]);
+  }
+  exec('setsid '.escapeshellarg($script).' --quiet --job '.escapeshellarg($job).' >/dev/null 2>&1 &');
+  reply(['ok' => true]);
+}
 // The file browser sends only a path; the pool tab sends its pool.
 $pool = $_POST['pool'] ?? pool_of($pools, $_POST['path'] ?? '');
 $kinds = $cmd == 'marks' ? child_kinds($_POST['path'] ?? '') : [];
-if ($cmd == 'marks' && !isset($pools[$pool])) reply(['pool' => '', 'marks' => (object)$kinds, 'snapped' => [], 'snaps' => (object)[], 'snapdirs' => (object)[], 'ro' => []]);
+if ($cmd == 'marks' && !isset($pools[$pool])) reply(['pool' => '', 'pools' => array_keys($pools), 'marks' => (object)$kinds, 'snapped' => [], 'snaps' => (object)[], 'ro' => []]);
 if (!isset($pools[$pool])) fail("$pool is not a btrfs or zfs pool");
 ['fs' => $fs, 'z' => $z] = $pools[$pool];
 $top = "/mnt/$pool";
@@ -434,8 +203,6 @@ if ($cmd == 'marks') {
   // Full path => kind, for the file browser.
   $marks = [];
   if ($fs == 'btrfs' && is_dir("$top/.snapshots")) $marks["$top/.snapshots"] = 'store';
-  // The pool root's own snapshots, where its .snapshots row leads (like zfs).
-  $rootsnaps = $fs == 'btrfs' && is_dir("$top/.snapshots/.root") ? "$top/.snapshots/.root" : null;
   foreach ($items as $rel => $it) {
     if ($rel !== '' && $it['mnt']) $marks[$it['mnt']] = $fs == 'zfs' ? 'dataset' : 'subvolume';
     foreach ($it['snaps'] as $sn) if ($sn['path']) $marks[$sn['path']] = 'snapshot';
@@ -453,16 +220,6 @@ if ($cmd == 'marks') {
     if (!empty($it['ro']) && $it['mnt']) $ro[] = $it['mnt'];
     foreach ($it['snaps'] as $sn) if (!empty($sn['ro']) && $sn['path']) $ro[] = $sn['path'];
   }
-  // Folder => where its snapshots live, for a gray .snapshots row in it:
-  // every zfs dataset (the pool root too) has .zfs/snapshot; a btrfs
-  // subvolume has .snapshots/<rel> once it has been snapshotted (the btrfs
-  // pool root shows the real .snapshots already).
-  $snapdirs = [];
-  foreach ($items as $rel => $it) {
-    if (!$it['mnt'] || !empty($it['store'])) continue;
-    if ($fs == 'zfs') $snapdirs[$it['mnt']] = $it['mnt'].'/.zfs/snapshot';
-    elseif ($rel !== '' && is_dir("$top/.snapshots/$rel")) $snapdirs[$it['mnt']] = "$top/.snapshots/$rel";
-  }
   // Received subvolumes/datasets with nothing writable at their place,
   // shown as ghost rows with Restore: where it would be => details.
   shares($items, $pools, $pool, $fs, $top);
@@ -479,15 +236,28 @@ if ($cmd == 'marks') {
     }
     $recv[$at] = ['rel' => $rel, 'from' => array_keys($from), 'snaps' => $list];
   }
-  reply(['pool' => $pool, 'fs' => $fs, 'received' => (object)$recv, 'marks' => (object)($marks + $kinds), 'snapped' => array_keys($snaps), 'snaps' => (object)$snaps, 'snapdirs' => (object)$snapdirs, 'ro' => $ro, 'rootsnaps' => $rootsnaps]);
+  // Where each subvolume/dataset is => its name in the pool, for the
+  // Action menu's Take snapshot and Replicate (received copies left out).
+  $rels = [];
+  foreach ($items as $rel => $it) if ($it['mnt'] && empty($it['recv']) && empty($it['store']) && $rel !== '.snapshots') $rels[$it['mnt']] = $rel;
+  $targets = array_keys(array_filter($pools, fn($p, $n) => $p['fs'] == $fs && $n != $pool, ARRAY_FILTER_USE_BOTH));
+  // Destructive mode adds Roll back / Fast forward to the Action menu; at
+  // is the snapshot a btrfs subvolume was made from (newer = fast forward).
+  $at = [];
+  foreach ($items as $it) if ($it['mnt'] && isset($it['at'])) $at[$it['mnt']] = $it['at'];
+  reply(['destructive' => settings()['destructive'], 'at' => (object)$at, 'pool' => $pool, 'pools' => array_keys($pools), 'fs' => $fs, 'rels' => (object)$rels, 'targets' => $targets, 'received' => (object)$recv, 'marks' => (object)($marks + $kinds), 'snapped' => array_keys($snaps), 'snaps' => (object)$snaps, 'ro' => $ro]);
 }
 if ($cmd == 'list') {
   $targets = array_keys(array_filter($pools, fn($p, $n) => $p['fs'] == $fs && $n != $pool, ARRAY_FILTER_USE_BOTH));
   // btrfs .snapshots is a subvolume too; shown, but only to browse.
   $store = $fs == 'btrfs' && is_dir("$top/.snapshots") ? "$top/.snapshots" : null;
   $quota = $fs == 'btrfs' ? quota_state($top) : null;
+  // Leave out what the settings hide; their snapshots go with them.
+  $set = settings() + ['docker' => docker_dir($pool)];
+  $hid = 0;
+  foreach (array_keys($items) as $r) if (hidden((string)$r, $set)) { unset($items[$r]); $hid++; }
   shares($items, $pools, $pool, $fs, $top);
-  reply(['fs' => $fs, 'items' => $items, 'targets' => $targets, 'store' => $store, 'quota' => $quota]);
+  reply(['fs' => $fs, 'hidden' => $hid, 'items' => $items, 'targets' => $targets, 'store' => $store, 'quota' => $quota, 'destructive' => $set['destructive']]);
 }
 
 $rel = $_POST['rel'] ?? '';
@@ -556,51 +326,46 @@ case 'delete':
   break;
 
 case 'snapshot':
-  if (!$isItem) fail('Unknown item');
-  $name = $new !== '' ? $new : 'manual_'.date('Y-m-d_H-i-s');
-  if (!valid_snap($name)) fail('Bad snapshot name');
-  if (isset($items[$rel]['snaps'][$name])) fail("$name already exists");
-  if ($fs == 'zfs') {
-    $argv = ['zfs', 'snapshot'];
-    if (!empty($_POST['recursive'])) $argv[] = '-r';
-    $argv[] = "$ds@$name";
-    must($argv);
-  } else {
-    // The top level goes in .snapshots/.root; its snapshot skips nested subvolumes.
-    $dir = snapdir($top, $rel);
-    $argv = ['btrfs', 'subvolume', 'snapshot'];
-    if (!empty($_POST['readonly'])) $argv[] = '-r';
-    array_push($argv, $path, "$dir/$name");
-    must($argv);
-  }
-  break;
-
 case 'snapshots':
-  // Batch snapshot: rels is JSON [rel, ...], all with the same name and
-  // options. Failures are reported and the rest still go.
-  $rels = json_decode($_POST['rels'] ?? '', true);
+  // rel, or rels as JSON [rel, ...]: all get the same name and options.
+  // recursive also takes everything nested inside (zfs child datasets,
+  // btrfs nested subvolumes), except received copies, which a new
+  // snapshot would stop taking incremental replication. zfs takes them
+  // all in one atomic command; btrfs one by one (it has no recursive
+  // snapshot). Failures are reported and the rest still go.
+  $rels = $cmd == 'snapshot' ? [$rel] : json_decode($_POST['rels'] ?? '', true);
   if (!is_array($rels) || !$rels) fail('Nothing selected');
   $name = $new !== '' ? $new : 'manual_'.date('Y-m-d_H-i-s');
   if (!valid_snap($name)) fail('Bad snapshot name');
+  $ok = fn($r) => isset($items[$r]) && empty($items[$r]['recv']) && !($fs == 'btrfs' && $r == '.snapshots');
+  $todo = [];
   $failed = [];
   foreach ($rels as $r) {
     $r = (string)$r;
+    if (!$ok($r)) { $failed[] = ($r === '' ? $pool : $r).': '.(!empty($items[$r]['recv']) ? 'received copy, not snapshotted' : 'unknown item'); continue; }
+    $todo[$r] = 1;
+    if (!empty($_POST['recursive']))
+      foreach ($items as $k => $_) if ($k !== '' && ($r === '' || strpos($k, "$r/") === 0) && $ok($k)) $todo[$k] = 1;
+  }
+  $names = [];
+  foreach (array_keys($todo) as $r) {
+    $r = (string)$r;
     $label = $r === '' ? $pool : $r;
-    if (!isset($items[$r]) || !empty($items[$r]['orphan']) || ($fs == 'btrfs' && $r == '.snapshots')) { $failed[] = "$label: unknown item"; continue; }
     if (isset($items[$r]['snaps'][$name])) { $failed[] = "$label: $name already exists"; continue; }
-    if ($fs == 'zfs') {
-      $argv = ['zfs', 'snapshot'];
-      if (!empty($_POST['recursive'])) $argv[] = '-r';
-      $argv[] = ($r === '' ? $z : "$z/$r")."@$name";
-    } else {
-      $argv = ['btrfs', 'subvolume', 'snapshot'];
-      if (!empty($_POST['readonly'])) $argv[] = '-r';
-      array_push($argv, $r === '' ? $top : "$top/$r", snapdir($top, $r)."/$name");
-    }
+    if ($fs == 'zfs') { $names[] = ($r === '' ? $z : "$z/$r")."@$name"; continue; }
+    // The top level goes in .snapshots/.root; its snapshot skips nested subvolumes.
+    $argv = ['btrfs', 'subvolume', 'snapshot'];
+    if (!empty($_POST['readonly'])) $argv[] = '-r';
+    array_push($argv, $r === '' ? $top : "$top/$r", snapdir($top, $r)."/$name");
     [$rc, , $err] = run($argv);
     if ($rc != 0) $failed[] = "$label: ".trim($err);
   }
-  reply(['ok' => true, 'failed' => $failed]);
+  if ($names) {
+    [$rc, , $err] = run(array_merge(['zfs', 'snapshot'], $names));
+    if ($rc != 0) $failed[] = trim($err);
+  }
+  if ($cmd == 'snapshot' && $failed && count($todo) <= 1) fail(implode("\n", $failed));
+  reply(['ok' => true, 'failed' => $failed, 'count' => count($todo) - count($failed)]);
 
 case 'restorevol':
   // Make a writable copy of a received subvolume/dataset from one of its
@@ -642,8 +407,51 @@ case 'renamesnap':
   }
   break;
 
+case 'hold':
+case 'release':
+  // zfs only: a held snapshot can't be destroyed. Release removes every
+  // hold on it, whoever put it there (the page names them first).
+  if ($fs != 'zfs') fail('Only zfs snapshots can be held');
+  if (!$isSnap) fail('Unknown snapshot');
+  if ($cmd == 'hold') must(['zfs', 'hold', HOLD_TAG, "$ds@$snap"]);
+  else foreach ($items[$rel]['snaps'][$snap]['holds'] ?? [] as $t) must(['zfs', 'release', $t, "$ds@$snap"]);
+  break;
+
+case 'rollback':
+  // Destructive mode only. zfs: zfs rollback, which destroys the newer
+  // snapshots (-r). btrfs: the subvolume is moved aside, a writable
+  // snapshot of the snapshot takes its place, then the old one is deleted;
+  // its snapshots, newer ones included, are kept.
+  if (!settings()['destructive']) fail('Turn on Destructive mode first');
+  if (!$isItem || !$isSnap) fail('Unknown snapshot');
+  if (!empty($items[$rel]['recv'])) fail('This is a received copy: use Restore instead');
+  if (file_exists(STOPPING)) fail('The array is stopping');
+  $label = $rel === '' ? $pool : $rel;
+  $names = array_keys($items[$rel]['snaps']);
+  $newer = array_slice($names, array_search($snap, $names, true) + 1);
+  if ($fs == 'zfs') {
+    $pinned = array_values(array_filter($newer, fn($s) => !empty($items[$rel]['snaps'][$s]['holds'])));
+    if ($pinned) fail('Newer snapshots are held: '.implode(', ', $pinned).'. Release them first.');
+    must(array_merge(['zfs', 'rollback'], $newer ? ['-r'] : [], ["$ds@$snap"]));
+    reply(['msg' => "Rolled back $label to $snap".($newer ? ' and deleted '.count($newer).' newer snapshot'.(count($newer) > 1 ? 's' : '') : '')]);
+  }
+  if ($rel === '') fail('The top level of a btrfs pool cannot be rolled back');
+  // Newer than the snapshot it was made from: a fast forward.
+  $at = $items[$rel]['at'] ?? null;
+  $done = $at !== null && array_search($snap, $names, true) > array_search($at, $names, true) ? 'Fast-forwarded' : 'Rolled back';
+  $nested = array_values(array_filter(array_map('strval', array_keys($items)), fn($k) => strpos($k, "$rel/") === 0 && empty($items[$k]['orphan'])));
+  if ($nested) fail("$label has nested subvolumes (".implode(', ', $nested)."): a rollback would lose them. Move them out first.");
+  $old = dirname($path).'/.'.basename($path).'.rollback-'.date('Ymd-His');
+  if (!@rename($path, $old)) fail("Cannot move $path aside");
+  [$rc, , $err] = run(['btrfs', 'subvolume', 'snapshot', $items[$rel]['snaps'][$snap]['path'], $path]);
+  if ($rc != 0) { @rename($old, $path); fail('Rollback failed, nothing changed: '.trim($err)); }
+  [$rc, , $err] = run(['btrfs', 'subvolume', 'delete', $old]);
+  if ($rc != 0) reply(['msg' => "$done $label to $snap, but the old copy could not be deleted: $old (".trim($err).')']);
+  reply(['msg' => "$done $label to $snap"]);
+
 case 'deletesnap':
   if (!$isSnap) fail('Unknown snapshot');
+  if (!empty($items[$rel]['snaps'][$snap]['holds'])) fail('This snapshot is held: release it first');
   if ($fs == 'zfs') must(['zfs', 'destroy', "$ds@$snap"]);
   else {
     must(['btrfs', 'subvolume', 'delete', $items[$rel]['snaps'][$snap]['path']]);
@@ -661,6 +469,7 @@ case 'deletesnaps':
     $r = (string)($x['rel'] ?? ''); $s = (string)($x['snap'] ?? '');
     $label = ($r === '' ? $pool : $r)." @ $s";
     if (!isset($items[$r]['snaps'][$s])) { $failed[] = "$label: unknown snapshot"; continue; }
+    if (!empty($items[$r]['snaps'][$s]['holds'])) { $failed[] = "$label: held, release it first"; continue; }
     $argv = $fs == 'zfs' ? ['zfs', 'destroy', ($r === '' ? $z : "$z/$r")."@$s"] : ['btrfs', 'subvolume', 'delete', $items[$r]['snaps'][$s]['path']];
     [$rc, , $err] = run($argv);
     if ($rc != 0) $failed[] = "$label: ".trim($err);
@@ -671,6 +480,8 @@ case 'deletesnaps':
 
 case 'replicate':
   if (!$isItem || $rel === '') fail('Pick a dataset or subvolume, not the pool root');
+  if (file_exists(STOPPING)) fail('The array is stopping');
+  if (!empty($items[$rel]['recv'])) fail('This is a received copy; replicate from where it came from');
   $target = $_POST['target'] ?? '';
   if (($pools[$target]['fs'] ?? '') != $fs || $target == $pool) fail("$target is not a $fs pool");
   // zfs works on dataset names, btrfs on paths under /mnt.

@@ -68,8 +68,14 @@ md5=$(md5sum "$pkg" 2>/dev/null | awk '{print $1}' || true)
 # this plugin's folder. Merge commits and "Release ..." commits are left out.
 last=$(git log -1 --format=%H -- "$name.plg" 2>/dev/null || true)
 paths=()
-for p in "${notes_paths[@]}"; do paths+=(":(top)$(cd "$name" && realpath -m --relative-to="$root" "$p")"); done
-changes=$(git log --no-merges --pretty='- %s' ${last:+"$last"..HEAD} -- "${paths[@]}" 2>/dev/null | grep -vE '^- Release ([^ ]+ )?[0-9]' || true)
+# Plain string join, not GNU realpath -m (macOS has no -m).
+for p in "${notes_paths[@]}"; do r="$name/${p#./}"; r=${r%/.}; paths+=(":(top)${r%/}"); done
+# A commit whose body has "- " lines gives those as its notes (a short list
+# of the major changes); any other commit gives its subject.
+changes=$(git log --no-merges --format='%x1e%s%n%b' ${last:+"$last"..HEAD} -- "${paths[@]}" 2>/dev/null |
+    awk 'BEGIN { RS = "\036" } NF { n = split($0, l, "\n"); out = ""
+        for (i = 2; i <= n; i++) if (l[i] ~ /^- /) out = out l[i] "\n"
+        printf "%s", (out != "" ? out : "- " l[1] "\n") }' | grep -vE '^- Release ([^ ]+ )?[0-9]' || true)
 [ -n "$changes" ] || changes="- Initial release"
 # Escape for XML: commit messages can contain & < >.
 changes_xml=$(printf '%s' "$changes" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')

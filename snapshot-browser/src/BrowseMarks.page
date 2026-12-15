@@ -5,8 +5,13 @@ Link="nav-user"
 /* Unraid task window: wrap long lines (paths) instead of scrolling sideways. */
 pre#swaltext{white-space:pre-wrap;word-break:break-all}
 tr.sb-hist td{opacity:.5;font-style:italic;white-space:nowrap}
+.sweet-alert input.sb-name{display:block;width:100%;max-width:440px;margin:8px auto 4px}
+.sweet-alert .sb-snapopts label{display:block;margin:6px 0}
 tr.sb-hist td.sb-hact{opacity:1;font-style:normal}
 tr.sb-hist a{cursor:pointer}
+/* Restore sits before the name, at full strength; the rest is gray. */
+tr.sb-gone td.sb-hname{opacity:1;font-style:normal}
+tr.sb-gone td.sb-hname span{opacity:.5;font-style:italic}
 /* Snapshot locations (.snapshots rows): italic so they read as special. */
 tr.sb-ghost td{font-style:italic}
 /* Popup as wide as its widest row (never wider than the screen). */
@@ -23,7 +28,8 @@ tr.sb-ghost td{font-style:italic}
 // File browser additions:
 // - icons for zfs datasets, btrfs subvolumes and snapshots
 // - Action menu: Restore (versions popup), History (files: versions as rows
-//   under the file), View snapshots (datasets/subvolumes)
+//   under the file), View snapshots, Take snapshot and Replicate
+//   (datasets/subvolumes)
 // - deleted files and folders still in a snapshot as gray history rows
 $(function(){
   if (!/\/Browse$/.test(location.pathname)) return;
@@ -56,7 +62,7 @@ $(function(){
         // Icon buttons, labeled on hover, so the row fits.
         var acts = browse(where) +
           (v.type == 'f' ? '<a class="sb-vact" data-a="download" title="Download"><i class="fa fa-download"></i></a>' : '') +
-          (gone ? '<a class="sb-vact" data-a="replace" title="Restore"><i class="fa fa-history"></i></a>'
+          (gone ? '<a class="sb-vact" data-a="replace" title="Restore"><i class="fa fa-undo"></i></a>'
             : '<a class="sb-vact" data-a="copy" title="Restore a copy next to it"><i class="fa fa-history"></i></a>' +
               (v.same ? '' : '<a class="sb-vact" data-a="replace" title="Replace current"><i class="fa fa-undo"></i></a>'));
         return '<tr data-snap="'+esc(v.snap)+'"><td><i class="fa fa-camera"></i> '+esc(v.snap)+'</td><td>'+stamp(v.created)+'</td>'+
@@ -120,20 +126,42 @@ $(function(){
       post({cmd:'history', path:here}, function(g){ hist = g.entries; gone = g.gone; mark(); });
     // After a restore: fetch history again, then reload the list.
     window.sbRestored = function(){
-      post({cmd:'history', path:here}, function(g){ hist = g.entries; $('tbody.sb-hist').remove(); if (typeof loadList == 'function') loadList(); else mark(); });
+      post({cmd:'history', path:here}, function(g){ hist = g.entries; goneRows = null; $('tbody.sb-hist,tr.sb-gone').remove(); if (typeof loadList == 'function') loadList(); else mark(); });
     };
+    // place puts a row we add among the list's rows in name order: a folder
+    // among the folders, a file among the files (Unraid lists folders
+    // first). Run on every redraw: sorting the list moves rows around.
+    var place = function(tb, row){
+      var name = row.attr('data-name'), dir = row.attr('data-dir') == '1', after = $();
+      tb.children('tr').not(row).not('[data-for]').each(function(){
+        var tr = $(this), a = tr.find('a[id^="name_"]'), f = tr.find('td[id^="name_"]'), isDir, nm;
+        if (tr.attr('data-name') !== undefined) { isDir = tr.attr('data-dir') == '1'; nm = tr.attr('data-name'); }
+        else if (a.length) { isDir = true; nm = a.text().trim(); }
+        else if (f.length) { isDir = false; nm = f.text().trim(); }
+        else return;
+        if ((isDir && !dir) || (isDir == dir && nm.localeCompare(name, undefined, {sensitivity:'base', numeric:true}) < 0)) after = tr;
+      });
+      // After a file's History rows too.
+      while (after.length && after.next().is('[data-for]')) after = after.next();
+      if (after.length ? row.prev()[0] !== after[0] : row.index() !== 0) { if (after.length) after.after(row); else tb.prepend(row); }
+    };
+    var goneRows = null;
+    // Deleted entries: gray rows among the others, Restore before the name.
     var addHistory = function(){
       var table = $('table.indexer');
       if (!hist || !hist.length || !table.find('thead').length || table.find('tbody.sb-hist').length) return;
-      var rows = hist.map(function(g){
+      if (!goneRows) goneRows = hist.map(function(g){
         var p = here + '/' + g.name;
         // A deleted folder opens its copy in the snapshot: the live path is
         // gone, and Unraid's file browser can't open a missing folder.
         var name = g.type == 'd' ? '<a href="/Main/Browse?dir='+encodeURIComponent(g.path)+'" title="Browse it in snapshot '+esc(g.snap)+'">'+esc(g.name)+'</a>' : esc(g.name);
-        return '<tr class="sb-hist" title="Deleted; in history (snapshot '+esc(g.snap)+')"><td></td><td><i class="fa fa-'+(g.type == 'd' ? 'folder-o' : 'file-o')+'"></i></td>'+
-          '<td>'+name+' <small>(history: '+esc(g.snap)+')</small></td><td></td><td></td><td>'+(g.type == 'd' ? '&lt;folder&gt;' : size(g.size))+
-          '</td><td>'+stamp(g.mtime)+'</td><td></td><td class="sb-hact"><a class="sb-hist-restore" data-path="'+esc(p)+'" title="Restore"><i class="fa fa-history"></i></a></td></tr>';
+        return $('<tr class="sb-hist sb-gone" title="Deleted; in history (snapshot '+esc(g.snap)+')"><td></td><td><i class="fa fa-'+(g.type == 'd' ? 'folder-o' : 'file-o')+'"></i></td>'+
+          '<td class="sb-hname"><a class="sb-hist-restore" data-path="'+esc(p)+'" title="Restore" style="margin-right:8px"><i class="fa fa-undo"></i></a><span>'+name+' <small>(history: '+esc(g.snap)+')</small></span></td><td></td><td></td><td>'+(g.type == 'd' ? '&lt;folder&gt;' : size(g.size))+
+          '</td><td>'+stamp(g.mtime)+'</td><td></td><td></td></tr>').attr({'data-name':g.name, 'data-dir':g.type == 'd' ? '1' : '0'});
       });
+      var main = table.find('tbody').not('.sb-hist,.tablesorter-infoOnly').first();
+      if (!gone && main.find('tr').length) { goneRows.forEach(function(row){ place(main, row); }); return; }
+      var rows = goneRows.map(function(row){ return row[0].outerHTML; });
       if (gone) {
         // A folder that only exists in history: drop Unraid's "Invalid path" row, add a parent link.
         table.find('tbody').not('.sb-hist').remove();
@@ -144,40 +172,27 @@ $(function(){
       var tf = table.find('tfoot');
       if (tf.length) tf.before(tb); else table.append(tb);
     };
-    // A gray .snapshots row at the top of a dataset's or subvolume's own
-    // folder, opening where its snapshots live (zfs: .zfs/snapshot, which
-    // zfs hides from listings; btrfs: <pool>/.snapshots/<subvolume>).
-    var addZfsSnapdir = function(){
-      if (!r.snapdirs[here] || $('tr.sb-zfs').length) return;
-      var tb = $('table.indexer tbody').not('.sb-hist').first();
-      if (!tb.find('tr').length) return;
-      var p = r.snapdirs[here], cols = $('table.indexer thead tr').first().children().length || 9;
-      var row = $('<tr class="sb-ghost sb-zfs" title="Snapshots of this '+(/\/\.zfs\//.test(p) ? 'dataset' : 'subvolume')+' ('+esc(p)+')"><td></td><td><i class="fa fa-camera"></i></td>'+
-        '<td><a href="/Main/Browse?dir='+encodeURIComponent(p)+'">.snapshots</a></td><td colspan="'+Math.max(1, cols - 3)+'"></td></tr>');
-      var up = tb.find('tr').filter(function(){ return /Parent Directory/.test($(this).text()); }).first();
-      if (up.length) up.after(row); else tb.prepend(row);
-    };
     // Received copies (replicated here from another pool) with nothing
     // writable at their place: a ghost row each, with Restore. Where the
     // browser already lists the folder (an empty zfs mountpoint), that row
     // goes ghost instead and gets Restore in its Action menu.
     var addReceived = function(){
-      var tb = $('table.indexer tbody').not('.sb-hist').first();
+      // The folder rows' tbody: Parent Directory has one of its own.
+      var tb = $('table.indexer tbody').not('.sb-hist,.tablesorter-infoOnly').first();
       if (!tb.find('tr').length) return;
       $.each(r.received || {}, function(p, x){
         if (p.replace(/\/[^\/]*$/, '') != here) return;
         var link = $('a[id^="name_"]').filter(function(){ return ($(this).attr('data-sb-dir') || new URLSearchParams(this.search).get('dir') || '').replace(/\/+$/, '') == p; });
         if (link.length) { link.closest('tr').addClass('sb-ghost'); return; }
-        if ($('tr.sb-recv').filter(function(){ return this.getAttribute('data-path') == p; }).length) return;
-        var cols = $('table.indexer thead tr').first().children().length || 9;
-        var from = x.from.length ? 'from '+x.from.join(', ') : 'from another pool';
-        var row = $('<tr class="sb-ghost sb-recv" title="Received '+esc(from)+': only its snapshots are on this pool. Restore makes a writable copy here.">'+
-          '<td></td><td><i class="fa fa-database" style="opacity:.6"></i></td><td style="opacity:.6">'+esc(p.split('/').pop())+' <small>(received '+esc(from)+', '+x.snaps.length+' snapshot'+(x.snaps.length == 1 ? '' : 's')+')</small></td>'+
-          '<td colspan="'+Math.max(1, cols - 4)+'"></td><td class="sb-hact"><a class="sb-recv-restore" title="Restore"><i class="fa fa-history"></i></a></td></tr>').attr('data-path', p);
-        // After the real folders, in name order.
-        var after = null;
-        tb.find('a[id^="name_"]').each(function(){ if ($(this).text().localeCompare(p.split('/').pop()) < 0) after = $(this).closest('tr'); });
-        if (after) after.after(row); else tb.prepend(row);
+        var row = $('tr.sb-recv').filter(function(){ return this.getAttribute('data-path') == p; });
+        if (!row.length) {
+          var cols = $('table.indexer thead tr').first().children().length || 9;
+          var from = x.from.length ? 'from '+x.from.join(', ') : 'from another pool';
+          row = $('<tr class="sb-ghost sb-recv" title="Received '+esc(from)+': only its snapshots are on this pool. Restore makes a writable copy here.">'+
+            '<td></td><td><i class="fa fa-database" style="opacity:.6"></i></td><td><a class="sb-recv-restore" title="Restore" style="cursor:pointer;margin-right:8px"><i class="fa fa-undo"></i></a><span style="opacity:.6">'+esc(p.split('/').pop())+' <small>(received '+esc(from)+', '+x.snaps.length+' snapshot'+(x.snaps.length == 1 ? '' : 's')+')</small></span></td>'+
+            '<td colspan="'+Math.max(1, cols - 3)+'"></td></tr>').attr({'data-path':p, 'data-name':p.split('/').pop(), 'data-dir':'1'});
+        }
+        place(tb, row);
       });
     };
     var restoreReceived = function(p){
@@ -202,17 +217,14 @@ $(function(){
       crumbs();
       addReceived();
       addHistory();
-      addZfsSnapdir();
       placeShown();
       $('a[id^="name_"]').each(function(){
         // data-sb-dir keeps the row's own path once its link is redirected.
         var p = $(this).attr('data-sb-dir') || new URLSearchParams(this.search).get('dir'), k = p && r.marks[p.replace(/\/+$/, '')];
         if (!k) return;
-        if (k == 'store') {
-          $(this).closest('tr').addClass('sb-ghost');
-          // On the pool root, .snapshots opens the root's own snapshots.
-          if (r.rootsnaps && !$(this).attr('data-sb-dir')) $(this).attr({'data-sb-dir': p, href: '/Main/Browse?dir='+encodeURIComponent(r.rootsnaps)});
-        }
+        // btrfs .snapshots stays out of the list: snapshots are reached by
+        // View snapshots, Restore and History instead.
+        if (k == 'store') { $(this).closest('tr').hide(); return; }
         if (r.ro.indexOf(p.replace(/\/+$/, '')) >= 0 && !$(this).next('.sb-lock').length)
           $(this).after(' <i class="fa fa-lock sb-lock" title="Read-only" style="opacity:.7"></i>');
         $(this).closest('tr').find('i.fa-folder-o').removeClass('fa-folder-o').addClass('fa-'+icons[k][0])
@@ -231,10 +243,23 @@ $(function(){
             opts.splice(i < 0 ? opts.length : i, 0, {text:text, icon:icon, action:function(e){ e.preventDefault(); fn(p); }});
           };
           var live = inHist(p) && !/\/\.(zfs|snapshots)(\/|$)/.test(p), k = r.marks[p];
-          if (live) add('Restore', 'fa-history', versions);
+          if (live) add('Restore', 'fa-undo', versions);
           if (live && row.attr('type') == 'f') add((p in shown) ? 'Hide history' : 'History', 'fa-clock-o', toggleHistory);
           if (k == 'dataset' || k == 'subvolume') add('View snapshots', 'fa-camera', snapshots);
-          if (r.received && r.received[p]) add('Restore', 'fa-history', restoreReceived);
+          if ((k == 'dataset' || k == 'subvolume') && r.rels && p in r.rels) {
+            add('Take snapshot', 'fa-camera', takeSnapshot);
+            if (r.targets && r.targets.length) add('Replicate', 'fa-clone', replicate);
+            // Destructive mode: back to an older snapshot, or forward to one
+            // newer than the snapshot it was made from (btrfs).
+            var sl = r.destructive && r.snaps[p] ? r.snaps[p] : [], ai = sl.map(function(x){ return x.name; }).indexOf((r.at || {})[p]);
+            if (ai >= 0 && ai < sl.length - 1) add('Fast forward', 'fa-fast-forward', function(q){ rollback(q, sl.slice(ai + 1), true); });
+            if (sl.length && r.rels[p] !== '') add('Roll back', 'fa-backward', function(q){ rollback(q, ai >= 0 ? sl.slice(0, ai + 1) : sl, false); });
+          }
+          if (r.received && r.received[p]) add('Restore', 'fa-undo', restoreReceived);
+          // A pool or drive's own folder (Unassigned Devices too) opens the
+          // Snapshot Manager there.
+          var id = p.replace(/^\/mnt\//, '');
+          if (r.pools && r.pools.indexOf(id) >= 0 && p == '/mnt/'+id) add('Manage snapshots', 'fa-camera', function(){ location.href = '/Settings/SnapshotManager?pool='+encodeURIComponent(id); });
         }
         return attach.apply(this, arguments);
       };
@@ -266,6 +291,69 @@ $(function(){
       if (p in shown) { delete shown[p]; $('tr[data-for]').filter(function(){ return this.getAttribute('data-for') == p; }).remove(); return; }
       shown[p] = null;
       post({cmd:'versions', path:p}, function(v){ if (!(p in shown)) return; shown[p] = v; placeShown(); });
+    };
+    // Fetch the marks again (after a new snapshot), keeping this r.
+    var refresh = function(){
+      $.post(url, {cmd:'marks', path:dir, csrf_token:csrf_token}, function(r2){ if (r2 && r2.marks) $.extend(r, r2); }, 'json');
+    };
+    var kindOf = function(){ return r.fs == 'zfs' ? 'dataset' : 'subvolume'; };
+    // Roll back or fast forward the whole subvolume/dataset to a snapshot
+    // (Destructive mode; the same action as on the pool tab).
+    var rollback = function(p, list, fwd){
+      var name = p.split('/').pop(), word = fwd ? 'Fast forward' : 'Roll back';
+      var pick = '<select id="sb-opt"'+selStyle+'>'+list.slice().reverse().map(function(x){ return '<option value="'+esc(x.name)+'">'+esc(x.name)+' ('+esc(stamp(x.created))+')</option>'; }).join('')+'</select>';
+      var text = (fwd ? 'Everything in <b>'+esc(name)+'</b> moves forward to the snapshot below. Changes made in it since <b>'+esc(r.at[p])+'</b> are lost.'
+        : 'Everything in <b>'+esc(name)+'</b> goes back to the snapshot below. Changes made since then are lost.')+'<br><br>Snapshot: '+pick+
+        (r.fs == 'zfs' ? '<br><br>zfs also deletes every snapshot newer than the one you pick.' : '<br><br>Its snapshots are kept.')+
+        '<br><br>Stop Docker containers and VMs that use it first.<br><br><b>This cannot be undone.</b>';
+      setTimeout(function(){
+        swal({title:word+' '+esc(name)+'?', type:'warning', html:true, showCancelButton:true, confirmButtonText:word, closeOnConfirm:true, text:text}, function(ok){
+          if (!ok) return;
+          post({cmd:'rollback', rel:r.rels[p], snap:$('#sb-opt').val()}, function(res){
+            setTimeout(function(){ swal({title:fwd ? 'Fast-forwarded' : 'Rolled back', text:res.msg, type:'success'}, function(){ location.reload(); }); }, 150);
+          });
+        });
+      }, 100);
+    };
+    var selStyle = ' style="display:inline-block;width:auto;min-width:240px;margin-top:8px"';
+    // Take snapshot: a name (blank for manual_<time>), whether nested
+    // ones go too, and on btrfs read-only or writable.
+    var takeSnapshot = function(p){
+      var rel = r.rels[p], name = p.split('/').pop();
+      var opts = '<div class="sb-snapopts"><label><input type="checkbox" id="sb-kids"> Include '+(r.fs == 'zfs' ? 'child datasets' : 'nested subvolumes')+'</label>'+
+        (r.fs == 'zfs' ? '' : '<label><input type="checkbox" id="sb-ro" checked> Read-only</label>')+'</div>';
+      setTimeout(function(){
+        var d = new Date(), z = function(n){ return ('0'+n).slice(-2); };
+        // Its own name box: a swal input dialog would style the checkboxes
+        // under it as text boxes.
+        var ph = 'manual_'+d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'_'+z(d.getHours())+'-'+z(d.getMinutes())+'-'+z(d.getSeconds());
+        swal({title:'Snapshot '+esc(name), html:true, showCancelButton:true, confirmButtonText:'Snapshot', closeOnConfirm:false, showLoaderOnConfirm:true,
+          text:'<b>Each snapshot is kept until you prune it.</b><br><br>Name<input type="text" id="sb-name" class="swal-input-show sb-name" placeholder="'+ph+'">'+opts}, function(ok){
+          if (!ok) return;
+          var nm = $.trim($('#sb-name').val() || ''), kids = $('#sb-kids').prop('checked') ? 1 : '', ro = $('#sb-ro').prop('checked') ? 1 : '';
+          post({cmd:'snapshot', rel:rel, name:nm, recursive:kids, readonly:ro}, function(res){
+            refresh();
+            var bad = res.failed && res.failed.length;
+            swal({title:bad ? 'Some did not go through' : 'Snapshot taken', type:bad ? 'warning' : 'success',
+              text:(res.count ? res.count+' snapshot'+(res.count == 1 ? '' : 's')+' taken.' : '')+(bad ? '\n'+res.failed.join('\n') : '')});
+          });
+        });
+        setTimeout(function(){ $('#sb-name').focus(); }, 50);
+      }, 100);
+    };
+    // Replicate to another pool of the same kind, as an Unraid task.
+    var replicate = function(p){
+      var rel = r.rels[p];
+      var pick = '<select id="sb-target"'+selStyle+'>' + r.targets.map(function(t){ return '<option>'+esc(t)+'</option>'; }).join('') + '</select>';
+      var where = r.fs == 'zfs' ? 'to <b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : 'to <b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'/</b>';
+      setTimeout(function(){
+        swal({title:'Replicate '+esc(rel), type:'info', html:true, showCancelButton:true, confirmButtonText:'Replicate', closeOnConfirm:true,
+          text:'Takes a new snapshot and sends it '+where+'. Later runs only send changes.<br><br>Target pool: '+pick}, function(ok){
+          if (!ok) return;
+          var target = $('#sb-target').val();
+          post({cmd:'replicate', rel:rel, target:target}, function(res){ openPlugin(res.task, 'Replicate '+rel+' to '+target, '', 'loadList'); refresh(); });
+        });
+      }, 100);
     };
     // Snapshots of a dataset/subvolume, newest first, each opening in the file browser.
     var snapshots = function(p){

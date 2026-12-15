@@ -1,0 +1,21 @@
+#!/bin/bash
+# stop-runs [seconds]: stops running autosnap and replicate runs so the
+# pools can unmount. SIGTERM first: autosnap stops between steps and
+# replicate takes back its half-received copy. Whatever is still going
+# after the given seconds (default 20) is killed, so this never holds up
+# stopping the array for longer than that.
+pat='plugins/snapshot-browser/(include/\.\./)?scripts/(autosnap|autorepl|replicate)'
+mapfile -t pids < <(pgrep -f "$pat")
+[ ${#pids[@]} -gt 0 ] || exit 0
+# Everything under them too (btrfs send/receive, zfs send/recv).
+tree() { local p c; for p in "$@"; do echo "$p"; for c in $(pgrep -P "$p"); do tree "$c"; done; done; }
+kill -TERM "${pids[@]}" 2>/dev/null
+for ((i = 0; i < ${1:-20} * 5; i++)); do
+    pgrep -f "$pat" >/dev/null || exit 0
+    sleep 0.2
+done
+mapfile -t pids < <(pgrep -f "$pat")
+mapfile -t all < <(tree "${pids[@]}")
+logger -t snapshot-browser "snapshot run still going after ${1:-20}s; killing it"
+kill -KILL "${all[@]}" 2>/dev/null
+exit 0

@@ -1,0 +1,140 @@
+#!/usr/bin/php -q
+<?php
+// autorepl [-n|--dry-run] [--job "pool/name>target"] [--quiet]
+// Run by cron every 15 minutes (--quiet): for each replication schedule
+// that is due (no repl_ snapshot on the source since its period started)
+// it runs scripts/replicate, then deletes the oldest repl_ snapshots on
+// both ends past their keep counts, never a replication base. --job runs
+// one saved schedule now, due or not, even one that is off.
+// Its own lock, apart from autosnap's, so a long send never holds up the
+// scheduled snapshots; a run still going makes the next one skip.
+define('SNAPSHOT_BROWSER_CLI', 1);
+require_once __DIR__.'/../include/lib.php';
+
+const LOG = '/var/log/snapshot-browser-autosnap.log';
+const STATE = '/var/run/snapshot-browser-autorepl.json';
+$opt = getopt('n', ['dry-run', 'job:', 'quiet']);
+$dry = isset($opt['n']) || isset($opt['dry-run']);
+$only = $opt['job'] ?? null;
+$quiet = isset($opt['quiet']);
+
+function say($msg) {
+  global $dry, $quiet;
+  $line = date('Y-m-d H:i:s').' '.$msg."\n";
+  if (!$dry) @file_put_contents(LOG, $line, FILE_APPEND);
+  if (!$quiet) echo $line;
+}
+
+$lock = fopen('/var/run/snapshot-browser-autorepl.lock', 'c');
+if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) { say('a replication run is still going; skipping'); exit(0); }
+
+// Stop between steps when the array starts stopping or on SIGTERM; a
+// running send is stopped by the same signal (scripts/stop-runs) and
+// cleans up after itself.
+$stop = false;
+if (function_exists('pcntl_async_signals')) {
+  pcntl_async_signals(true);
+  foreach ([SIGTERM, SIGINT, SIGHUP] as $sig) pcntl_signal($sig, function() use (&$stop) { $stop = true; });
+}
+function stopping() { global $stop; return $stop || file_exists(STOPPING); }
+if (stopping()) { say('the array is stopping; skipping'); exit(0); }
+
+// The last result of each schedule, for the Schedules tab.
+$state = @json_decode(@file_get_contents(STATE), true) ?: [];
+function result($key, $ok, $msg, $secs) {
+  global $state, $dry;
+  if ($dry) return;
+  $state[$key] = ['time' => time(), 'ok' => $ok, 'msg' => $msg, 'secs' => $secs];
+  @file_put_contents(STATE, json_encode($state));
+}
+
+// prune deletes the repl_ snapshots of $rel on $pool past $keep, keeping
+// replication bases; returns how many went.
+function prune($pools, $pool, $rel, $keep, $label) {
+  global $dry;
+  ['fs' => $fs, 'z' => $z] = $pools[$pool];
+  $top = "/mnt/$pool";
+  $items = listing($top, $z, $fs);
+  if (!isset($items[$rel])) return 0;
+  shares($items, $pools, $pool, $fs, $top);
+  $protect = [];
+  foreach ($items[$rel]['snaps'] as $n => $sn) if (!empty($sn['base']) || !empty($sn['holds'])) $protect[$n] = 1;
+  $n = 0;
+  foreach (repl_expired($keep, array_keys($items[$rel]['snaps']), $protect) as $snap) {
+    say("$label: prune ".label($pool, $rel)." @ $snap");
+    if ($dry) { $n++; continue; }
+    if (stopping()) throw new RuntimeException('stopping, not finished');
+    $argv = $fs == 'zfs' ? ['zfs', 'destroy', ($rel === '' ? $z : "$z/$rel")."@$snap"] : ['btrfs', 'subvolume', 'delete', $items[$rel]['snaps'][$snap]['path']];
+    [$rc, , $err] = run($argv);
+    if ($rc != 0) say("$label: prune $snap: ".trim($err)); else $n++;
+  }
+  return $n;
+}
+
+$now = time();
+$repls = schedules()['repls'];
+$set = settings();
+$failed = 0; $ran = 0;
+foreach ($repls as $r) {
+  $key = label($r['pool'], $r['rel']).'>'.$r['target'];
+  $label = label($r['pool'], $r['rel']).' -> '.$r['target'];
+  if ($only !== null) { if ($key !== $only) continue; $ran++; }
+  elseif (!$r['enabled']) continue;
+  $pools = pools();
+  if (stopping()) { say('stopping: '.$label.' and the rest skipped'); break; }
+  $t0 = time();
+  @file_put_contents('/var/run/snapshot-browser-autorepl.running', $key);
+  try {
+    foreach ([$r['pool'], $r['target']] as $p) if (!isset($pools[$p])) throw new RuntimeException("$p not mounted");
+    ['fs' => $fs, 'z' => $z] = $pools[$r['pool']];
+    if ($pools[$r['target']]['fs'] != $fs) throw new RuntimeException("{$r['target']} is not $fs");
+    $items = listing("/mnt/{$r['pool']}", $z, $fs);
+    $rel = $r['rel'];
+    if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
+    // Due: nothing replicated since this period started.
+    if ($only === null) {
+      $last = max(array_map(fn($n) => repl_time($n) ?? 0, array_keys($items[$rel]['snaps'])) ?: [0]);
+      if ($last >= period_start($r['every'], $now)) continue;
+      $ran++;
+    }
+    // The one named, and with recursive every child (not received copies,
+    // the .snapshots store or exclusions), each sent on its own.
+    $targets = [$rel];
+    if ($r['recursive'])
+      foreach ($items as $k => $it) {
+        $k = (string)$k;
+        if ($k === $rel || strpos($k, "$rel/") !== 0 || !empty($it['recv']) || hidden($k, $set)) continue;
+        $targets[] = $k;
+      }
+    $sent = 0; $pruned = 0; $errors = [];
+    foreach ($targets as $t) {
+      if (stopping()) throw new RuntimeException('stopping, not finished');
+      $args = $fs == 'zfs' ? [$fs, $z, $t, $pools[$r['target']]['z']] : [$fs, $r['pool'], $t, $r['target']];
+      say("$label: replicate ".label($r['pool'], $t));
+      if (!$dry) {
+        [$rc, $out, $err] = run(array_merge([REPLICATE], $args));
+        if ($rc != 0) {
+          $why = trim(preg_replace('/^.*FAILED: /s', '', trim($out."\n".$err)));
+          say("$label: ".label($r['pool'], $t).": $why");
+          $errors[] = $why;
+          continue;
+        }
+        $sent++;
+      }
+      // Each end down to its keep count, once this send is through.
+      $pruned += prune($pools, $r['pool'], $t, $r['keep_src'], $label);
+      $pruned += prune($pools, $r['target'], $t, $r['keep_dst'], $label);
+    }
+    if ($errors) throw new RuntimeException(implode('; ', array_unique($errors)));
+    $msg = $dry ? count($targets).' to send' : "$sent sent, $pruned pruned";
+    say("$label: ok, $msg");
+    result($key, true, $msg, time() - $t0);
+  } catch (Throwable $e) {
+    say("$label: ERROR ".$e->getMessage());
+    result($key, false, $e->getMessage(), time() - $t0);
+    $failed++;
+  }
+}
+@unlink('/var/run/snapshot-browser-autorepl.running');
+if ($only !== null && !$ran) { say("no replication $only"); exit(1); }
+exit($failed ? 1 : 0);

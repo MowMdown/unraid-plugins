@@ -1,0 +1,22 @@
+#!/bin/bash
+# clean-incomplete <btrfs mount>...: deletes copies that never finished
+# receiving (a crash, power loss or kill during replication). btrfs keeps
+# a copy writable while it is received and makes it read-only at the
+# very end, so a writable .snapshots/<rel>/repl_* is one of those.
+# Only runs while no replication is receiving (they hold the lock shared).
+exec 9>/var/run/snapshot-browser-recv.lock
+flock -n -x 9 || exit 0
+for mnt in "$@"; do
+    [ "$(stat -f -c %T "$mnt" 2>/dev/null)" = btrfs ] || continue
+    declare -A ro=()
+    while read -r p; do ro[$p]=1; done < <(btrfs subvolume list -r "$mnt" | sed -n 's#^.* path \(<FS_TREE>/\)\{0,1\}##p')
+    while read -r p; do
+        case $p in .snapshots/*/repl_*|.snapshots/repl_*) ;; *) continue ;; esac
+        [ -n "${ro[$p]:-}" ] && continue
+        if btrfs subvolume delete "$mnt/$p" >/dev/null; then
+            logger -t snapshot-browser "deleted $mnt/$p: its replication never finished"
+            echo "Deleted unfinished copy $mnt/$p"
+        fi
+    done < <(btrfs subvolume list "$mnt" | sed -n 's#^.* path \(<FS_TREE>/\)\{0,1\}##p')
+done
+exit 0

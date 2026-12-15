@@ -1,0 +1,25 @@
+Menu="SnapshotManager:3"
+Title="Log"
+Tag="file-text-o"
+Markdown="false"
+---
+<style>
+#sbl-log{max-height:70vh;overflow:auto;background:var(--mild-background-color, rgba(128,128,128,.12));padding:10px;font-family:monospace;font-size:1.2rem;white-space:pre-wrap;margin:0}
+#sbl-ref{cursor:pointer;margin:0 6px;font-size:1.25em}
+#sbl-ref:hover{opacity:.7}
+</style>
+<div class="title"><span class="left"><i class="fa fa-file-text-o title"></i>Scheduled snapshots and replication</span><span class="right"><i class="fa fa-refresh" id="sbl-ref" title="Refresh"></i></span></div>
+<pre id="sbl-log">(empty)</pre>
+<script>
+$(function(){
+  var show = function(){
+    $.post('/plugins/snapshot-browser/include/actions.php', {csrf_token:csrf_token, cmd:'schedules'}, function(r){
+      var $l = $('#sbl-log');
+      $l.text(r.log && r.log.length ? r.log.join('\n') : '(empty)');
+      $l.scrollTop($l[0].scrollHeight);
+    }, 'json');
+  };
+  $('#sbl-ref').click(show);
+  show();
+});
+</script>

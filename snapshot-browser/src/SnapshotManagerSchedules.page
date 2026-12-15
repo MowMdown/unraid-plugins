@@ -1,0 +1,380 @@
+Menu="SnapshotManager:2"
+Title="Schedules"
+Tag="clock-o"
+Markdown="false"
+---
+<style>
+#sbs table.unraid{width:auto;min-width:0;margin:0 0 4px}
+#sbs table.unraid td{white-space:nowrap;vertical-align:middle;text-align:left}
+#sbs table.unraid input[type=checkbox]{margin:0}
+#sbs input.n{width:5em;min-width:0;margin:0}
+#sbs input.pn{width:10em;min-width:0;margin:0}
+#sbs select.sbs-pick{width:auto;min-width:12em;max-width:28em;margin:0 8px 0 0}
+#sbs select.pol{width:auto;min-width:9em;margin:0}
+#sbs .sb-warn{color:#e68a00;margin-left:6px}
+#sbs i.act{cursor:pointer;margin:0 6px;font-size:1.25em}
+#sbs i.act:hover{opacity:.7}
+#sbs table.sbs-own td{padding:0 4px;border:0;font-size:.9em}
+#sbs table.sbs-own tr:first-child td{opacity:.7;text-transform:lowercase}
+#sbs .sbs-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 0;margin:10px 0 0}
+#sbs .sbs-row input[type=button]{margin:0 8px 0 0}
+#sbs .sbs-row .sbs-lbl{min-width:9em;font-weight:bold}
+#sbs .sbs-sec{margin:0 0 28px}
+#sbs .off{opacity:.5}
+#sbs textarea#sbx-hide{width:100%;max-width:520px;height:6em;font-family:monospace;margin:4px 0}
+#sbs label.sbs-chk{display:block;margin:0 0 8px}
+#sbs .sbs-empty{opacity:.7;font-style:italic}
+</style>
+<div id="sbs">
+<div class="title"><span class="left"><i class="fa fa-clock-o title"></i>Scheduled snapshots</span></div>
+<blockquote class="inline_help">
+<p>One check runs every 15 minutes. For each schedule that is on, it takes the <b>autosnap_</b> snapshots that are due and deletes the oldest ones past the keep counts of its policy: <b>frequent</b> every 15 minutes, then <b>hourly</b>, <b>daily</b>, <b>weekly</b> (from Monday), <b>monthly</b> and <b>yearly</b>. A count of 0 takes none of that kind.</p>
+<p><b>Recursive</b> also covers every child dataset or subvolume, except copies received by replication, anything under Exclusions below, and children that have a schedule of their own.</p>
+<p>Only snapshots named <b>autosnap_…</b> are deleted here; replications are pruned by their own schedules below. The newest snapshot shared with another pool (the replication base) is always kept. Anything snapmgr also schedules is skipped.</p>
+</blockquote>
+<div class="sbs-sec">
+<table class="unraid" id="sbs-jobs"><thead><tr><td>On</td><td>Subvolume / dataset</td><td>Recursive</td><td>Policy</td><td>Keeps</td><td>Actions</td></tr></thead><tbody></tbody></table>
+<div class="sbs-row"><span class="sbs-lbl">Add schedule</span><select id="sbs-pool" class="sbs-pick" title="Pool or drive"></select><select id="sbs-rel" class="sbs-pick" title="Subvolume or dataset"></select><input type="button" id="sbs-add" value="Add"></div>
+<blockquote class="inline_help"><p>Pick a pool or drive, then the subvolume or dataset to snapshot. Ones that already have a schedule are not listed.</p></blockquote>
+<div class="sbs-row"><input type="button" class="sbs-save" data-sec="j" value="Apply" disabled><input type="button" class="sbs-undo" data-sec="j" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-history title"></i>Retention policies</span></div>
+<blockquote class="inline_help"><p>How many snapshots of each kind a schedule keeps. Rename or add your own; a policy in use cannot be removed.</p></blockquote>
+<div class="sbs-sec">
+<table class="unraid" id="sbs-pols"><thead><tr><td>Name</td><td>Frequent</td><td>Hourly</td><td>Daily</td><td>Weekly</td><td>Monthly</td><td>Yearly</td><td></td></tr></thead><tbody></tbody></table>
+<div class="sbs-row"><input type="button" id="sbs-addpol" value="Add policy"></div>
+<div class="sbs-row"><input type="button" class="sbs-save" data-sec="p" value="Apply" disabled><input type="button" class="sbs-undo" data-sec="p" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-exchange title"></i>Scheduled replication</span></div>
+<blockquote class="inline_help">
+<p>Each row sends a subvolume or dataset to the same name on another pool or drive of the same kind (btrfs to btrfs, zfs to zfs), on its own schedule: <b>every 15 minutes</b>, <b>hourly</b>, <b>daily</b> or <b>weekly</b> (from Monday). The same 15-minute check starts a replication once its period has begun and nothing was replicated in it yet. Each send is incremental from the newest replication both ends share, so after the first full copy only the changes go across. A replication still running when the next check comes is left to finish; it is never started twice. With <b>Recursive</b>, every child is sent too, each on its own (not received copies or anything under Exclusions).</p>
+<p><b>Keep on source</b> and <b>Keep on target</b> are how many replications each end keeps after a successful send; older ones are deleted, oldest first. The two ends do different jobs, so they usually differ:</p>
+<p><b>On the source</b> (often a fast, small pool like cache) a replication is only needed as the starting point for the next incremental send: the newest one both ends share, plus one or two spares in case a send fails. Every replication kept there holds on to the data it saw, so a file deleted from cache keeps using space on cache until the last replication holding it is gone. Keep this low: 2 or 3.</p>
+<p><b>On the target</b> (often a bigger backup pool or drive) the replications are your history: the versions you would restore from. Keep as many as you want to be able to go back to, e.g. 14 dailies for two weeks, or 48 hourlies for two days.</p>
+<p>The newest replication both ends share (the replication base) is never deleted on either end, whatever the counts, so the next send can always be incremental. Only replications are deleted here, never autosnap_ or other snapshots. A target that is not mounted (an unplugged Unassigned Devices drive) is skipped and shown under Last run. Stopping the array stops a running replication within seconds and removes its unfinished copy.</p>
+</blockquote>
+<div class="sbs-sec">
+<table class="unraid" id="sbs-repls"><thead><tr><td>On</td><td>Source</td><td></td><td>Target</td><td>Recursive</td><td>Every</td><td>Keep on source</td><td>Keep on target</td><td>Last run</td><td>Actions</td></tr></thead><tbody></tbody></table>
+<div class="sbs-row"><span class="sbs-lbl">Add replication</span><select id="sbr-pool" class="sbs-pick" title="Source pool or drive"></select><select id="sbr-rel" class="sbs-pick" title="Subvolume or dataset"></select><i class="fa fa-long-arrow-right" style="margin:0 8px 0 0"></i><select id="sbr-target" class="sbs-pick" title="Target pool or drive"></select><input type="button" id="sbr-add" value="Add"></div>
+<div class="sbs-row"><input type="button" class="sbs-save" data-sec="r" value="Apply" disabled><input type="button" class="sbs-undo" data-sec="r" value="Reset" disabled></div>
+</div>
+<blockquote class="inline_help"><p>Each section has its own <b>Apply</b> and <b>Reset</b>: Apply saves only that section, Reset puts back what is saved for it.</p></blockquote>
+
+<div class="title"><span class="left"><i class="fa fa-eye-slash title"></i>Exclusions</span></div>
+<blockquote class="inline_help"><p>Excluded subvolumes and datasets are left out of the Snapshot Browser tree and are never snapshotted or pruned by a recursive schedule. Nothing is deleted. Patterns match the name relative to its pool; <b>*</b> matches anything, <b>/</b> included.</p></blockquote>
+<div class="sbs-sec">
+<label class="sbs-chk"><input type="checkbox" id="sbx-docker"> Exclude Docker image layers: everything inside the Docker directory (Settings › Docker) and any folder named with 64 hex digits</label>
+<b>Also exclude</b> <span class="sbs-empty">(one pattern per line)</span><br>
+<textarea id="sbx-hide" placeholder="system/libvirt*&#10;*/cache"></textarea>
+<div class="sbs-row"><input type="button" id="sbx-save" value="Apply" disabled><input type="button" id="sbx-undo" value="Reset" disabled></div>
+</div>
+
+</div>
+<script>
+$(function(){
+  var url = '/plugins/snapshot-browser/include/actions.php';
+  var PER = ['frequent','hourly','daily','weekly','monthly','yearly'];
+  var esc = function(t){ return $('<div>').text(t).html(); };
+  var data = null, saved = {}, pols = {}, jobs = [], repls = [];
+  var EVERY = {frequent:'every 15 min', hourly:'hourly', daily:'daily', weekly:'weekly'};
+  var rkey = function(r){ return label(r)+'>'+r.target; };
+  // A failed save shows its error once the confirm dialog has closed.
+  var err = function(r){ if (r && r.error) { setTimeout(function(){ swal({title:'Error', text:r.error, type:'error'}); }, 150); return true; } return false; };
+  var post = function(args, done){ $.post(url, $.extend({csrf_token:csrf_token}, args), done, 'json'); };
+  var label = function(j){ return j.rel === '' ? j.pool : j.pool+'/'+j.rel; };
+  var keepText = function(k){
+    var t = PER.filter(function(p){ return k[p] > 0; }).map(function(p){ return k[p]+' '+p; });
+    return t.length ? t.join(', ') : 'nothing';
+  };
+  // Each section (j schedules, p policies, r replications) is applied and
+  // reset on its own; saved[k] is the JSON of what is saved for it.
+  var copy = function(o){ return JSON.parse(JSON.stringify(o)); };
+  var cur = function(){ return {p:pols, j:jobs, r:repls}; };
+  var changed = function(k){ return JSON.stringify(cur()[k]) != saved[k]; };
+  var dirty = function(){
+    ['j','p','r'].forEach(function(k){ $('.sbs-save[data-sec='+k+'],.sbs-undo[data-sec='+k+']').prop('disabled', !changed(k)); });
+    var dj = changed('j') || changed('p'), dr = changed('r');
+    $('#sbs-jobs .run').toggleClass('off', dj).attr('data-dirty', dj ? 1 : '');
+    $('#sbs-repls .rrun').toggleClass('off', dr).attr('data-dirty', dr ? 1 : '');
+  };
+  var counts = function(k, name){
+    return PER.map(function(p){ return '<td><input class="n" type="number" min="0" max="10000" data-pol="'+esc(name)+'" data-k="'+p+'" value="'+k[p]+'"></td>'; }).join('');
+  };
+  var draw = function(){
+    var names = Object.keys(pols);
+    var $p = $('#sbs-pols tbody').empty();
+    names.forEach(function(n){
+      var used = jobs.some(function(j){ return j.policy == n; });
+      $p.append('<tr><td><input type="text" class="pn" value="'+esc(n)+'" data-old="'+esc(n)+'"></td>'+counts(pols[n], n)+
+        '<td>'+(used ? '' : '<i class="fa fa-trash act delpol" data-pol="'+esc(n)+'" title="Remove policy"></i>')+'</td></tr>');
+    });
+    var $j = $('#sbs-jobs tbody').empty();
+    if (!jobs.length) $j.append('<tr><td colspan="6" class="sbs-empty">No schedules yet. Pick a subvolume or dataset below and add one.</td></tr>');
+    jobs.forEach(function(j, i){
+      var k = j.policy == 'custom' ? j.own : (pols[j.policy] || {});
+      var clash = data.snapmgr.indexOf(j.pool+'\n'+j.rel) >= 0;
+      var gone = !data.pools[j.pool] || data.pools[j.pool].rels.indexOf(j.rel) < 0;
+      var opts = names.map(function(n){ return '<option'+(n == j.policy ? ' selected' : '')+'>'+esc(n)+'</option>'; }).join('')+
+        '<option value="custom"'+(j.policy == 'custom' ? ' selected' : '')+'>custom…</option>';
+      $j.append('<tr data-i="'+i+'"><td><input type="checkbox" class="on"'+(j.enabled ? ' checked' : '')+'></td>'+
+        '<td>'+esc(label(j))+(clash ? ' <span class="sb-warn" title="snapmgr also schedules this one, so this schedule is skipped until it is turned off in one of them"><i class="fa fa-exclamation-triangle"></i> also in snapmgr</span>' : '')+
+          (gone ? ' <span class="sb-warn" title="Not mounted or no longer there"><i class="fa fa-exclamation-triangle"></i> not found</span>' : '')+'</td>'+
+        '<td><input type="checkbox" class="rec"'+(j.recursive ? ' checked' : '')+' title="Also every child under it, except received copies and anything under Exclusions"></td>'+
+        '<td><select class="pol">'+opts+'</select></td>'+
+        '<td>'+(j.policy == 'custom' ? '<table class="sbs-own"><tr>'+PER.map(function(p){ return '<td>'+p+'</td>'; }).join('')+'</tr><tr>'+counts(j.own, '\n'+i)+'</tr></table>' : esc(keepText(k)))+'</td>'+
+        '<td><i class="fa fa-eye act run" data-dry="1" title="Preview: what a run now would take and delete"></i>'+
+          '<i class="fa fa-play act run" title="Run now"></i>'+
+          '<i class="fa fa-trash act del" title="Remove schedule (its snapshots stay)"></i></td></tr>');
+    });
+    drawRepls();
+    // Pickers: what has no schedule yet.
+    var pool = $('#sbs-pool').val();
+    var $s = $('#sbs-pool').empty();
+    Object.keys(data.pools).forEach(function(id){ $s.append('<option value="'+esc(id)+'">'+esc(id)+' ('+data.pools[id].fs+')</option>'); });
+    if (pool && data.pools[pool]) $s.val(pool);
+    rels();
+    var rp = $('#sbr-pool').val(), $rs = $('#sbr-pool').empty();
+    Object.keys(data.pools).forEach(function(id){ $rs.append('<option value="'+esc(id)+'">'+esc(id)+' ('+data.pools[id].fs+')</option>'); });
+    if (rp && data.pools[rp]) $rs.val(rp);
+    rrels();
+    dirty();
+  };
+  // Pools of the same kind as $id, for a replication target.
+  var targetsOf = function(id){ return Object.keys(data.pools).filter(function(q){ return q != id && data.pools[q].fs == (data.pools[id] || {}).fs; }); };
+  var ago = function(t){
+    var d = new Date(t * 1000), now = new Date();
+    var hm = ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
+    return (d.toDateString() == now.toDateString() ? 'today ' : d.toLocaleDateString()+' ')+hm;
+  };
+  var drawRepls = function(){
+    var $b = $('#sbs-repls tbody').empty();
+    if (!repls.length) $b.append('<tr><td colspan="10" class="sbs-empty">No scheduled replications yet. Pick a source and target below and add one.</td></tr>');
+    repls.forEach(function(r, i){
+      var st = (data.replstate || {})[rkey(r)], last;
+      if (data.replrunning && data.replrunning == rkey(r)) last = '<i class="fa fa-spinner fa-spin"></i> running';
+      else if (!st) last = '<span class="sbs-empty">never</span>';
+      else last = (st.ok ? '<i class="fa fa-check" style="color:#3c3"></i> ' : '<i class="fa fa-exclamation-triangle sb-warn" style="margin:0"></i> ')+
+        esc(ago(st.time))+(st.secs >= 60 ? ', '+Math.round(st.secs / 60)+' min' : '')+' <span class="sbs-empty" title="'+esc(st.msg)+'">'+esc(st.msg.length > 50 ? st.msg.slice(0, 50)+'…' : st.msg)+'</span>';
+      var tg = targetsOf(r.pool);
+      if (tg.indexOf(r.target) < 0) tg.unshift(r.target);
+      $b.append('<tr data-i="'+i+'"><td><input type="checkbox" class="ron"'+(r.enabled ? ' checked' : '')+'></td>'+
+        '<td>'+esc(label(r))+'</td><td><i class="fa fa-long-arrow-right"></i></td>'+
+        '<td><select class="rtarget pol">'+tg.map(function(q){ return '<option'+(q == r.target ? ' selected' : '')+'>'+esc(q)+'</option>'; }).join('')+'</select></td>'+
+        '<td><input type="checkbox" class="rrec"'+(r.recursive ? ' checked' : '')+' title="Also every child under it, each sent on its own, except received copies and anything under Exclusions"></td>'+
+        '<td><select class="revery pol">'+Object.keys(EVERY).map(function(e){ return '<option value="'+e+'"'+(e == r.every ? ' selected' : '')+'>'+EVERY[e]+'</option>'; }).join('')+'</select></td>'+
+        '<td><input class="n rk" type="number" min="1" max="10000" data-k="keep_src" value="'+r.keep_src+'"></td>'+
+        '<td><input class="n rk" type="number" min="1" max="10000" data-k="keep_dst" value="'+r.keep_dst+'"></td>'+
+        '<td>'+last+'</td>'+
+        '<td><i class="fa fa-eye act rrun" data-dry="1" title="Preview: what a run now would send and delete"></i>'+
+          '<i class="fa fa-play act rrun" title="Run now"></i>'+
+          '<i class="fa fa-trash act rdel" title="Remove replication schedule (the replications stay)"></i></td></tr>');
+    });
+  };
+  var rrels = function(){
+    var id = $('#sbr-pool').val(), $r = $('#sbr-rel').empty(), $t = $('#sbr-target').empty();
+    if (!id) return;
+    data.pools[id].rels.forEach(function(r){ if (r !== '') $r.append('<option value="'+esc(r)+'">'+esc(r)+'</option>'); });
+    targetsOf(id).forEach(function(q){ $t.append('<option value="'+esc(q)+'">'+esc(q)+'</option>'); });
+    $('#sbr-add').prop('disabled', !$r.children().length || !$t.children().length);
+  };
+  var rels = function(){
+    var id = $('#sbs-pool').val(), $r = $('#sbs-rel').empty();
+    if (!id) return;
+    data.pools[id].rels.forEach(function(r){
+      if (jobs.some(function(j){ return j.pool == id && j.rel == r; })) return;
+      $r.append('<option value="'+esc(r)+'">'+(r === '' ? '(whole pool)' : esc(r))+'</option>');
+    });
+    $('#sbs-add').prop('disabled', !$r.children().length);
+  };
+  // Sections with unsaved changes keep them, except the one just applied.
+  var load = function(r, applied){
+    var keep = {};
+    if (data) ['j','p','r'].forEach(function(k){ keep[k] = k != applied && changed(k); });
+    data = r;
+    var fresh = {p:r.policies, j:r.jobs.map(function(j){ return {pool:j.pool, rel:j.rel, enabled:j.enabled, recursive:j.recursive, policy:j.policy, own:j.own}; }), r:r.repls};
+    if (!keep.p) pols = copy(fresh.p);
+    if (!keep.j) jobs = copy(fresh.j);
+    if (!keep.r) repls = copy(fresh.r);
+    saved = {p:JSON.stringify(fresh.p), j:JSON.stringify(fresh.j), r:JSON.stringify(fresh.r)};
+    draw();
+    if (!xsaved) xshow(r.settings);
+  };
+  // Exclusions (settings.json): Apply lights up once something changes,
+  // asks to confirm, then saves.
+  var xsaved = null;
+  var xshow = function(set){
+    xsaved = set;
+    $('#sbx-docker').prop('checked', set.hide_docker);
+    $('#sbx-hide').val(set.hide.join('\n'));
+    $('#sbx-save,#sbx-undo').prop('disabled', true);
+  };
+  var patterns = function(){ return $('#sbx-hide').val().split('\n').map(function(x){ return x.trim(); }).filter(function(x){ return x; }); };
+  $('#sbx-docker,#sbx-hide').on('input change', function(){
+    if (!xsaved) return;
+    var same = $('#sbx-docker').prop('checked') == xsaved.hide_docker && patterns().join('\n') == xsaved.hide.join('\n');
+    $('#sbx-save,#sbx-undo').prop('disabled', same);
+  });
+  $('#sbx-undo').click(function(){ xshow(xsaved); });
+  $('#sbx-save').click(function(){
+    var docker = $('#sbx-docker').prop('checked'), list = patterns();
+    swal({title:'Apply exclusions?', type:'info', html:true, showCancelButton:true, confirmButtonText:'Apply', closeOnConfirm:true,
+      text:'Docker image layers: <b>'+(docker ? 'excluded' : 'included')+'</b><br>Also excluded: '+(list.length ? '<b>'+list.map(esc).join('</b>, <b>')+'</b>' : 'nothing else')+
+        '<br><br>Excluded ones are left out of the Snapshot Browser tree and recursive schedules. Nothing is deleted.'}, function(ok){
+      if (!ok) return;
+      post({cmd:'settings', hide_docker:docker ? 1 : '', hide:list.join('\n')}, function(r){
+        if (err(r)) return;
+        xshow(r.settings);
+        // The tree on the Snapshot Browser tab, and the pickers here.
+        Object.keys(window).filter(function(k){ return /^sbReload\d+$/.test(k); }).forEach(function(k){ window[k](); });
+        reload();
+      });
+    });
+  });
+  var reload = function(){ post({cmd:'schedules'}, load); };
+  reload();
+  $('#sbs-pool').change(rels);
+  $('#sbr-pool').change(rrels);
+  $('#sbr-add').click(function(){
+    var r = {pool:$('#sbr-pool').val(), rel:$('#sbr-rel').val(), target:$('#sbr-target').val(), enabled:true, recursive:false, every:'daily', keep_src:3, keep_dst:14};
+    if (repls.some(function(x){ return rkey(x) == rkey(r); })) { swal({title:'Already there', text:label(r)+' to '+r.target+' is already scheduled.', type:'info'}); return; }
+    repls.push(r);
+    draw();
+  });
+  $('#sbs-repls').on('change input', '.ron,.rrec,.rtarget,.revery,.rk', function(){
+    var r = repls[+$(this).closest('tr[data-i]').attr('data-i')];
+    if ($(this).hasClass('ron')) r.enabled = this.checked;
+    else if ($(this).hasClass('rrec')) r.recursive = this.checked;
+    else if ($(this).hasClass('rtarget')) r.target = this.value;
+    else if ($(this).hasClass('revery')) r.every = this.value;
+    else r[$(this).attr('data-k')] = Math.max(1, Math.min(10000, parseInt(this.value, 10) || 1));
+    dirty();
+  });
+  $('#sbs-repls').on('click', '.rdel', function(){ repls.splice(+$(this).closest('tr[data-i]').attr('data-i'), 1); draw(); });
+  $('#sbs-repls').on('click', '.rrun', function(){
+    if ($(this).attr('data-dirty')) { swal({title:'Apply first', text:'Run now and Preview use the saved schedules.', type:'info'}); return; }
+    var r = repls[+$(this).closest('tr[data-i]').attr('data-i')], dry = !!$(this).attr('data-dry');
+    var name = label(r)+' to '+r.target;
+    var go = function(){
+      post({cmd:'runrepl', job:rkey(r), dry:dry ? 1 : ''}, function(x){
+        setTimeout(function(){
+          if (dry) swal({title:'Preview of '+name, type:x.ok ? 'info' : 'error', html:true,
+            text:'<pre style="text-align:left;white-space:pre-wrap;max-height:50vh;overflow:auto">'+esc(x.out || x.error || '')+'</pre>'});
+          else if (!err(x)) { swal({title:'Replication started', text:name+' is running in the background. Its progress goes to the Log tab, and the result to Last run.', type:'success'}); reload(); }
+        }, 150);
+      });
+    };
+    if (dry) go();
+    else swal({title:'Replicate '+name+' now?', type:'info', html:true, showCancelButton:true, confirmButtonText:'Run', closeOnConfirm:true,
+      text:'Sends the changes since the last replication, then keeps the newest '+r.keep_src+' on '+esc(r.pool)+' and '+r.keep_dst+' on '+esc(r.target)+' (never the replication base).'},
+      function(ok){ if (ok) go(); });
+  });
+  $('#sbs-add').click(function(){
+    var first = Object.keys(pols)[0];
+    jobs.push({pool:$('#sbs-pool').val(), rel:$('#sbs-rel').val(), enabled:true, recursive:false,
+      policy:first || 'custom', own:$.extend({}, data.defaults['default'])});
+    draw();
+  });
+  $('#sbs-addpol').click(function(){
+    var n = 'policy', i = 1;
+    while (pols[n+i]) i++;
+    pols[n+i] = $.extend({}, data.defaults['default']);
+    draw();
+  });
+  // Count edits: a policy's, or a custom schedule's (data-pol "\n<index>").
+  $('#sbs-jobs,#sbs-pols').on('input change', 'input[data-k]', function(){
+    var who = $(this).attr('data-pol'), k = $(this).attr('data-k');
+    var obj = who.charAt(0) == '\n' ? jobs[+who.slice(1)].own : pols[who];
+    obj[k] = Math.max(0, Math.min(10000, parseInt(this.value, 10) || 0));
+    dirty();
+  });
+  $('#sbs-pols').on('change', 'input[data-k]', function(){ if ($(this).attr('data-pol').charAt(0) != '\n') draw(); });
+  $('#sbs-pols').on('change', 'input.pn', function(){
+    var old = $(this).attr('data-old'), n = this.value.trim();
+    if (!/^[A-Za-z0-9_.-]{1,32}$/.test(n) || n == 'custom' || (n != old && pols[n])) { this.value = old; return; }
+    var np = {};
+    Object.keys(pols).forEach(function(k){ np[k == old ? n : k] = pols[k]; });
+    pols = np;
+    jobs.forEach(function(j){ if (j.policy == old) j.policy = n; });
+    draw();
+  });
+  $('#sbs-pols').on('click', '.delpol', function(){ delete pols[$(this).attr('data-pol')]; draw(); });
+  $('#sbs-jobs').on('change', '.on,.rec,.pol', function(){
+    var j = jobs[+$(this).closest('tr[data-i]').attr('data-i')];
+    if ($(this).hasClass('on')) j.enabled = this.checked;
+    else if ($(this).hasClass('rec')) j.recursive = this.checked;
+    else { j.policy = this.value; draw(); return; }
+    dirty();
+  });
+  $('#sbs-jobs').on('click', '.del', function(){ jobs.splice(+$(this).closest('tr[data-i]').attr('data-i'), 1); draw(); });
+  $('#sbs-jobs').on('click', '.run', function(){
+    if ($(this).attr('data-dirty')) { swal({title:'Apply first', text:'Run now and Preview use the saved schedules.', type:'info'}); return; }
+    var j = jobs[+$(this).closest('tr[data-i]').attr('data-i')], dry = !!$(this).attr('data-dry');
+    var go = function(){
+      post({cmd:'runschedule', job:label(j), dry:dry ? 1 : ''}, function(r){
+        setTimeout(function(){
+          swal({title:(dry ? 'Preview of ' : '')+label(j), type:r.ok ? (dry ? 'info' : 'success') : 'error', html:true,
+            text:'<pre style="text-align:left;white-space:pre-wrap;max-height:50vh;overflow:auto">'+esc(r.out || r.error || '')+'</pre>'});
+        }, 150);
+      });
+    };
+    if (dry) go();
+    else swal({title:'Run '+label(j)+' now?', type:'info', html:true, showCancelButton:true, confirmButtonText:'Run', closeOnConfirm:true,
+      text:'Takes the autosnap_ snapshots that are due and deletes the ones past the keep counts ('+esc(keepText(j.policy == 'custom' ? j.own : pols[j.policy]))+').'},
+      function(ok){ if (ok) go(); });
+  });
+  // A schedule whose policy is gone (renamed or removed) goes back to its
+  // saved one, or the first policy.
+  var fixPolicies = function(){
+    var sj = JSON.parse(saved.j), first = Object.keys(pols)[0];
+    jobs.forEach(function(j){
+      if (j.policy == 'custom' || pols[j.policy]) return;
+      var o = sj.filter(function(x){ return x.pool == j.pool && x.rel == j.rel; })[0];
+      j.policy = o && pols[o.policy] ? o.policy : (first || 'custom');
+    });
+  };
+  $('.sbs-undo').click(function(){
+    var k = $(this).attr('data-sec'), v = JSON.parse(saved[k]);
+    if (k == 'p') { pols = v; fixPolicies(); } else if (k == 'j') jobs = v; else repls = v;
+    draw();
+  });
+  $('.sbs-save').click(function(){
+    var k = $(this).attr('data-sec'), title, text;
+    // What is saved, with only this section changed.
+    var out = {p:JSON.parse(saved.p), j:JSON.parse(saved.j), r:JSON.parse(saved.r)};
+    out[k] = copy(cur()[k]);
+    if (k == 'p') {
+      // Saved schedules follow a renamed policy.
+      out.j.forEach(function(sj){
+        if (sj.policy == 'custom' || out.p[sj.policy]) return;
+        var cj = jobs.filter(function(j){ return j.pool == sj.pool && j.rel == sj.rel; })[0];
+        if (cj && out.p[cj.policy]) sj.policy = cj.policy;
+      });
+      title = 'Apply retention policies?';
+      text = Object.keys(pols).map(function(n){ return '<b>'+esc(n)+'</b>: '+esc(keepText(pols[n])); }).join('<br>')+
+        '<br><br>Schedules using them delete autosnap_ snapshots past these counts at the next check.';
+    } else if (k == 'j') {
+      var miss = jobs.filter(function(j){ return j.policy != 'custom' && !out.p[j.policy]; });
+      if (miss.length) { swal({title:'Apply policies first', text:'Policy '+miss[0].policy+' is not saved yet: apply Retention policies first.', type:'info'}); return; }
+      title = 'Apply scheduled snapshots?';
+      text = (jobs.length ? jobs.map(function(j){
+        return '<b>'+esc(label(j))+'</b>'+(j.recursive ? ' (recursive)' : '')+': '+(j.enabled ? '' : 'off, ')+esc(j.policy == 'custom' ? keepText(j.own) : j.policy+' = '+keepText(pols[j.policy]));
+      }).join('<br>') : 'none')+'<br><br>The next check (every 15 minutes) takes what is due, then deletes autosnap_ snapshots past these counts, never a replication base.';
+    } else {
+      title = 'Apply scheduled replication?';
+      text = (repls.length ? repls.map(function(r){
+        return '<b>'+esc(label(r))+'</b> → <b>'+esc(r.target)+'</b>'+(r.recursive ? ' (recursive)' : '')+': '+(r.enabled ? '' : 'off, ')+EVERY[r.every]+', keep '+r.keep_src+' on source, '+r.keep_dst+' on target';
+      }).join('<br>') : 'none')+'<br><br>The next check (every 15 minutes) sends what is due, then deletes replications past these counts, never a replication base.';
+    }
+    swal({title:title, type:'info', html:true, showCancelButton:true, confirmButtonText:'Apply', closeOnConfirm:true, text:text}, function(ok){
+      if (!ok) return;
+      // A custom schedule's own counts are saved as its keep.
+      post({cmd:'saveschedules', policies:JSON.stringify(out.p), jobs:JSON.stringify(out.j.map(function(j){ return $.extend({keep:j.own}, j); })), repls:JSON.stringify(out.r)}, function(r){
+        // The save replies with the schedules only: fetch the whole page state.
+        if (!err(r)) post({cmd:'schedules'}, function(x){ load(x, k); });
+      });
+    });
+  });
+});
+</script>

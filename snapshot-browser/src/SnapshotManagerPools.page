@@ -1,0 +1,7 @@
+Menu="SnapshotManager:1"
+Title="Snapshot Browser"
+Tag="hdd-o"
+Markdown="false"
+---
+<?$sbMulti = true;?>
+<?include "/usr/local/emhttp/plugins/snapshot-browser/include/pool-tab.php"?>
