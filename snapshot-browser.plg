@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.15">
-<!ENTITY md5       "371b4a3a1d032602a6b1ce9d7670a54a">
+<!ENTITY version   "2026.12.15a">
+<!ENTITY md5       "16a503c930407261b8af2f3006984ce4">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,13 @@
 
 <CHANGES>
 ###&version;
+- File browser: a deleted folder in history opens its copy in the snapshot
+- File browser: keep the path above the list in folders that are only in history
+- Restore received subvolumes and datasets from the pool tab and file browser
+- Pool tab: list received snapshots, show where repl_ snapshots went, keep replication bases on Prune
+- Replicate: tag received zfs datasets with their source
+
+###2026.12.15
 - Lay the repo out for several plugins
 - Move snapshot-browser into its own folder
 - Pool tab: start with .snapshots open, its folders collapsed
