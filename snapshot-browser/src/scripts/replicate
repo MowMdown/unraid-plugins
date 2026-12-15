@@ -2,7 +2,8 @@
 # replicate <zfs|btrfs> <source pool> <relative name> <target pool>
 # Snapshots the source and sends it to the same name on the target pool,
 # incrementally from the newest snapshot both sides share.
-#   zfs:   pool/rel@repl_<time>  ->  target/rel (unmounted, read-only)
+#   zfs:   pool/rel@repl_<time>  ->  target/rel (unmounted, read-only,
+#          tagged snapshot-browser:from=pool/rel)
 #   btrfs: pool/.snapshots/rel/repl_<time>  ->  target/.snapshots/rel/
 set -uo pipefail
 fs=$1 spool=$2 rel=$3 tpool=$4
@@ -38,6 +39,8 @@ if [ "$fs" = zfs ]; then
         say "Full send"
         zfs send "$snap" | zfs recv -u -o canmount=noauto -o readonly=on "$dst" || fail "send/recv"
     fi
+    # Tag the copy with where it came from, for the Datasets tab.
+    zfs set snapshot-browser:from="$src" "$dst" || say "Could not tag $dst with its source"
 else
     for p in "$spool" "$tpool"; do
         [ -e "/mnt/$p/.snapshots" ] || btrfs subvolume create "/mnt/$p/.snapshots" || fail "create /mnt/$p/.snapshots"
