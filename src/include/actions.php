@@ -88,6 +88,21 @@ function store($top) {
   if (!is_dir("$top/.snapshots")) must(['btrfs', 'subvolume', 'create', "$top/.snapshots"]);
   return "$top/.snapshots";
 }
+// snapdir makes .snapshots/<rel> (or .snapshots/.root for the top level).
+// Each folder it creates takes the owner, group and mode of the matching
+// folder in the live tree, so .snapshots/restic looks like restic.
+function snapdir($top, $rel) {
+  $dir = store($top);
+  foreach ($rel === '' ? ['.root'] : explode('/', $rel) as $i => $part) {
+    $dir .= "/$part";
+    if (is_dir($dir)) continue;
+    if (!@mkdir($dir, 0755)) fail("Cannot create $dir");
+    $src = $rel === '' ? $top : $top.'/'.implode('/', array_slice(explode('/', $rel), 0, $i + 1));
+    $st = @stat($src);
+    if ($st) { chmod($dir, $st['mode'] & 07777); chown($dir, $st['uid']); chgrp($dir, $st['gid']); }
+  }
+  return $dir;
+}
 
 // A relative name: path segments, no "..", nothing under a snapshot folder.
 function valid_rel($rel) {
@@ -414,7 +429,7 @@ case 'rename':
     if (!@rename($path, "$top/$new")) fail('Rename failed');
     // Keep its snapshots with it.
     if (is_dir("$top/.snapshots/$rel")) {
-      @mkdir(dirname("$top/.snapshots/$new"), 0755, true);
+      if (strpos($new, '/') !== false) snapdir($top, dirname($new));
       @rename("$top/.snapshots/$rel", "$top/.snapshots/$new");
     }
   }
@@ -443,8 +458,7 @@ case 'snapshot':
     must($argv);
   } else {
     // The top level goes in .snapshots/.root; its snapshot skips nested subvolumes.
-    $dir = store($top).'/'.($rel === '' ? '.root' : $rel);
-    @mkdir($dir, 0755, true);
+    $dir = snapdir($top, $rel);
     $argv = ['btrfs', 'subvolume', 'snapshot'];
     if (!empty($_POST['readonly'])) $argv[] = '-r';
     array_push($argv, $path, "$dir/$name");
