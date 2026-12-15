@@ -16,11 +16,11 @@ cd "$(dirname "$0")"
 root=$PWD
 
 name=${1:-}
-[ -n "$name" ] && [ -f "$name/plugin.sh" ] || {
+if [ -z "$name" ] || [ ! -f "$name/plugin.sh" ]; then
     echo "usage: ./build.sh <plugin> [--local]"
     echo "plugins: $(for f in */plugin.sh; do printf '%s ' "${f%/plugin.sh}"; done)"
     exit 2
-}
+fi
 local_only=false
 [ "${2:-}" = "--local" ] && local_only=true
 
