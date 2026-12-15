@@ -3,7 +3,7 @@
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
 <!ENTITY version   "2026.12.14">
-<!ENTITY md5       "616e6f0f74c9e58660e87d7ea898aba8">
+<!ENTITY md5       "493812de4787d2353545792d530e5037">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-snapshot-browser">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-snapshot-browser/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,9 @@
 
 <CHANGES>
 ###&version;
+- Show tab errors that a closing popup hid; accept pool-prefixed names
+- Add Community Applications profile, template and icon
+- Release 2026.12.14
 - snapshot-browser: pool Subvolumes tab, file browser history and restore
 </CHANGES>
 
