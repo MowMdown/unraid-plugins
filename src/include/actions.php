@@ -489,6 +489,22 @@ case 'deletesnap':
   else must(['btrfs', 'subvolume', 'delete', $items[$rel]['snaps'][$snap]['path']]);
   break;
 
+case 'deletesnaps':
+  // Batch delete: list is JSON [{rel, snap}, ...]. Each one is checked
+  // against the listing; failures are reported and the rest still go.
+  $list = json_decode($_POST['list'] ?? '', true);
+  if (!is_array($list) || !$list) fail('Nothing selected');
+  $failed = [];
+  foreach ($list as $x) {
+    $r = (string)($x['rel'] ?? ''); $s = (string)($x['snap'] ?? '');
+    $label = ($r === '' ? $pool : $r)." @ $s";
+    if (!isset($items[$r]['snaps'][$s])) { $failed[] = "$label: unknown snapshot"; continue; }
+    $argv = $fs == 'zfs' ? ['zfs', 'destroy', ($r === '' ? $z : "$z/$r")."@$s"] : ['btrfs', 'subvolume', 'delete', $items[$r]['snaps'][$s]['path']];
+    [$rc, , $err] = run($argv);
+    if ($rc != 0) $failed[] = "$label: ".trim($err);
+  }
+  reply(['ok' => true, 'failed' => $failed]);
+
 case 'replicate':
   if (!$isItem || $rel === '') fail('Pick a dataset or subvolume, not the pool root');
   $target = $_POST['target'] ?? '';

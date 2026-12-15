@@ -8,25 +8,33 @@ Markdown="false"
 <style>
 #sb-table td.sb-act a{margin-right:12px;cursor:pointer}
 #sb-table .sb-toggle{cursor:pointer}
+#sb-table td.sb-cb{width:24px;padding-right:0}
 .sweet-alert select#sb-opt,.sweet-alert select#sb-target{display:inline-block!important;width:auto!important;min-width:240px;margin:8px 0 0}
 </style>
 
 <div style="margin:10px 0">
 <input type="button" id="sb-add" value="Add">
 <input type="button" id="sb-refresh" value="Refresh">
+<input type="button" id="sb-delsel" value="Delete selected" disabled>
 <input type="button" id="sb-quota" value="Show sizes" style="display:none">
 <span id="sb-quota-note" style="margin-left:8px"></span>
 </div>
 
 <table class="unraid" id="sb-table">
-<thead><tr><td>Name</td><td>Type</td><td>Used</td><td>Snapshots</td><td>Created</td><td>Actions</td></tr></thead>
-<tbody><tr><td colspan="6">Loading…</td></tr></tbody>
+<thead><tr><td class="sb-cb"><input type="checkbox" id="sb-all" title="Select all snapshots"></td><td>Name</td><td>Type</td><td>Used</td><td>Snapshots</td><td>Created</td><td>Actions</td></tr></thead>
+<tbody><tr><td colspan="7">Loading…</td></tr></tbody>
 </table>
 
 <script>
 (function(){
 var pool = "<?=$sbPool?>", url = '/plugins/snapshot-browser/include/actions.php';
 var data = null, open = {};
+// Selected snapshots for batch delete, keyed rel + "\n" + snapshot name.
+var sel = {};
+function skey(rel, s){ return rel + '\n' + s; }
+function cb(cls, rel, on, title){ return '<td class="sb-cb"><input type="checkbox" class="'+cls+'" data-rel="'+esc(rel)+'"'+(on ? ' checked' : '')+(title ? ' title="'+title+'"' : '')+'></td>'; }
+// A group is checked when every snapshot in it is selected.
+function allSel(rel){ var n = Object.keys(data.items[rel].snaps); return n.length && n.every(function(s){ return sel[skey(rel, s)]; }); }
 var kind = function(){ return data && data.fs == 'zfs' ? 'dataset' : 'subvolume'; };
 
 function esc(s){ return $('<div>').text(s).html(); }
@@ -62,6 +70,12 @@ window.sbReload = load;
 function render(){
   var rows = [], nodes = {}, kids = {}, sub = data.fs == 'zfs' ? 'Dataset' : 'Subvolume';
   $('#sb-add').val('Add ' + kind());
+  // Drop selections of snapshots that are gone.
+  Object.keys(sel).forEach(function(k){ var i = k.indexOf('\n'), it = data.items[k.slice(0, i)]; if (!it || !it.snaps[k.slice(i + 1)]) delete sel[k]; });
+  var nsel = Object.keys(sel).length, total = 0;
+  Object.keys(data.items).forEach(function(r){ total += Object.keys(data.items[r].snaps).length; });
+  $('#sb-delsel').val(nsel ? 'Delete selected ('+nsel+')' : 'Delete selected').prop('disabled', !nsel);
+  $('#sb-all').prop('checked', total > 0 && nsel == total);
   $('#sb-quota').toggle(data.quota == 'off');
   $('#sb-quota-note').text(data.quota == 'counting' ? 'Counting snapshot sizes; Refresh in a bit.' : '');
   if (data.store && !data.items['.snapshots']) data.items['.snapshots'] = {used:null, snaps:{}, mnt:data.store, store:true};
@@ -91,13 +105,13 @@ function render(){
     if (!root && !it.store && data.targets.length) acts.push('<a data-a="replicate"><i class="fa fa-clone"></i> Replicate</a>');
     if (!root && !it.store) acts.push('<a data-a="rename"><i class="fa fa-pencil"></i> Rename</a>', '<a data-a="delete"><i class="fa fa-trash"></i> Delete</a>');
     var icon = '<i class="fa fa-database" style="color:#486dba"></i> ';
-    rows.push('<tr data-rel="'+esc(rel)+'"><td class="sb-toggle"'+pad(d)+'>'+caret(rel, n)+icon+'<b>'+esc(name)+'</b></td><td>'+(root ? 'Pool' : sub)+
+    rows.push('<tr data-rel="'+esc(rel)+'"><td class="sb-cb"></td><td class="sb-toggle"'+pad(d)+'>'+caret(rel, n)+icon+'<b>'+esc(name)+'</b></td><td>'+(root ? 'Pool' : sub)+
       '</td><td>'+used(it.used)+'</td><td>'+snaps.length+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){
       var key = 'snaps:'+r, cnt = Object.keys(data.items[r].snaps).length;
       if (open[key] === undefined) open[key] = true;
-      rows.push('<tr data-key="'+esc(key)+'"><td class="sb-toggle"'+pad(d+1)+'>'+caret(key, cnt)+'<i class="fa fa-folder-o"></i> <b>'+esc(r === '' ? pool : r)+
+      rows.push('<tr data-key="'+esc(key)+'">'+cb('sb-grp', r, allSel(r), 'Select all in this folder')+'<td class="sb-toggle"'+pad(d+1)+'>'+caret(key, cnt)+'<i class="fa fa-folder-o"></i> <b>'+esc(r === '' ? pool : r)+
         '</b></td><td>Folder</td><td></td><td>'+cnt+'</td><td></td><td class="sb-act">'+browse(data.store+'/'+(r === '' ? '.root' : r))+'</td></tr>');
       if (open[key]) drawSnaps(r, d + 2);
     });
@@ -109,7 +123,7 @@ function render(){
     Object.keys(it.snaps).reverse().forEach(function(s){
       var sn = it.snaps[s];
       var sp = sn.path;
-      rows.push('<tr data-rel="'+esc(rel)+'" data-snap="'+esc(s)+'"><td'+pad(d)+'><i class="fa fa-square-o" style="visibility:hidden"></i> <i class="fa fa-camera"></i> '+esc(s)+
+      rows.push('<tr data-rel="'+esc(rel)+'" data-snap="'+esc(s)+'">'+cb('sb-sel', rel, sel[skey(rel, s)])+'<td'+pad(d)+'><i class="fa fa-square-o" style="visibility:hidden"></i> <i class="fa fa-camera"></i> '+esc(s)+
         '</td><td>Snapshot</td><td>'+used(sn.used)+'</td><td></td><td>'+when(sn.created)+'</td><td class="sb-act">'+browse(sp)+
         '<a data-a="renamesnap"><i class="fa fa-pencil"></i> Rename</a><a data-a="deletesnap"><i class="fa fa-trash"></i> Delete</a></td></tr>');
     });
@@ -129,6 +143,34 @@ function confirmBox(title, text, done){
 }
 
 $('#sb-refresh').click(load);
+$('#sb-table').on('change', 'input.sb-sel', function(){
+  var tr = $(this).closest('tr'), k = skey(tr.attr('data-rel'), tr.attr('data-snap'));
+  if (this.checked) sel[k] = 1; else delete sel[k];
+  render();
+});
+$('#sb-table').on('change', 'input.sb-grp', function(){
+  var rel = $(this).attr('data-rel'), on = this.checked;
+  Object.keys(data.items[rel].snaps).forEach(function(s){ if (on) sel[skey(rel, s)] = 1; else delete sel[skey(rel, s)]; });
+  render();
+});
+$('#sb-all').change(function(){
+  var on = this.checked;
+  sel = {};
+  if (on) Object.keys(data.items).forEach(function(r){ Object.keys(data.items[r].snaps).forEach(function(s){ sel[skey(r, s)] = 1; }); });
+  render();
+});
+$('#sb-delsel').click(function(){
+  var list = Object.keys(sel).map(function(k){ var i = k.indexOf('\n'); return {rel:k.slice(0, i), snap:k.slice(i + 1)}; });
+  if (!list.length) return;
+  var names = list.slice(0, 10).map(function(x){ return esc(x.rel || pool)+' @ '+esc(x.snap); }).join('<br>') + (list.length > 10 ? '<br>…and '+(list.length - 10)+' more' : '');
+  confirmBox('Delete '+list.length+' snapshot'+(list.length > 1 ? 's' : '')+'?', names, function(){
+    post({cmd:'deletesnaps', list:JSON.stringify(list)}, function(r){
+      sel = {};
+      load();
+      if (r.failed && r.failed.length) oops('Some snapshots were not deleted:\n' + r.failed.join('\n'));
+    });
+  });
+});
 $('#sb-quota').click(function(){
   confirmBox('Show sizes for '+esc(pool)+'?',
     'Runs <b>btrfs quota enable</b>, which turns on space accounting so btrfs tracks how much each subvolume and snapshot uses. '+
