@@ -124,7 +124,10 @@ function listing($top, $z, $fs) {
       $rel = $n == $z ? '' : substr($n, strlen($z) + 1);
       // A received dataset is often not mounted (replicate uses recv -u):
       // it and its snapshots are listed, with nothing to browse.
-      $items[$rel] = ['used' => (int)$used, 'snaps' => [], 'mnt' => $mnt[0] == '/' && $mounted == 'yes' ? $mnt : null, 'ro' => $ro == 'on', 'from' => $from];
+      $items[$rel] = ['used' => (int)$used, 'snaps' => [], 'mnt' => $mnt[0] == '/' && $mounted == 'yes' ? $mnt : null, 'ro' => $ro == 'on', 'from' => $from, 'mp' => $mnt[0] == '/' ? $mnt : null];
+      // Received by replicate: tagged with its source, or (older copies)
+      // read-only and not mounted. The tab shows it as a ghost to restore.
+      if ($rel !== '' && ($from != '-' || ($ro == 'on' && $mounted != 'yes'))) $items[$rel]['recv'] = true;
     }
     foreach (explode("\n", trim(must(['zfs', 'list', '-H', '-p', '-o', 'name,used,creation,guid', '-s', 'createtxg', '-t', 'snapshot', '-r', $z]))) as $l) {
       if ($l === '') continue;
@@ -170,7 +173,7 @@ function listing($top, $z, $fs) {
     if ($rel == '.root') $rel = '';
     $name = basename($s);
     // No subvolume of that name here: snapshots received from another pool.
-    if (!isset($items[$rel])) $items[$rel] = ['used' => null, 'snaps' => [], 'mnt' => null, 'ro' => false, 'orphan' => true];
+    if (!isset($items[$rel])) $items[$rel] = ['used' => null, 'snaps' => [], 'mnt' => null, 'ro' => false, 'orphan' => true, 'recv' => true];
     // ... and a snapshot what deleting it would free (exclusive), like zfs.
     $items[$rel]['snaps'][$name] = ['used' => $qg[$ids[$s] ?? 0][1] ?? null, 'ro' => isset($ro[$s]), 'created' => $otime[$s] ?? (int)@filectime("$top/$s"), 'path' => "$top/$s"];
   }
@@ -196,7 +199,7 @@ function shares(&$items, $pools, $pool, $fs, $top) {
   }
   foreach ($items as $rel => &$it) {
     if ($rel === '' || !$it['snaps']) continue;
-    $r = $fs == 'zfs' ? (($it['from'] ?? '-') != '-' || ($it['ro'] && !$it['mnt'])) : null;
+    $r = $fs == 'zfs' ? !empty($it['recv']) : null;
     foreach ($it['snaps'] as $n => &$sn) $sn['recv'] = $r ?? isset($recv[".snapshots/$rel/$n"]);
     unset($sn);
   }
@@ -460,7 +463,23 @@ if ($cmd == 'marks') {
     if ($fs == 'zfs') $snapdirs[$it['mnt']] = $it['mnt'].'/.zfs/snapshot';
     elseif ($rel !== '' && is_dir("$top/.snapshots/$rel")) $snapdirs[$it['mnt']] = "$top/.snapshots/$rel";
   }
-  reply(['pool' => $pool, 'marks' => (object)($marks + $kinds), 'snapped' => array_keys($snaps), 'snaps' => (object)$snaps, 'snapdirs' => (object)$snapdirs, 'ro' => $ro, 'rootsnaps' => $rootsnaps]);
+  // Received subvolumes/datasets with nothing writable at their place,
+  // shown as ghost rows with Restore: where it would be => details.
+  shares($items, $pools, $pool, $fs, $top);
+  $recv = [];
+  foreach ($items as $rel => $it) {
+    if (empty($it['recv']) || !$it['snaps']) continue;
+    $at = $fs == 'zfs' ? ($it['mp'] ?? null) : "$top/$rel";
+    if (!$at || $it['mnt']) continue;
+    $from = [];
+    $list = [];
+    foreach ($it['snaps'] as $n => $sn) {
+      foreach ($sn['peers'] ?? [] as $q) $from["$q/$rel"] = 1;
+      $list[] = ['name' => $n, 'created' => $sn['created']];
+    }
+    $recv[$at] = ['rel' => $rel, 'from' => array_keys($from), 'snaps' => $list];
+  }
+  reply(['pool' => $pool, 'fs' => $fs, 'received' => (object)$recv, 'marks' => (object)($marks + $kinds), 'snapped' => array_keys($snaps), 'snaps' => (object)$snaps, 'snapdirs' => (object)$snapdirs, 'ro' => $ro, 'rootsnaps' => $rootsnaps]);
 }
 if ($cmd == 'list') {
   $targets = array_keys(array_filter($pools, fn($p, $n) => $p['fs'] == $fs && $n != $pool, ARRAY_FILTER_USE_BOTH));
@@ -582,6 +601,29 @@ case 'snapshots':
     if ($rc != 0) $failed[] = "$label: ".trim($err);
   }
   reply(['ok' => true, 'failed' => $failed]);
+
+case 'restorevol':
+  // Make a writable copy of a received subvolume/dataset from one of its
+  // snapshots, on this pool. The received snapshots are left alone, so
+  // replication into them keeps working.
+  if (empty($items[$rel]['recv'])) fail('Not a received '.($fs == 'zfs' ? 'dataset' : 'subvolume'));
+  if (!$isSnap) fail('Unknown snapshot');
+  if ($fs == 'zfs') {
+    $new = trim($new, '/');
+    if (!valid_rel($new)) fail('Bad name');
+    if ($h = held($items, $new)) fail($h);
+    must(['zfs', 'clone', '-p', '-o', 'readonly=off', '-o', 'canmount=on', "$ds@$snap", "$z/$new"]);
+    reply(['msg' => "Created $z/$new from $snap"]);
+  }
+  if (file_exists($path)) fail("$path already exists");
+  // Missing folders above it are made like snapdir does, from the snapshot's.
+  $parts = explode('/', $rel);
+  for ($i = 1, $d = $top; $i < count($parts); $i++) {
+    $d .= '/'.$parts[$i - 1];
+    if (!is_dir($d) && !@mkdir($d, 0755)) fail("Cannot create $d");
+  }
+  must(['btrfs', 'subvolume', 'snapshot', $items[$rel]['snaps'][$snap]['path'], $path]);
+  reply(['msg' => "Created $path from $snap"]);
 
 case 'quota':
   // Turns on space accounting only (no limits); btrfs then rescans the pool.

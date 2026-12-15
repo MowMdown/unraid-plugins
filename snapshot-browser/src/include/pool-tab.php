@@ -8,6 +8,7 @@ if (!isset($name, $disks)) exit;
 #sb-table td.sb-act a{margin-right:12px;cursor:pointer}
 #sb-table .sb-toggle{cursor:pointer}
 #sb-table td.sb-cb{width:24px;padding-right:0}
+#sb-table tr.sb-ghost td:nth-child(2){font-style:italic;opacity:.6}
 #sb-table .sb-dir{margin-left:8px;opacity:.75;white-space:nowrap}
 #sb-table .sb-base{margin-left:8px;color:#486dba;white-space:nowrap}
 .sweet-alert label.sb-force{display:block;margin-top:12px}
@@ -57,7 +58,7 @@ function used(b){
 }
 function lock(it){ return it.ro ? ' <i class="fa fa-lock" title="Read-only" style="opacity:.7"></i>' : ''; }
 function browse(path){ return path ? '<a href="/Main/Browse?dir='+encodeURIComponent(path)+'"><i class="fa fa-folder-open-o"></i> Browse</a>' : ''; }
-function vol(r){ var it = data.items[r]; return !it.store && !it.orphan; }
+function vol(r){ var it = data.items[r]; return !it.store && !it.recv; }
 // A replicated snapshot shows where it went (-> backup/appdata) or, on
 // the pool that received it, where it came from (<- cache/appdata).
 // The replication base, the newest one shared with a pool, gets a badge.
@@ -70,6 +71,12 @@ function badge(sn, rel){
   }
   if (sn.base) out += '<span class="sb-base" title="Newest snapshot shared with '+esc(sn.base.join(', '))+': the next replication sends changes from it. Keep it."><i class="fa fa-link"></i> replication base</span>';
   return out;
+}
+// Where a received item came from: the pools sharing its snapshots.
+function received(rel){
+  var p = {};
+  Object.keys(data.items[rel].snaps).forEach(function(s){ (data.items[rel].snaps[s].peers || []).forEach(function(q){ p[q] = 1; }); });
+  return Object.keys(p).map(function(q){ return q + '/' + rel; }).join(', ');
 }
 function baseWarn(){
   return 'Deleting a replication base breaks incremental replication: zfs then fails until the target is fixed by hand, and btrfs falls back to an older shared snapshot or a full send.';
@@ -107,8 +114,9 @@ function render(){
   $('#sb-quota-note').text(data.quota == 'counting' ? 'Counting snapshot sizes; Refresh in a bit.' : '');
   if (data.store && !data.items['.snapshots']) data.items['.snapshots'] = {used:null, snaps:{}, mnt:data.store, store:true};
   // An orphan (btrfs snapshots received from another pool, no subvolume
-  // here) shows only as a folder under .snapshots.
-  Object.keys(data.items).forEach(function(r){ if (!data.items[r].orphan) { nodes[r] = 1; kids[r] = []; } });
+  // here) has its folder under .snapshots and a ghost row in the tree.
+  // A received one is drawn where it would be, as a ghost row to restore.
+  Object.keys(data.items).forEach(function(r){ nodes[r] = 1; kids[r] = []; });
   // Parent = nearest listed ancestor; '' is the pool root.
   Object.keys(nodes).sort().forEach(function(r){
     if (r === '') return;
@@ -130,12 +138,18 @@ function render(){
     // btrfs: .snapshots lists each subvolume's folder, then its snapshots.
     var held = it.store ? Object.keys(data.items).filter(function(r){ return !data.items[r].store && Object.keys(data.items[r].snaps).length; }).sort() : [];
     if (it.store) { n += held.length; snaps = []; held.forEach(function(r){ snaps = snaps.concat(Object.keys(data.items[r].snaps)); }); }
-    var acts = [browse(it.mnt)];
-    if (!it.store) acts.push('<a data-a="snapshot"><i class="fa fa-camera"></i> Snapshot</a>');
-    if (!root && !it.store && data.targets.length) acts.push('<a data-a="replicate"><i class="fa fa-clone"></i> Replicate</a>');
-    if (!root && !it.store) acts.push('<a data-a="rename"><i class="fa fa-pencil"></i> Rename</a>', '<a data-a="delete"><i class="fa fa-trash"></i> Delete</a>');
+    var ghost = !!it.recv, acts = [browse(it.mnt || (it.orphan ? data.store+'/'+rel : null))];
+    // A received copy is only restored (or, zfs, deleted): snapshotting or
+    // renaming it would break the next incremental receive.
+    if (ghost) acts.push('<a data-a="restorevol"><i class="fa fa-undo"></i> Restore</a>');
+    if (!it.store && !ghost) acts.push('<a data-a="snapshot"><i class="fa fa-camera"></i> Snapshot</a>');
+    if (!root && !it.store && !ghost && data.targets.length) acts.push('<a data-a="replicate"><i class="fa fa-clone"></i> Replicate</a>');
+    if (!root && !it.store && !ghost) acts.push('<a data-a="rename"><i class="fa fa-pencil"></i> Rename</a>');
+    if (!root && !it.store && !it.orphan) acts.push('<a data-a="delete"><i class="fa fa-trash"></i> Delete</a>');
     var icon = '<i class="fa fa-database" style="color:#486dba"></i> ';
-    rows.push('<tr data-rel="'+esc(rel)+'">'+(it.store ? '<td class="sb-cb"></td>' : cb('sb-vol', rel, vsel[rel]))+(root ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n))+icon+'<b>'+esc(name)+'</b>'+lock(it)+'</td><td>'+(root ? 'Pool' : sub)+
+    var from = ghost ? received(rel) : '';
+    var check = it.store ? '<td class="sb-cb"></td>' : ghost ? cb('sb-grp', rel, allSel(rel), 'Select all its snapshots') : cb('sb-vol', rel, vsel[rel]);
+    rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(from ? '<span class="sb-dir">\u2190 '+esc(from)+'</span>' : '')+'</td><td>'+(root ? 'Pool' : ghost ? 'Received' : sub)+
       '</td><td>'+used(it.used)+'</td><td>'+snaps.length+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){
@@ -174,7 +188,7 @@ function nameWidth(kids, byStore){
   (function walk(r, d){ depth[r] = d; kids[r].forEach(function(k){ walk(k, d + 1); }); })('', 0);
   var max = 0;
   Object.keys(data.items).forEach(function(r){
-    if (data.items[r].store || (data.items[r].orphan && !byStore)) return;
+    if (data.items[r].store) return;
     // btrfs: pool > .snapshots > folder > snapshot; zfs: under its dataset.
     var d = byStore ? depth['.snapshots'] + 2 : depth[r] + 1;
     Object.keys(data.items[r].snaps).forEach(function(s){
@@ -316,6 +330,28 @@ $('#sb-table').on('click', 'a[data-a]', function(){
       var target = $('#sb-target').val();
       post({cmd:'replicate', rel:rel, target:target}, function(r){ openPlugin(r.task, 'Replicate '+rel+' to '+target, '', 'sbReload'); });
     });
+    break;
+  case 'restorevol':
+    var it = data.items[rel], list = Object.keys(it.snaps).reverse();
+    if (!list.length) { oops('No snapshots to restore from'); break; }
+    var pick = '<select id="sb-opt">' + list.map(function(s){ return '<option value="'+esc(s)+'">'+esc(s)+(it.snaps[s].created ? ' ('+esc(when(it.snaps[s].created))+')' : '')+'</option>'; }).join('') + '</select>';
+    var zfs = data.fs == 'zfs';
+    var body = 'Makes a writable '+kind()+' on <b>'+esc(pool)+'</b> from the snapshot below. The received snapshots are left as they are, so replication into them keeps working.<br><br>Snapshot: '+pick;
+    var done = function(r){ open[rel] = true; load(); if (r && r.msg) setTimeout(function(){ swal({title:'Restored', text:r.msg, type:'success'}); }, 150); };
+    if (zfs) {
+      swal({title:'Restore '+esc(rel), type:'input', html:true, inputValue:rel+'_restored', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:true,
+        text:body+'<br><br>New dataset name (it is a zfs clone: that snapshot cannot be pruned while the clone exists, until you run <b>zfs promote</b> on it):'}, function(v){
+        if (v === false) return;
+        var s = $('#sb-opt').val();
+        if ($.trim(v)) post({cmd:'restorevol', rel:rel, snap:s, name:$.trim(v)}, done);
+      });
+    } else {
+      swal({title:'Restore '+esc(rel)+'?', type:'info', html:true, showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:true,
+        text:body+'<br><br>It is created at <b>/mnt/'+esc(pool)+'/'+esc(rel)+'</b>.'}, function(ok){
+        var s = $('#sb-opt').val();
+        if (ok) post({cmd:'restorevol', rel:rel, snap:s}, done);
+      });
+    }
     break;
   case 'rename':
     ask('Rename '+label, 'New name, relative to the pool', rel, function(n){ if (n && n != rel) post({cmd:'rename', rel:rel, name:n}, load); });

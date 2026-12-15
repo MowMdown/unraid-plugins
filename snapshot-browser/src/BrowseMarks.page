@@ -139,7 +139,49 @@ $(function(){
       var up = tb.find('tr').filter(function(){ return /Parent Directory/.test($(this).text()); }).first();
       if (up.length) up.after(row); else tb.prepend(row);
     };
+    // Received copies (replicated here from another pool) with nothing
+    // writable at their place: a ghost row each, with Restore. Where the
+    // browser already lists the folder (an empty zfs mountpoint), that row
+    // goes ghost instead and gets Restore in its Action menu.
+    var addReceived = function(){
+      var tb = $('table.indexer tbody').not('.sb-hist').first();
+      if (!tb.find('tr').length) return;
+      $.each(r.received || {}, function(p, x){
+        if (p.replace(/\/[^\/]*$/, '') != here) return;
+        var link = $('a[id^="name_"]').filter(function(){ return ($(this).attr('data-sb-dir') || new URLSearchParams(this.search).get('dir') || '').replace(/\/+$/, '') == p; });
+        if (link.length) { link.closest('tr').addClass('sb-ghost'); return; }
+        if ($('tr.sb-recv').filter(function(){ return this.getAttribute('data-path') == p; }).length) return;
+        var cols = $('table.indexer thead tr').first().children().length || 9;
+        var from = x.from.length ? 'from '+x.from.join(', ') : 'from another pool';
+        var row = $('<tr class="sb-ghost sb-recv" title="Received '+esc(from)+': only its snapshots are on this pool. Restore makes a writable copy here.">'+
+          '<td></td><td><i class="fa fa-database" style="opacity:.6"></i></td><td style="opacity:.6">'+esc(p.split('/').pop())+' <small>(received '+esc(from)+', '+x.snaps.length+' snapshot'+(x.snaps.length == 1 ? '' : 's')+')</small></td>'+
+          '<td colspan="'+Math.max(1, cols - 4)+'"></td><td class="sb-hact"><a class="sb-recv-restore" title="Restore"><i class="fa fa-history"></i></a></td></tr>').attr('data-path', p);
+        // After the real folders, in name order.
+        var after = null;
+        tb.find('a[id^="name_"]').each(function(){ if ($(this).text().localeCompare(p.split('/').pop()) < 0) after = $(this).closest('tr'); });
+        if (after) after.after(row); else tb.prepend(row);
+      });
+    };
+    var restoreReceived = function(p){
+      var x = r.received[p], zfs = r.fs == 'zfs', name = p.split('/').pop();
+      var pick = '<select id="sb-opt" style="display:inline-block;width:auto;min-width:240px">' + x.snaps.slice().reverse().map(function(s){ return '<option value="'+esc(s.name)+'">'+esc(s.name)+' ('+esc(stamp(s.created))+')</option>'; }).join('') + '</select>';
+      var body = 'Makes a writable '+(zfs ? 'dataset' : 'subvolume')+' on this pool from the snapshot below. The received snapshots stay as they are, so replication into them keeps working.<br><br>Snapshot: '+pick;
+      var done = function(res){
+        swal({title:'Restored', text:res.msg || '', type:'success'}, function(){ location.reload(); });
+      };
+      if (zfs) swal({title:'Restore '+esc(name), type:'input', html:true, inputValue:x.rel+'_restored', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:false,
+        text:body+'<br><br>New dataset name, relative to the pool (a zfs clone: that snapshot cannot be pruned while the clone exists, until you run <b>zfs promote</b> on it):'}, function(v){
+          if (v === false) return;
+          post({cmd:'restorevol', rel:x.rel, snap:$('#sb-opt').val(), name:$.trim(v)}, done);
+        });
+      else swal({title:'Restore '+esc(name)+'?', type:'info', html:true, showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:false,
+        text:body+'<br><br>It is created at <b>'+esc(p)+'</b>.'}, function(ok){
+          if (ok) post({cmd:'restorevol', rel:x.rel, snap:$('#sb-opt').val()}, done);
+        });
+    };
+    $(document).on('click', '.sb-recv-restore', function(){ restoreReceived($(this).closest('tr').attr('data-path')); });
     var mark = function(){
+      addReceived();
       addHistory();
       addZfsSnapdir();
       placeShown();
@@ -173,6 +215,7 @@ $(function(){
           if (live) add('Restore', 'fa-history', versions);
           if (live && row.attr('type') == 'f') add((p in shown) ? 'Hide history' : 'History', 'fa-clock-o', toggleHistory);
           if (k == 'dataset' || k == 'subvolume') add('View snapshots', 'fa-camera', snapshots);
+          if (r.received && r.received[p]) add('Restore', 'fa-history', restoreReceived);
         }
         return attach.apply(this, arguments);
       };
