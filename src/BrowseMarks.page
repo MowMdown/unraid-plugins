@@ -7,8 +7,8 @@ pre#swaltext{white-space:pre-wrap;word-break:break-all}
 tr.sb-hist td{opacity:.5;font-style:italic;white-space:nowrap}
 tr.sb-hist td.sb-hact{opacity:1;font-style:normal}
 tr.sb-hist a{cursor:pointer}
-/* Snapshot locations (btrfs .snapshots, zfs .zfs/snapshot): grayed so they read as special. */
-tr.sb-ghost td{opacity:.5;font-style:italic}
+/* Snapshot locations (.snapshots rows): italic so they read as special. */
+tr.sb-ghost td{font-style:italic}
 /* Popup as wide as its widest row (never wider than the screen). */
 .sweet-alert.sb-wide{width:max-content!important;min-width:min(600px,95vw);max-width:95vw!important;left:50%!important;top:50%!important;margin:0!important;transform:translate(-50%,-50%)}
 .sb-scroll{max-height:55vh;overflow:auto;margin-top:10px}
