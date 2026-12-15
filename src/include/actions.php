@@ -237,7 +237,7 @@ $cmd = $_POST['cmd'] ?? '';
 // The file browser sends only a path; the pool tab sends its pool.
 $pool = $_POST['pool'] ?? pool_of($pools, $_POST['path'] ?? '');
 $kinds = $cmd == 'marks' ? child_kinds($_POST['path'] ?? '') : [];
-if ($cmd == 'marks' && !isset($pools[$pool])) reply(['pool' => '', 'marks' => (object)$kinds, 'snapped' => [], 'snaps' => (object)[]]);
+if ($cmd == 'marks' && !isset($pools[$pool])) reply(['pool' => '', 'marks' => (object)$kinds, 'snapped' => [], 'snaps' => (object)[], 'datasets' => []]);
 if (!isset($pools[$pool])) fail("$pool is not a btrfs or zfs pool");
 ['fs' => $fs, 'z' => $z] = $pools[$pool];
 $top = "/mnt/$pool";
@@ -367,7 +367,9 @@ if ($cmd == 'marks') {
     if (!$it['snaps'] || !$it['mnt']) continue;
     foreach ($it['snaps'] as $n => $sn) if ($sn['path']) $snaps[$it['mnt']][] = ['name' => $n, 'path' => $sn['path'], 'used' => $sn['used'], 'created' => $sn['created']];
   }
-  reply(['pool' => $pool, 'marks' => (object)($marks + $kinds), 'snapped' => array_keys($snaps), 'snaps' => (object)$snaps]);
+  // zfs dataset mountpoints (the pool root too): each has a .zfs/snapshot.
+  $datasets = $fs == 'zfs' ? array_values(array_filter(array_column($items, 'mnt'))) : [];
+  reply(['pool' => $pool, 'marks' => (object)($marks + $kinds), 'snapped' => array_keys($snaps), 'snaps' => (object)$snaps, 'datasets' => $datasets]);
 }
 if ($cmd == 'list') {
   $targets = array_keys(array_filter($pools, fn($p, $n) => $p['fs'] == $fs && $n != $pool, ARRAY_FILTER_USE_BOTH));

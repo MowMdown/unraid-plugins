@@ -7,6 +7,8 @@ pre#swaltext{white-space:pre-wrap;word-break:break-all}
 tr.sb-hist td{opacity:.5;font-style:italic;white-space:nowrap}
 tr.sb-hist td.sb-hact{opacity:1;font-style:normal}
 tr.sb-hist a{cursor:pointer}
+/* Snapshot locations (btrfs .snapshots, zfs .zfs/snapshot): grayed so they read as special. */
+tr.sb-ghost td{opacity:.5;font-style:italic}
 /* Popup as wide as its widest row (never wider than the screen). */
 .sweet-alert.sb-wide{width:max-content!important;min-width:min(600px,95vw);max-width:95vw!important;left:50%!important;top:50%!important;margin:0!important;transform:translate(-50%,-50%)}
 .sb-scroll{max-height:55vh;overflow:auto;margin-top:10px}
@@ -124,12 +126,26 @@ $(function(){
       var tf = table.find('tfoot');
       if (tf.length) tf.before(tb); else table.append(tb);
     };
+    // zfs: a gray .zfs/snapshot row at the top of a dataset's own folder
+    // (zfs hides it from listings, but it opens by path).
+    var addZfsSnapdir = function(){
+      if (r.datasets.indexOf(here) < 0 || $('tr.sb-zfs').length) return;
+      var tb = $('table.indexer tbody').not('.sb-hist').first();
+      if (!tb.find('tr').length) return;
+      var p = here + '/.zfs/snapshot', cols = $('table.indexer thead tr').first().children().length || 9;
+      var row = $('<tr class="sb-ghost sb-zfs" title="ZFS snapshots of this dataset"><td></td><td><i class="fa fa-camera"></i></td>'+
+        '<td><a href="/Main/Browse?dir='+encodeURIComponent(p)+'">.zfs/snapshot</a></td><td colspan="'+Math.max(1, cols - 3)+'"></td></tr>');
+      var up = tb.find('tr').filter(function(){ return /Parent Directory/.test($(this).text()); }).first();
+      if (up.length) up.after(row); else tb.prepend(row);
+    };
     var mark = function(){
       addHistory();
+      addZfsSnapdir();
       placeShown();
       $('a[id^="name_"]').each(function(){
         var p = new URLSearchParams(this.search).get('dir'), k = p && r.marks[p.replace(/\/+$/, '')];
         if (!k) return;
+        if (k == 'store') $(this).closest('tr').addClass('sb-ghost');
         $(this).closest('tr').find('i.fa-folder-o').removeClass('fa-folder-o').addClass('fa-'+icons[k][0])
           .attr('title', icons[k][1]);
       });
