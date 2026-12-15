@@ -40,8 +40,10 @@ $(function(){
   function post(args, done){
     $.extend(args, {pool:pool, csrf_token:csrf_token});
     if (!args.pool) delete args.pool;
-    $.post(url, args, function(r){ if (r && r.error) swal({title:'Error', text:r.error, type:'error'}); else done(r); }, 'json')
-      .fail(function(x){ swal({title:'Error', text:x.responseText || 'Request failed', type:'error'}); });
+    // Delayed so a closing popup doesn't swallow the error popup.
+    var oops = function(text){ setTimeout(function(){ swal({title:'Error', text:text, type:'error'}); }, 150); };
+    $.post(url, args, function(r){ if (r && r.error) oops(r.error); else done(r); }, 'json')
+      .fail(function(x){ oops(x.responseText || 'Request failed'); });
   }
 
   function versions(path){

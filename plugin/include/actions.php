@@ -349,6 +349,11 @@ if ($cmd == 'list') {
 $rel = $_POST['rel'] ?? '';
 $snap = $_POST['snap'] ?? '';
 $new = trim($_POST['name'] ?? '');
+// Names are relative to the pool; also take "/mnt/<pool>/x", "/<pool>/x" or "<pool>/x".
+if (in_array($cmd, ['create', 'rename'])) {
+  $new = trim($new, '/');
+  foreach (["mnt/$pool/", "$pool/"] as $pre) if (strpos($new, $pre) === 0) { $new = substr($new, strlen($pre)); break; }
+}
 $ds = $rel === '' ? $z : "$z/$rel";                 // zfs dataset
 $path = $rel === '' ? $top : "$top/$rel";            // btrfs path
 $isItem = isset($items[$rel]);

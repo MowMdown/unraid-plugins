@@ -37,12 +37,15 @@ function size(b){
 function browse(path){ return path ? '<a href="/Main/Browse?dir='+encodeURIComponent(path)+'"><i class="fa fa-folder-open-o"></i> Browse</a>' : ''; }
 function when(t){ return t ? new Date(t*1000).toLocaleString() : '—'; }
 
+// Errors show after a short delay: a confirm popup that is still closing
+// would otherwise swallow the error popup.
+function oops(text){ setTimeout(function(){ swal({title:'Error', text:text, type:'error'}); }, 150); }
 function post(args, done){
   args.pool = pool; args.csrf_token = csrf_token;
   $.post(url, args, function(r){
-    if (r && r.error) { swal({title:'Error', text:r.error, type:'error'}); return; }
+    if (r && r.error) { oops(r.error); return; }
     if (done) done(r);
-  }, 'json').fail(function(x){ swal({title:'Error', text:x.responseText || 'Request failed', type:'error'}); });
+  }, 'json').fail(function(x){ oops(x.responseText || 'Request failed'); });
 }
 
 function load(){ post({cmd:'list'}, function(r){ data = r; render(); }); }
