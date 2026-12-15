@@ -133,8 +133,8 @@ $(function(){
       var tb = $('table.indexer tbody').not('.sb-hist').first();
       if (!tb.find('tr').length) return;
       var p = here + '/.zfs/snapshot', cols = $('table.indexer thead tr').first().children().length || 9;
-      var row = $('<tr class="sb-ghost sb-zfs" title="ZFS snapshots of this dataset"><td></td><td><i class="fa fa-camera"></i></td>'+
-        '<td><a href="/Main/Browse?dir='+encodeURIComponent(p)+'">.zfs/snapshot</a></td><td colspan="'+Math.max(1, cols - 3)+'"></td></tr>');
+      var row = $('<tr class="sb-ghost sb-zfs" title="ZFS snapshots of this dataset (.zfs/snapshot)"><td></td><td><i class="fa fa-camera"></i></td>'+
+        '<td><a href="/Main/Browse?dir='+encodeURIComponent(p)+'">.snapshots</a></td><td colspan="'+Math.max(1, cols - 3)+'"></td></tr>');
       var up = tb.find('tr').filter(function(){ return /Parent Directory/.test($(this).text()); }).first();
       if (up.length) up.after(row); else tb.prepend(row);
     };
