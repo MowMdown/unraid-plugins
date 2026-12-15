@@ -126,14 +126,15 @@ $(function(){
       var tf = table.find('tfoot');
       if (tf.length) tf.before(tb); else table.append(tb);
     };
-    // zfs: a gray .zfs/snapshot row at the top of a dataset's own folder
-    // (zfs hides it from listings, but it opens by path).
+    // A gray .snapshots row at the top of a dataset's or subvolume's own
+    // folder, opening where its snapshots live (zfs: .zfs/snapshot, which
+    // zfs hides from listings; btrfs: <pool>/.snapshots/<subvolume>).
     var addZfsSnapdir = function(){
-      if (r.datasets.indexOf(here) < 0 || $('tr.sb-zfs').length) return;
+      if (!r.snapdirs[here] || $('tr.sb-zfs').length) return;
       var tb = $('table.indexer tbody').not('.sb-hist').first();
       if (!tb.find('tr').length) return;
-      var p = here + '/.zfs/snapshot', cols = $('table.indexer thead tr').first().children().length || 9;
-      var row = $('<tr class="sb-ghost sb-zfs" title="ZFS snapshots of this dataset (.zfs/snapshot)"><td></td><td><i class="fa fa-camera"></i></td>'+
+      var p = r.snapdirs[here], cols = $('table.indexer thead tr').first().children().length || 9;
+      var row = $('<tr class="sb-ghost sb-zfs" title="Snapshots of this '+(/\/\.zfs\//.test(p) ? 'dataset' : 'subvolume')+' ('+esc(p)+')"><td></td><td><i class="fa fa-camera"></i></td>'+
         '<td><a href="/Main/Browse?dir='+encodeURIComponent(p)+'">.snapshots</a></td><td colspan="'+Math.max(1, cols - 3)+'"></td></tr>');
       var up = tb.find('tr').filter(function(){ return /Parent Directory/.test($(this).text()); }).first();
       if (up.length) up.after(row); else tb.prepend(row);

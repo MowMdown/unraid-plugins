@@ -257,7 +257,7 @@ $cmd = $_POST['cmd'] ?? '';
 // The file browser sends only a path; the pool tab sends its pool.
 $pool = $_POST['pool'] ?? pool_of($pools, $_POST['path'] ?? '');
 $kinds = $cmd == 'marks' ? child_kinds($_POST['path'] ?? '') : [];
-if ($cmd == 'marks' && !isset($pools[$pool])) reply(['pool' => '', 'marks' => (object)$kinds, 'snapped' => [], 'snaps' => (object)[], 'datasets' => [], 'ro' => []]);
+if ($cmd == 'marks' && !isset($pools[$pool])) reply(['pool' => '', 'marks' => (object)$kinds, 'snapped' => [], 'snaps' => (object)[], 'snapdirs' => (object)[], 'ro' => []]);
 if (!isset($pools[$pool])) fail("$pool is not a btrfs or zfs pool");
 ['fs' => $fs, 'z' => $z] = $pools[$pool];
 $top = "/mnt/$pool";
@@ -393,9 +393,17 @@ if ($cmd == 'marks') {
     if (!empty($it['ro']) && $it['mnt']) $ro[] = $it['mnt'];
     foreach ($it['snaps'] as $sn) if (!empty($sn['ro']) && $sn['path']) $ro[] = $sn['path'];
   }
-  // zfs dataset mountpoints (the pool root too): each has a .zfs/snapshot.
-  $datasets = $fs == 'zfs' ? array_values(array_filter(array_column($items, 'mnt'))) : [];
-  reply(['pool' => $pool, 'marks' => (object)($marks + $kinds), 'snapped' => array_keys($snaps), 'snaps' => (object)$snaps, 'datasets' => $datasets, 'ro' => $ro]);
+  // Folder => where its snapshots live, for a gray .snapshots row in it:
+  // every zfs dataset (the pool root too) has .zfs/snapshot; a btrfs
+  // subvolume has .snapshots/<rel> once it has been snapshotted (the btrfs
+  // pool root shows the real .snapshots already).
+  $snapdirs = [];
+  foreach ($items as $rel => $it) {
+    if (!$it['mnt'] || !empty($it['store'])) continue;
+    if ($fs == 'zfs') $snapdirs[$it['mnt']] = $it['mnt'].'/.zfs/snapshot';
+    elseif ($rel !== '' && is_dir("$top/.snapshots/$rel")) $snapdirs[$it['mnt']] = "$top/.snapshots/$rel";
+  }
+  reply(['pool' => $pool, 'marks' => (object)($marks + $kinds), 'snapped' => array_keys($snaps), 'snaps' => (object)$snaps, 'snapdirs' => (object)$snapdirs, 'ro' => $ro]);
 }
 if ($cmd == 'list') {
   $targets = array_keys(array_filter($pools, fn($p, $n) => $p['fs'] == $fs && $n != $pool, ARRAY_FILTER_USE_BOTH));
