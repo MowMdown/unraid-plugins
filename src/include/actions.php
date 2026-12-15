@@ -376,6 +376,8 @@ if ($cmd == 'marks') {
   // Full path => kind, for the file browser.
   $marks = [];
   if ($fs == 'btrfs' && is_dir("$top/.snapshots")) $marks["$top/.snapshots"] = 'store';
+  // The pool root's own snapshots, where its .snapshots row leads (like zfs).
+  $rootsnaps = $fs == 'btrfs' && is_dir("$top/.snapshots/.root") ? "$top/.snapshots/.root" : null;
   foreach ($items as $rel => $it) {
     if ($rel !== '' && $it['mnt']) $marks[$it['mnt']] = $fs == 'zfs' ? 'dataset' : 'subvolume';
     foreach ($it['snaps'] as $sn) if ($sn['path']) $marks[$sn['path']] = 'snapshot';
@@ -403,7 +405,7 @@ if ($cmd == 'marks') {
     if ($fs == 'zfs') $snapdirs[$it['mnt']] = $it['mnt'].'/.zfs/snapshot';
     elseif ($rel !== '' && is_dir("$top/.snapshots/$rel")) $snapdirs[$it['mnt']] = "$top/.snapshots/$rel";
   }
-  reply(['pool' => $pool, 'marks' => (object)($marks + $kinds), 'snapped' => array_keys($snaps), 'snaps' => (object)$snaps, 'snapdirs' => (object)$snapdirs, 'ro' => $ro]);
+  reply(['pool' => $pool, 'marks' => (object)($marks + $kinds), 'snapped' => array_keys($snaps), 'snaps' => (object)$snaps, 'snapdirs' => (object)$snapdirs, 'ro' => $ro, 'rootsnaps' => $rootsnaps]);
 }
 if ($cmd == 'list') {
   $targets = array_keys(array_filter($pools, fn($p, $n) => $p['fs'] == $fs && $n != $pool, ARRAY_FILTER_USE_BOTH));

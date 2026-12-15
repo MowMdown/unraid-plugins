@@ -144,9 +144,14 @@ $(function(){
       addZfsSnapdir();
       placeShown();
       $('a[id^="name_"]').each(function(){
-        var p = new URLSearchParams(this.search).get('dir'), k = p && r.marks[p.replace(/\/+$/, '')];
+        // data-sb-dir keeps the row's own path once its link is redirected.
+        var p = $(this).attr('data-sb-dir') || new URLSearchParams(this.search).get('dir'), k = p && r.marks[p.replace(/\/+$/, '')];
         if (!k) return;
-        if (k == 'store') $(this).closest('tr').addClass('sb-ghost');
+        if (k == 'store') {
+          $(this).closest('tr').addClass('sb-ghost');
+          // On the pool root, .snapshots opens the root's own snapshots.
+          if (r.rootsnaps && !$(this).attr('data-sb-dir')) $(this).attr({'data-sb-dir': p, href: '/Main/Browse?dir='+encodeURIComponent(r.rootsnaps)});
+        }
         if (r.ro.indexOf(p.replace(/\/+$/, '')) >= 0 && !$(this).next('.sb-lock').length)
           $(this).after(' <i class="fa fa-lock sb-lock" title="Read-only" style="opacity:.7"></i>');
         $(this).closest('tr').find('i.fa-folder-o').removeClass('fa-folder-o').addClass('fa-'+icons[k][0])
