@@ -4,8 +4,8 @@
 <!ENTITY author    "mowmdown">
 <!ENTITY version   "##version##">
 <!ENTITY md5       "##md5##">
-<!ENTITY gitURL    "https://github.com/mowmdown/unraid-snapshot-browser">
-<!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-snapshot-browser/main/snapshot-browser.plg">
+<!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&pluginURL;" support="&gitURL;/issues" icon="camera" min="7.4.0">
@@ -15,7 +15,7 @@
 </CHANGES>
 
 <FILE Name="/boot/config/plugins/&name;/&name;-&version;.tgz">
-<URL>&gitURL;/releases/download/&version;/&name;-&version;.tgz</URL>
+<URL>&gitURL;/releases/download/&name;-&version;/&name;-&version;.tgz</URL>
 <MD5>&md5;</MD5>
 </FILE>
 

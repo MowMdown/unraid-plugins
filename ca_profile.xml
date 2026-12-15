@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <CommunityApplications>
-  <Profile>Unraid plugins for btrfs and zfs snapshots. snapshot-browser adds a Subvolumes tab to each pool and snapshot history and restore to the file browser. For help or bugs, open an issue on GitHub.</Profile>
-  <Icon>https://raw.githubusercontent.com/mowmdown/unraid-snapshot-browser/main/icon.svg</Icon>
-  <Forum>https://github.com/mowmdown/unraid-snapshot-browser/issues</Forum>
-  <WebPage>https://github.com/mowmdown/unraid-snapshot-browser</WebPage>
+  <Profile>Unraid plugins by mowmdown. snapshot-browser adds a Subvolumes tab to each btrfs and zfs pool, and snapshot history and restore to the file browser. For help or bugs, open an issue on GitHub.</Profile>
+  <Icon>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser/icon.svg</Icon>
+  <Forum>https://github.com/mowmdown/unraid-plugins/issues</Forum>
+  <WebPage>https://github.com/mowmdown/unraid-plugins</WebPage>
 </CommunityApplications>

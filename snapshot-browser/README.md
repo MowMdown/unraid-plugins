@@ -33,12 +33,12 @@ layout snapmgr uses. Snapshots of the top level go in
 ## Install
 
 Community Applications, or Plugins → Install Plugin with
-`https://raw.githubusercontent.com/mowmdown/unraid-snapshot-browser/main/snapshot-browser.plg`
+`https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg`
 
 ## Build
 
-`./lint.sh` checks the PHP, shell scripts, page JavaScript and XML. `./build.sh --local` builds the package; `./build.sh` also publishes a GitHub release, versioned by date with the next free letter (2026.12.15, 2026.12.15a, ...), and adds its notes to the top of the .plg's CHANGES.
+From the repo root: `./lint.sh snapshot-browser` checks the PHP, shell scripts, page JavaScript and XML. `./build.sh snapshot-browser --local` builds the package; `./build.sh snapshot-browser` also publishes a GitHub release tagged `snapshot-browser-<version>`, versioned by date with the next free letter (2026.12.15, 2026.12.15a, ...), and adds its notes to the top of the .plg's CHANGES.
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `./lint.sh` on every pull request. When a pull request merges to main, it lints again and, if anything under `src/` or `template/` changed since the last release, runs `./build.sh` to publish the release. Run the workflow by hand from the Actions tab to release without plugin changes.
+GitHub Actions (`.github/workflows/snapshot-browser.yml`) lints every pull request that touches this folder. When one merges to main and anything in this folder changed since the last release, it publishes a release. Run the workflow by hand from the Actions tab to release without changes.
 
 MIT license (see LICENSE).
