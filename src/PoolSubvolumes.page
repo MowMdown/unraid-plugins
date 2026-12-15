@@ -14,6 +14,8 @@ Markdown="false"
 <div style="margin:10px 0">
 <input type="button" id="sb-add" value="Add">
 <input type="button" id="sb-refresh" value="Refresh">
+<input type="button" id="sb-quota" value="Show sizes" style="display:none">
+<span id="sb-quota-note" style="margin-left:8px"></span>
 </div>
 
 <table class="unraid" id="sb-table">
@@ -33,6 +35,11 @@ function size(b){
   var u = ['B','KB','MB','GB','TB','PB'], i = 0;
   while (b >= 1000 && i < u.length-1) { b /= 1000; i++; }
   return (i ? b.toFixed(1) : b) + ' ' + u[i];
+}
+// btrfs sizes need quotas: a dash then says why.
+function used(b){
+  if ((b === null || b === undefined) && data.quota == 'off') return '<span title="Sizes need btrfs quotas: use Show sizes">—</span>';
+  return size(b);
 }
 function browse(path){ return path ? '<a href="/Main/Browse?dir='+encodeURIComponent(path)+'"><i class="fa fa-folder-open-o"></i> Browse</a>' : ''; }
 function when(t){ return t ? new Date(t*1000).toLocaleString() : '—'; }
@@ -55,6 +62,8 @@ window.sbReload = load;
 function render(){
   var rows = [], nodes = {}, kids = {}, sub = data.fs == 'zfs' ? 'Dataset' : 'Subvolume';
   $('#sb-add').val('Add ' + kind());
+  $('#sb-quota').toggle(data.quota == 'off');
+  $('#sb-quota-note').text(data.quota == 'counting' ? 'Counting snapshot sizes; Refresh in a bit.' : '');
   if (data.store && !data.items['.snapshots']) data.items['.snapshots'] = {used:null, snaps:{}, mnt:data.store, store:true};
   Object.keys(data.items).forEach(function(r){ nodes[r] = 1; kids[r] = []; });
   // Parent = nearest listed ancestor; '' is the pool root.
@@ -77,13 +86,13 @@ function render(){
     if (!root && !it.store) acts.push('<a data-a="rename"><i class="fa fa-pencil"></i> Rename</a>', '<a data-a="delete"><i class="fa fa-trash"></i> Delete</a>');
     var icon = '<i class="fa fa-database" style="color:#486dba"></i> ';
     rows.push('<tr data-rel="'+esc(rel)+'"><td class="sb-toggle"'+pad(d)+'>'+caret(rel, n)+icon+'<b>'+esc(name)+'</b></td><td>'+(root ? 'Pool' : sub)+
-      '</td><td>'+size(it.used)+'</td><td>'+snaps.length+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
+      '</td><td>'+used(it.used)+'</td><td>'+snaps.length+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     snaps.slice().reverse().forEach(function(s){
       var sn = it.snaps[s];
       var sp = sn.path;
       rows.push('<tr data-rel="'+esc(rel)+'" data-snap="'+esc(s)+'"><td'+pad(d+1)+'><i class="fa fa-square-o" style="visibility:hidden"></i> <i class="fa fa-camera"></i> '+esc(s)+
-        '</td><td>Snapshot</td><td>'+size(sn.used)+'</td><td></td><td>'+when(sn.created)+'</td><td class="sb-act">'+browse(sp)+
+        '</td><td>Snapshot</td><td>'+used(sn.used)+'</td><td></td><td>'+when(sn.created)+'</td><td class="sb-act">'+browse(sp)+
         '<a data-a="renamesnap"><i class="fa fa-pencil"></i> Rename</a><a data-a="deletesnap"><i class="fa fa-trash"></i> Delete</a></td></tr>');
     });
     kids[rel].sort(function(x, y){ return x.localeCompare(y); }).forEach(function(k){ draw(k, d + 1, rel); });
@@ -103,6 +112,13 @@ function confirmBox(title, text, done){
 }
 
 $('#sb-refresh').click(load);
+$('#sb-quota').click(function(){
+  confirmBox('Show sizes for '+esc(pool)+'?',
+    'Runs <b>btrfs quota enable</b>, which turns on space accounting so btrfs tracks how much each subvolume and snapshot uses. '+
+    'It sets <b>no size limits</b>.<br><br>The first count runs in the background and can take a while on a big pool. '+
+    'Afterwards, deleting snapshots and balancing do a bit more work. Turn it off any time with <b>btrfs quota disable /mnt/'+esc(pool)+'</b>.',
+    function(){ post({cmd:'quota'}, load); });
+});
 $('#sb-add').click(function(){
   ask('Add ' + kind(), 'Name, relative to the pool (use / to nest)', '', function(n){ if (n) post({cmd:'create', name:n}, load); });
 });

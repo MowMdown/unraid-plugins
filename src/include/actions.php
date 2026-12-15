@@ -117,14 +117,21 @@ function listing($top, $z, $fs) {
     }
     return $items;
   }
-  $items[''] = ['used' => null, 'snaps' => [], 'mnt' => $top];
+  // The pool row shows the whole filesystem's used space, like zfs does.
+  $total = @disk_total_space($top); $free = @disk_free_space($top);
+  $items[''] = ['used' => $total !== false && $free !== false ? (int)($total - $free) : null, 'snaps' => [], 'mnt' => $top];
+  // Per-subvolume sizes come from qgroups, which exist only with quotas on.
+  $qg = qgroups($top);
   $snaps = [];
+  $ids = [];
   foreach (explode("\n", trim(must(['btrfs', 'subvolume', 'list', $top]))) as $l) {
-    if (!preg_match('/ path (.+)$/', $l, $m)) continue;
-    $p = preg_replace('#^<FS_TREE>/#', '', $m[1]);
+    if (!preg_match('/^ID (\d+) .* path (.+)$/', $l, $m)) continue;
+    $p = preg_replace('#^<FS_TREE>/#', '', $m[2]);
+    $ids[$p] = (int)$m[1];
     if ($p == '.snapshots') continue;
     if (strpos($p, '.snapshots/') === 0) $snaps[] = $p;
-    else $items[$p] = ['used' => null, 'snaps' => [], 'mnt' => "$top/$p"];
+    // A subvolume shows how much data it holds (referenced) ...
+    else $items[$p] = ['used' => $qg[$ids[$p]][0] ?? null, 'snaps' => [], 'mnt' => "$top/$p"];
   }
   // Creation times (otime, printed in local time); -s lists only real
   // snapshots, so received ones fall back to the folder's change time.
@@ -139,10 +146,33 @@ function listing($top, $z, $fs) {
     if ($rel == '.root') $rel = '';
     $name = basename($s);
     if (!isset($items[$rel])) continue;
-    $items[$rel]['snaps'][$name] = ['used' => null, 'created' => $otime[$s] ?? (int)@filectime("$top/$s"), 'path' => "$top/$s"];
+    // ... and a snapshot what deleting it would free (exclusive), like zfs.
+    $items[$rel]['snaps'][$name] = ['used' => $qg[$ids[$s] ?? 0][1] ?? null, 'created' => $otime[$s] ?? (int)@filectime("$top/$s"), 'path' => "$top/$s"];
   }
   foreach ($items as &$it) uasort($it['snaps'], fn($a, $b) => $a['created'] <=> $b['created']);
   return $items;
+}
+
+// qgroups maps subvolume id => [referenced, exclusive] bytes from
+// `btrfs qgroup show`; empty when quotas are off. This only reads the
+// accounting: snapshot-browser never sets a qgroup limit.
+function qgroups($top) {
+  [$rc, $out] = run(['btrfs', 'qgroup', 'show', '--raw', $top]);
+  return $rc == 0 ? parse_qgroups($out) : [];
+}
+function parse_qgroups($out) {
+  $res = [];
+  foreach (explode("\n", $out) as $l)
+    if (preg_match('#^\s*0/(\d+)\s+(\d+)\s+(\d+)#', $l, $m)) $res[(int)$m[1]] = [(int)$m[2], (int)$m[3]];
+  return $res;
+}
+// quota_state is 'off', 'on', or 'counting' while btrfs rescans after quotas
+// are turned on (sizes are incomplete until it finishes).
+function quota_state($top) {
+  [$rc] = run(['btrfs', 'qgroup', 'show', $top]);
+  if ($rc != 0) return 'off';
+  [$rc, $out] = run(['btrfs', 'quota', 'rescan', '-s', $top]);
+  return $rc == 0 && stripos($out, 'rescan operation running') !== false ? 'counting' : 'on';
 }
 
 // container finds the deepest subvolume/dataset holding $path: [rel, path inside it].
@@ -343,7 +373,8 @@ if ($cmd == 'list') {
   $targets = array_keys(array_filter($pools, fn($p, $n) => $p['fs'] == $fs && $n != $pool, ARRAY_FILTER_USE_BOTH));
   // btrfs .snapshots is a subvolume too; shown, but only to browse.
   $store = $fs == 'btrfs' && is_dir("$top/.snapshots") ? "$top/.snapshots" : null;
-  reply(['fs' => $fs, 'items' => $items, 'targets' => $targets, 'store' => $store]);
+  $quota = $fs == 'btrfs' ? quota_state($top) : null;
+  reply(['fs' => $fs, 'items' => $items, 'targets' => $targets, 'store' => $store, 'quota' => $quota]);
 }
 
 $rel = $_POST['rel'] ?? '';
@@ -417,6 +448,12 @@ case 'snapshot':
     array_push($argv, $path, "$dir/$name");
     must($argv);
   }
+  break;
+
+case 'quota':
+  // Turns on space accounting only (no limits); btrfs then rescans the pool.
+  if ($fs != 'btrfs') fail('Only btrfs pools use quotas for sizes');
+  must(['btrfs', 'quota', 'enable', $top]);
   break;
 
 case 'renamesnap':
