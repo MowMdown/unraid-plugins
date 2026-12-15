@@ -95,7 +95,6 @@ function render(){
     kids[p].push(r);
   });
   open[''] = true;  // the pool itself never collapses
-  if (open['.snapshots'] === undefined) open['.snapshots'] = true;
   // On btrfs, snapshots show where they live: under .snapshots, not their subvolume.
   var byStore = data.fs == 'btrfs' && !!data.items['.snapshots'];
   function pad(d){ return ' style="padding-left:'+(8 + d*22)+'px"'; }
@@ -117,7 +116,6 @@ function render(){
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){
       var key = 'snaps:'+r, cnt = Object.keys(data.items[r].snaps).length;
-      if (open[key] === undefined) open[key] = true;
       rows.push('<tr data-key="'+esc(key)+'">'+cb('sb-grp', r, allSel(r), 'Select all in this folder')+'<td class="sb-toggle"'+pad(d+1)+'>'+caret(key, cnt)+'<i class="fa fa-folder-o"></i> <b>'+esc(r === '' ? pool : r)+
         '</b></td><td>Folder</td><td></td><td>'+cnt+'</td><td></td><td class="sb-act">'+browse(data.store+'/'+(r === '' ? '.root' : r))+'</td></tr>');
       if (open[key]) drawSnaps(r, d + 2);
