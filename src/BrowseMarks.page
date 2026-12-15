@@ -146,6 +146,8 @@ $(function(){
         var p = new URLSearchParams(this.search).get('dir'), k = p && r.marks[p.replace(/\/+$/, '')];
         if (!k) return;
         if (k == 'store') $(this).closest('tr').addClass('sb-ghost');
+        if (r.ro.indexOf(p.replace(/\/+$/, '')) >= 0 && !$(this).next('.sb-lock').length)
+          $(this).after(' <i class="fa fa-lock sb-lock" title="Read-only" style="opacity:.7"></i>');
         $(this).closest('tr').find('i.fa-folder-o').removeClass('fa-folder-o').addClass('fa-'+icons[k][0])
           .attr('title', icons[k][1]);
       });

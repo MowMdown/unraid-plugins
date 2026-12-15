@@ -53,6 +53,7 @@ function used(b){
   if ((b === null || b === undefined) && data.quota == 'off') return '<span title="Sizes need btrfs quotas: use Show sizes">—</span>';
   return size(b);
 }
+function lock(it){ return it.ro ? ' <i class="fa fa-lock" title="Read-only" style="opacity:.7"></i>' : ''; }
 function browse(path){ return path ? '<a href="/Main/Browse?dir='+encodeURIComponent(path)+'"><i class="fa fa-folder-open-o"></i> Browse</a>' : ''; }
 function when(t){ return t ? new Date(t*1000).toLocaleString() : '—'; }
 
@@ -112,7 +113,7 @@ function render(){
     if (!root && !it.store && data.targets.length) acts.push('<a data-a="replicate"><i class="fa fa-clone"></i> Replicate</a>');
     if (!root && !it.store) acts.push('<a data-a="rename"><i class="fa fa-pencil"></i> Rename</a>', '<a data-a="delete"><i class="fa fa-trash"></i> Delete</a>');
     var icon = '<i class="fa fa-database" style="color:#486dba"></i> ';
-    rows.push('<tr data-rel="'+esc(rel)+'">'+(it.store ? '<td class="sb-cb"></td>' : cb('sb-vol', rel, vsel[rel]))+'<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n)+icon+'<b>'+esc(name)+'</b></td><td>'+(root ? 'Pool' : sub)+
+    rows.push('<tr data-rel="'+esc(rel)+'">'+(it.store ? '<td class="sb-cb"></td>' : cb('sb-vol', rel, vsel[rel]))+'<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n)+icon+'<b>'+esc(name)+'</b>'+lock(it)+'</td><td>'+(root ? 'Pool' : sub)+
       '</td><td>'+used(it.used)+'</td><td>'+snaps.length+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){
@@ -130,7 +131,7 @@ function render(){
     Object.keys(it.snaps).reverse().forEach(function(s){
       var sn = it.snaps[s];
       var sp = sn.path;
-      rows.push('<tr data-rel="'+esc(rel)+'" data-snap="'+esc(s)+'">'+cb('sb-sel', rel, sel[skey(rel, s)])+'<td'+pad(d)+'><i class="fa fa-square-o" style="visibility:hidden"></i> <i class="fa fa-camera"></i> '+esc(s)+
+      rows.push('<tr data-rel="'+esc(rel)+'" data-snap="'+esc(s)+'">'+cb('sb-sel', rel, sel[skey(rel, s)])+'<td'+pad(d)+'><i class="fa fa-square-o" style="visibility:hidden"></i> <i class="fa fa-camera"></i> '+esc(s)+lock(sn)+
         '</td><td>Snapshot</td><td>'+used(sn.used)+'</td><td></td><td>'+when(sn.created)+'</td><td class="sb-act">'+browse(sp)+
         '<a data-a="renamesnap"><i class="fa fa-pencil"></i> Rename</a><a data-a="deletesnap"><i class="fa fa-trash"></i> Delete</a></td></tr>');
     });
