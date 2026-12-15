@@ -137,6 +137,29 @@ function render(){
   }
   draw('', 0, null);
   $('#sb-table tbody').html(rows.join(''));
+  nameWidth(kids, byStore);
+}
+
+// Keep the Name column at least as wide as the widest snapshot row would
+// be, collapsed or not, so the columns don't jump when you expand.
+var measure = document.createElement('canvas').getContext('2d');
+function nameWidth(kids, byStore){
+  var td = $('#sb-table tbody td').eq(1);
+  if (!td.length) return;
+  measure.font = td.css('font');
+  var depth = {};
+  (function walk(r, d){ depth[r] = d; kids[r].forEach(function(k){ walk(k, d + 1); }); })('', 0);
+  var max = 0;
+  Object.keys(data.items).forEach(function(r){
+    if (data.items[r].store) return;
+    // btrfs: pool > .snapshots > folder > snapshot; zfs: under its dataset.
+    var d = byStore ? depth['.snapshots'] + 2 : depth[r] + 1;
+    Object.keys(data.items[r].snaps).forEach(function(s){
+      // padding + spacer + camera icon + lock, then the name itself
+      max = Math.max(max, 8 + d*22 + 60 + measure.measureText(s).width);
+    });
+  });
+  $('#sb-table thead td').eq(1).css({'min-width': Math.ceil(max) + 'px', width: Math.ceil(max) + 'px'});
 }
 
 function ask(title, text, value, done){
