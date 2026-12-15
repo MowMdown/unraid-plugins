@@ -95,6 +95,8 @@ function render(){
     kids[p].push(r);
   });
   open[''] = true;  // the pool itself never collapses
+  // .snapshots starts open so its folders show; the folders start collapsed.
+  if (open['.snapshots'] === undefined) open['.snapshots'] = true;
   // On btrfs, snapshots show where they live: under .snapshots, not their subvolume.
   var byStore = data.fs == 'btrfs' && !!data.items['.snapshots'];
   function pad(d){ return ' style="padding-left:'+(8 + d*22)+'px"'; }
