@@ -295,7 +295,7 @@ if (in_array($cmd, ['versions', 'download', 'restore'])) {
   $c = container($items, $live);
   if (!$c) fail('Not inside a '.($fs == 'zfs' ? 'dataset' : 'subvolume'));
   [$crel, $inner] = $c;
-  if ($inner === '') fail('Use the Subvolumes tab for a whole '.($fs == 'zfs' ? 'dataset' : 'subvolume'));
+  if ($inner === '') fail($fs == 'zfs' ? 'Use the Datasets tab for a whole dataset' : 'Use the Subvolumes tab for a whole subvolume');
 
   if ($cmd == 'versions') {
     $cur = info($live);

@@ -2,7 +2,7 @@
 
 Unraid 7.4.0+ plugin for btrfs and zfs pools. Native Unraid UI, no daemon.
 
-## Subvolumes tab (Main → pool)
+## Subvolumes / Datasets tab (Main → pool)
 
 Pools and btrfs/zfs array disks get the tab; Unassigned Devices drives
 (`/mnt/disks/...`) work in the file browser.
