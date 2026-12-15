@@ -31,7 +31,7 @@ $(function(){
   if (!/^\/mnt\//.test(dir) || /^\/mnt\/user0?(\/|$)/.test(dir)) return;
   var pool = '', url = '/plugins/snapshot-browser/include/actions.php';
   var icons = {dataset:['database','ZFS dataset'], subvolume:['database','Btrfs subvolume'], snapshot:['camera','Snapshot'],
-    store:['database','Btrfs subvolume']};
+    store:['camera','Btrfs snapshots']};
   function esc(s){ return $('<div>').text(s).html(); }
   function size(b){ if (b === null) return ''; var u=['B','KB','MB','GB','TB'], i=0; while (b >= 1000 && i < 4) { b /= 1000; i++; } return (i ? b.toFixed(1) : b)+' '+u[i]; }
   // Short date for table rows: 2026-12-13 20:30
