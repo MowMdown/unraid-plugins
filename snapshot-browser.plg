@@ -3,7 +3,7 @@
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
 <!ENTITY version   "2026.12.14">
-<!ENTITY md5       "493812de4787d2353545792d530e5037">
+<!ENTITY md5       "1172781da4da516fd6e2717b62abcd07">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-snapshot-browser">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-snapshot-browser/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,8 @@
 
 <CHANGES>
 ###&version;
+- Remove a deleted subvolume's empty .snapshots folder
+- Release 2026.12.14
 - Show tab errors that a closing popup hid; accept pool-prefixed names
 - Add Community Applications profile, template and icon
 - Release 2026.12.14
