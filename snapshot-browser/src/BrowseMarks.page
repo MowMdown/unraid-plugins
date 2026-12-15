@@ -93,6 +93,22 @@ $(function(){
     }, 100);
   });
 
+  // Unraid draws the path above the list only for folders that exist; for
+  // one that is only in a snapshot's history it shows a red house and no
+  // path. Draw the path the same way Unraid does, so it follows along.
+  var crumbs = function(){
+    var left = $('.title .left');
+    if (!left.find('i.fa-home.red-text').length) return;
+    var parts = dir.replace(/\/+$/, '').split('/'), url = [];
+    for (var n = 1; n < parts.length; n++) {
+      var sub = '/' + parts.slice(1, n + 1).join('/');
+      url.push('<a class="none" href="'+location.pathname+'?dir='+encodeURIComponent(sub)+'" title="'+(n == parts.length - 1 ? 'Only in history' : '')+'">'+(n == 1 ? '<i class="fa fa-home"></i>' : esc(parts[n]))+'</a>');
+    }
+    left.html(url.join('<i class="fa fa-chevron-right"></i>'));
+  };
+  crumbs();
+  setTimeout(crumbs, 0);
+
   // The server finds which pool or disk holds this folder.
   $.post(url, {cmd:'marks', path:dir, csrf_token:csrf_token}, function(r){
     if (!r || !r.marks) return;
@@ -181,6 +197,7 @@ $(function(){
     };
     $(document).on('click', '.sb-recv-restore', function(){ restoreReceived($(this).closest('tr').attr('data-path')); });
     var mark = function(){
+      crumbs();
       addReceived();
       addHistory();
       addZfsSnapdir();
