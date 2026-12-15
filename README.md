@@ -39,4 +39,4 @@ Community Applications, or Plugins → Install Plugin with
 
 `./build.sh --local` builds the package; `./build.sh` also publishes a GitHub release.
 
-MIT license.
+MIT license (see LICENSE).
