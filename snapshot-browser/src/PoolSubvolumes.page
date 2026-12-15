@@ -1,0 +1,7 @@
+Menu="Device:3"
+Title="Subvolumes"
+Tag="camera"
+Cond="in_array($disks[$name]['type'] ?? '', ['Cache', 'Data']) && preg_match('/^(luks:)?btrfs$/', $disks[$name]['fsType'] ?? '') && is_dir('/mnt/'.$name)"
+Markdown="false"
+---
+<?include "/usr/local/emhttp/plugins/snapshot-browser/include/pool-tab.php"?>

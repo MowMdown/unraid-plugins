@@ -43,7 +43,20 @@ else
         [ -e "/mnt/$p/.snapshots" ] || btrfs subvolume create "/mnt/$p/.snapshots" || fail "create /mnt/$p/.snapshots"
     done
     src="/mnt/$spool/$rel" sdir="/mnt/$spool/.snapshots/$rel" tdir="/mnt/$tpool/.snapshots/$rel"
-    mkdir -p "$sdir" "$tdir" || fail "mkdir"
+    # Each new folder under .snapshots takes the owner and mode of the
+    # matching folder of the source subvolume's path.
+    mkmirror() {
+        local d=$1 ref="/mnt/$spool" part
+        local IFS=/
+        for part in $rel; do
+            d="$d/$part" ref="$ref/$part"
+            [ -d "$d" ] && continue
+            mkdir "$d" || fail "mkdir $d"
+            chown --reference="$ref" "$d" && chmod --reference="$ref" "$d"
+        done
+    }
+    mkmirror "/mnt/$spool/.snapshots"
+    mkmirror "/mnt/$tpool/.snapshots"
     snap="$sdir/repl_$ts"
     btrfs subvolume snapshot -r "$src" "$snap" || fail "snapshot $snap"
     btrfs filesystem sync "/mnt/$spool"
@@ -53,14 +66,15 @@ else
         n=${s##*/}
         [ "$n" != "repl_$ts" ] && [ -e "$tdir/$n" ] && base=$n
     done
+    sent=true
     if [ -n "$base" ]; then
         say "Incremental from $base"
-        btrfs send -p "$sdir/$base" "$snap" | btrfs receive "$tdir"
+        btrfs send -p "$sdir/$base" "$snap" | btrfs receive "$tdir" || sent=false
     else
         say "Full send"
-        btrfs send "$snap" | btrfs receive "$tdir"
+        btrfs send "$snap" | btrfs receive "$tdir" || sent=false
     fi
-    if [ $? -ne 0 ]; then
+    if ! $sent; then
         [ -e "$tdir/repl_$ts" ] && btrfs subvolume delete "$tdir/repl_$ts"
         btrfs subvolume delete "$snap"
         fail "send/receive"

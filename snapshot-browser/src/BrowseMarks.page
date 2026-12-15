@@ -7,6 +7,8 @@ pre#swaltext{white-space:pre-wrap;word-break:break-all}
 tr.sb-hist td{opacity:.5;font-style:italic;white-space:nowrap}
 tr.sb-hist td.sb-hact{opacity:1;font-style:normal}
 tr.sb-hist a{cursor:pointer}
+/* Snapshot locations (.snapshots rows): italic so they read as special. */
+tr.sb-ghost td{font-style:italic}
 /* Popup as wide as its widest row (never wider than the screen). */
 .sweet-alert.sb-wide{width:max-content!important;min-width:min(600px,95vw);max-width:95vw!important;left:50%!important;top:50%!important;margin:0!important;transform:translate(-50%,-50%)}
 .sb-scroll{max-height:55vh;overflow:auto;margin-top:10px}
@@ -29,7 +31,7 @@ $(function(){
   if (!/^\/mnt\//.test(dir) || /^\/mnt\/user0?(\/|$)/.test(dir)) return;
   var pool = '', url = '/plugins/snapshot-browser/include/actions.php';
   var icons = {dataset:['database','ZFS dataset'], subvolume:['database','Btrfs subvolume'], snapshot:['camera','Snapshot'],
-    store:['database','Btrfs subvolume']};
+    store:['camera','Btrfs snapshots']};
   function esc(s){ return $('<div>').text(s).html(); }
   function size(b){ if (b === null) return ''; var u=['B','KB','MB','GB','TB'], i=0; while (b >= 1000 && i < 4) { b /= 1000; i++; } return (i ? b.toFixed(1) : b)+' '+u[i]; }
   // Short date for table rows: 2026-12-13 20:30
@@ -124,12 +126,34 @@ $(function(){
       var tf = table.find('tfoot');
       if (tf.length) tf.before(tb); else table.append(tb);
     };
+    // A gray .snapshots row at the top of a dataset's or subvolume's own
+    // folder, opening where its snapshots live (zfs: .zfs/snapshot, which
+    // zfs hides from listings; btrfs: <pool>/.snapshots/<subvolume>).
+    var addZfsSnapdir = function(){
+      if (!r.snapdirs[here] || $('tr.sb-zfs').length) return;
+      var tb = $('table.indexer tbody').not('.sb-hist').first();
+      if (!tb.find('tr').length) return;
+      var p = r.snapdirs[here], cols = $('table.indexer thead tr').first().children().length || 9;
+      var row = $('<tr class="sb-ghost sb-zfs" title="Snapshots of this '+(/\/\.zfs\//.test(p) ? 'dataset' : 'subvolume')+' ('+esc(p)+')"><td></td><td><i class="fa fa-camera"></i></td>'+
+        '<td><a href="/Main/Browse?dir='+encodeURIComponent(p)+'">.snapshots</a></td><td colspan="'+Math.max(1, cols - 3)+'"></td></tr>');
+      var up = tb.find('tr').filter(function(){ return /Parent Directory/.test($(this).text()); }).first();
+      if (up.length) up.after(row); else tb.prepend(row);
+    };
     var mark = function(){
       addHistory();
+      addZfsSnapdir();
       placeShown();
       $('a[id^="name_"]').each(function(){
-        var p = new URLSearchParams(this.search).get('dir'), k = p && r.marks[p.replace(/\/+$/, '')];
+        // data-sb-dir keeps the row's own path once its link is redirected.
+        var p = $(this).attr('data-sb-dir') || new URLSearchParams(this.search).get('dir'), k = p && r.marks[p.replace(/\/+$/, '')];
         if (!k) return;
+        if (k == 'store') {
+          $(this).closest('tr').addClass('sb-ghost');
+          // On the pool root, .snapshots opens the root's own snapshots.
+          if (r.rootsnaps && !$(this).attr('data-sb-dir')) $(this).attr({'data-sb-dir': p, href: '/Main/Browse?dir='+encodeURIComponent(r.rootsnaps)});
+        }
+        if (r.ro.indexOf(p.replace(/\/+$/, '')) >= 0 && !$(this).next('.sb-lock').length)
+          $(this).after(' <i class="fa fa-lock sb-lock" title="Read-only" style="opacity:.7"></i>');
         $(this).closest('tr').find('i.fa-folder-o').removeClass('fa-folder-o').addClass('fa-'+icons[k][0])
           .attr('title', icons[k][1]);
       });

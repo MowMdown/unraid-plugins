@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Plugin>
   <Name>snapshot-browser</Name>
-  <PluginURL>https://raw.githubusercontent.com/mowmdown/unraid-snapshot-browser/main/snapshot-browser.plg</PluginURL>
+  <PluginURL>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg</PluginURL>
   <PluginAuthor>mowmdown</PluginAuthor>
-  <Support>https://github.com/mowmdown/unraid-snapshot-browser/issues</Support>
-  <Project>https://github.com/mowmdown/unraid-snapshot-browser</Project>
-  <ReadMe>https://raw.githubusercontent.com/mowmdown/unraid-snapshot-browser/main/README.md</ReadMe>
-  <Icon>https://raw.githubusercontent.com/mowmdown/unraid-snapshot-browser/main/icon.svg</Icon>
+  <Support>https://github.com/mowmdown/unraid-plugins/issues</Support>
+  <Project>https://github.com/mowmdown/unraid-plugins/tree/main/snapshot-browser</Project>
+  <ReadMe>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser/README.md</ReadMe>
+  <Icon>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser/icon.svg</Icon>
   <Overview>Manage btrfs subvolumes and zfs datasets from a Subvolumes tab on each pool: create, snapshot, rename, delete and replicate to another pool. In the file browser, see every snapshot version of a file, browse deleted files and folders that still exist in snapshots, and restore them in place or as a copy. Restores run as Unraid background tasks. Needs Unraid 7.4.0 or newer.</Overview>
   <Category>Backup: Tools:Utilities</Category>
   <MinVer>7.4.0</MinVer>

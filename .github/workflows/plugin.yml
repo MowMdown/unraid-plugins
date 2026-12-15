@@ -1,0 +1,83 @@
+# Shared by every plugin's workflow (see snapshot-browser.yml): lint the
+# plugin; on main, also build and publish a release when its folder changed.
+name: Plugin
+
+on:
+  workflow_call:
+    inputs:
+      plugin:
+        description: Plugin folder, e.g. snapshot-browser
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Go
+        if: hashFiles(format('{0}/go.mod', inputs.plugin)) != ''
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ inputs.plugin }}/go.mod
+      - name: Tools
+        run: |
+          command -v xmllint >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq libxml2-utils; }
+          php --version | head -1; shellcheck --version | sed -n 2p; node --version
+      - run: ./lint.sh "$PLUGIN"
+        env:
+          PLUGIN: ${{ inputs.plugin }}
+
+  release:
+    needs: lint
+    # Not for pull requests, and not for the "Release ..." commit that a local
+    # ./build.sh pushes (the workflow's own push starts no new run).
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      !startsWith(github.event.head_commit.message, 'Release ')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # push the .plg commit and tag, create the release
+    concurrency:
+      group: release    # one release at a time: every plugin's release pushes to main
+      cancel-in-progress: false
+    env:
+      TZ: UTC           # the date in the version is taken in this time zone
+      GH_TOKEN: ${{ github.token }}
+      PLUGIN: ${{ inputs.plugin }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main        # latest main: another plugin's release may have pushed since
+          fetch-depth: 0   # history and tags: release notes and the next free letter
+      - name: Go
+        if: hashFiles(format('{0}/go.mod', inputs.plugin)) != ''
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ inputs.plugin }}/go.mod
+      - name: Anything to release?
+        id: check
+        run: |
+          # Changes since the last release (the last commit that touched the
+          # root .plg) to the plugin's folder, which holds what gets installed.
+          last=$(git log -1 --format=%H -- "$PLUGIN.plg")
+          if [ "${{ github.event_name }}" = workflow_dispatch ] || [ -z "$last" ] ||
+             ! git diff --quiet "$last" HEAD -- "$PLUGIN"; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No $PLUGIN changes since $(git log -1 --format=%h "$last"); skipping the release."
+          fi
+      - name: Build and release
+        if: steps.check.outputs.release == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          ./build.sh "$PLUGIN"
+      - name: Summary
+        if: steps.check.outputs.release == 'true'
+        run: |
+          v=$(sed -n 's/^<!ENTITY version *"\([^"]*\)">.*/\1/p' "$PLUGIN.plg")
+          echo "Released [$PLUGIN $v](${{ github.server_url }}/${{ github.repository }}/releases/tag/$PLUGIN-$v)" >> "$GITHUB_STEP_SUMMARY"
