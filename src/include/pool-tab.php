@@ -94,7 +94,7 @@ function render(){
     do { p = p.indexOf('/') < 0 ? '' : p.replace(/\/[^\/]*$/, ''); } while (p !== '' && !nodes[p]);
     kids[p].push(r);
   });
-  if (open[''] === undefined) open[''] = true;
+  open[''] = true;  // the pool itself never collapses
   if (open['.snapshots'] === undefined) open['.snapshots'] = true;
   // On btrfs, snapshots show where they live: under .snapshots, not their subvolume.
   var byStore = data.fs == 'btrfs' && !!data.items['.snapshots'];
@@ -112,7 +112,7 @@ function render(){
     if (!root && !it.store && data.targets.length) acts.push('<a data-a="replicate"><i class="fa fa-clone"></i> Replicate</a>');
     if (!root && !it.store) acts.push('<a data-a="rename"><i class="fa fa-pencil"></i> Rename</a>', '<a data-a="delete"><i class="fa fa-trash"></i> Delete</a>');
     var icon = '<i class="fa fa-database" style="color:#486dba"></i> ';
-    rows.push('<tr data-rel="'+esc(rel)+'">'+(it.store ? '<td class="sb-cb"></td>' : cb('sb-vol', rel, vsel[rel]))+'<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n)+icon+'<b>'+esc(name)+'</b>'+lock(it)+'</td><td>'+(root ? 'Pool' : sub)+
+    rows.push('<tr data-rel="'+esc(rel)+'">'+(it.store ? '<td class="sb-cb"></td>' : cb('sb-vol', rel, vsel[rel]))+(root ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n))+icon+'<b>'+esc(name)+'</b>'+lock(it)+'</td><td>'+(root ? 'Pool' : sub)+
       '</td><td>'+used(it.used)+'</td><td>'+snaps.length+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){
