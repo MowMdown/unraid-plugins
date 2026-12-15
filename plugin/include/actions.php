@@ -391,7 +391,11 @@ case 'delete':
   if (!$isItem || $rel === '') fail('Unknown item');
   if ($items[$rel]['snaps']) fail('Delete its snapshots first');
   if ($fs == 'zfs') must(['zfs', 'destroy', $ds]);
-  else must(['btrfs', 'subvolume', 'delete', $path]);
+  else {
+    must(['btrfs', 'subvolume', 'delete', $path]);
+    // Drop its now-empty folder in .snapshots (and empty ones above it).
+    for ($d = "$top/.snapshots/$rel"; $d != "$top/.snapshots" && is_dir($d) && @rmdir($d); $d = dirname($d));
+  }
   break;
 
 case 'snapshot':
