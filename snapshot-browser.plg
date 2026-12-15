@@ -2,16 +2,39 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.14">
-<!ENTITY md5       "1172781da4da516fd6e2717b62abcd07">
-<!ENTITY gitURL    "https://github.com/mowmdown/unraid-snapshot-browser">
-<!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-snapshot-browser/main/snapshot-browser.plg">
+<!ENTITY version   "2026.12.15">
+<!ENTITY md5       "371b4a3a1d032602a6b1ce9d7670a54a">
+<!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&pluginURL;" support="&gitURL;/issues" icon="camera" min="7.4.0">
 
 <CHANGES>
 ###&version;
+- Lay the repo out for several plugins
+- Move snapshot-browser into its own folder
+- Pool tab: start with .snapshots open, its folders collapsed
+- Pool tab: start with the tree collapsed
+- Lint and release from GitHub Actions on merge to main
+- File browser: pool root's .snapshots opens .snapshots/.root
+- File browser: .snapshots rows italic only, not grayed
+- File browser: gray .snapshots row inside btrfs subvolumes too
+- Pool tab: size the Name column for the widest snapshot row
+- Pool tab: no collapse toggle on the pool row
+- Name the pool tab Datasets on zfs pools, Subvolumes on btrfs
+- Show a lock next to read-only datasets, subvolumes and snapshots
+- Subvolumes tab: Snapshot and Prune buttons for the selection
+- Subvolumes tab: select snapshots with checkboxes and delete them together
+- Give new .snapshots folders their subvolume's owner and mode
+- File browser: label the zfs snapshot row .snapshots
+- File browser: camera icon on the btrfs .snapshots row
+- File browser: gray out snapshot locations, add .zfs/snapshot row
+- List btrfs snapshots under .snapshots instead of their subvolume
+- Show btrfs sizes from qgroups, with a button to turn quotas on
+- Move plugin sources from plugin/ to src/
+
+###2026.12.14
 - Remove a deleted subvolume's empty .snapshots folder
 - Release 2026.12.14
 - Show tab errors that a closing popup hid; accept pool-prefixed names
@@ -21,7 +44,7 @@
 </CHANGES>
 
 <FILE Name="/boot/config/plugins/&name;/&name;-&version;.tgz">
-<URL>&gitURL;/releases/download/&version;/&name;-&version;.tgz</URL>
+<URL>&gitURL;/releases/download/&name;-&version;/&name;-&version;.tgz</URL>
 <MD5>&md5;</MD5>
 </FILE>
 
