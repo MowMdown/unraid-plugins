@@ -1,0 +1,68 @@
+# Lint every pull request; on a merge to main, lint again, then build and
+# publish a GitHub release (version = date, plus the next free letter).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:   # Actions tab > CI > Run workflow: release now, even with no plugin changes
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools
+        run: |
+          command -v xmllint >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq libxml2-utils; }
+          php --version | head -1; shellcheck --version | sed -n 2p; node --version
+      - run: ./lint.sh
+
+  release:
+    needs: lint
+    # Not for pull requests, and not for the "Release ..." commit that a local
+    # ./build.sh pushes (the workflow's own push starts no new run).
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      !startsWith(github.event.head_commit.message, 'Release ')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # push the .plg commit and tag, create the release
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      TZ: UTC           # the date in the version is taken in this time zone
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0   # history and tags: release notes and the next free letter
+      - name: Anything to release?
+        id: check
+        run: |
+          # Changes since the last release (the last commit that touched the
+          # .plg) to what gets installed: src/ or the .plg template.
+          last=$(git log -1 --format=%H -- snapshot-browser.plg)
+          if [ "${{ github.event_name }}" = workflow_dispatch ] || [ -z "$last" ] ||
+             ! git diff --quiet "$last" HEAD -- src template; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No plugin changes since $(git log -1 --format=%h "$last"); skipping the release."
+          fi
+      - name: Build and release
+        if: steps.check.outputs.release == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          ./build.sh
+      - name: Summary
+        if: steps.check.outputs.release == 'true'
+        run: |
+          v=$(cat src/VERSION)
+          echo "Released [$v](${{ github.server_url }}/${{ github.repository }}/releases/tag/$v)" >> "$GITHUB_STEP_SUMMARY"

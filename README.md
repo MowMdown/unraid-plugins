@@ -37,6 +37,8 @@ Community Applications, or Plugins → Install Plugin with
 
 ## Build
 
-`./build.sh --local` builds the package; `./build.sh` also publishes a GitHub release.
+`./lint.sh` checks the PHP, shell scripts, page JavaScript and XML. `./build.sh --local` builds the package; `./build.sh` also publishes a GitHub release, versioned by date with the next free letter (2026.12.15, 2026.12.15a, ...), and adds its notes to the top of the .plg's CHANGES.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `./lint.sh` on every pull request. When a pull request merges to main, it lints again and, if anything under `src/` or `template/` changed since the last release, runs `./build.sh` to publish the release. Run the workflow by hand from the Actions tab to release without plugin changes.
 
 MIT license (see LICENSE).

@@ -66,14 +66,15 @@ else
         n=${s##*/}
         [ "$n" != "repl_$ts" ] && [ -e "$tdir/$n" ] && base=$n
     done
+    sent=true
     if [ -n "$base" ]; then
         say "Incremental from $base"
-        btrfs send -p "$sdir/$base" "$snap" | btrfs receive "$tdir"
+        btrfs send -p "$sdir/$base" "$snap" | btrfs receive "$tdir" || sent=false
     else
         say "Full send"
-        btrfs send "$snap" | btrfs receive "$tdir"
+        btrfs send "$snap" | btrfs receive "$tdir" || sent=false
     fi
-    if [ $? -ne 0 ]; then
+    if ! $sent; then
         [ -e "$tdir/repl_$ts" ] && btrfs subvolume delete "$tdir/repl_$ts"
         btrfs subvolume delete "$snap"
         fail "send/receive"
