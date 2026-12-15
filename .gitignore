@@ -1,4 +1,4 @@
 *.tgz
 .DS_Store
-plugin/VERSION
+src/VERSION
 Thumbs.db

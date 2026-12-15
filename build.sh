@@ -18,12 +18,12 @@ if ! $local_only; then
 fi
 
 echo "Building $version..."
-echo "$version" > plugin/VERSION
+echo "$version" > src/VERSION
 
 pkg="$name-$version.tgz"
 owner=(--owner=0 --group=0)
 tar --version 2>/dev/null | grep -q GNU || owner=(--uid 0 --gid 0)
-COPYFILE_DISABLE=1 tar "${owner[@]}" --exclude .DS_Store -czf "$pkg" -C plugin .
+COPYFILE_DISABLE=1 tar "${owner[@]}" --exclude .DS_Store -czf "$pkg" -C src .
 
 md5=$(md5sum "$pkg" 2>/dev/null | awk '{print $1}' || true)
 [ -n "$md5" ] || md5=$(md5 -q "$pkg")
