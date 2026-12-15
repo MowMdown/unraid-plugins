@@ -466,6 +466,33 @@ case 'snapshot':
   }
   break;
 
+case 'snapshots':
+  // Batch snapshot: rels is JSON [rel, ...], all with the same name and
+  // options. Failures are reported and the rest still go.
+  $rels = json_decode($_POST['rels'] ?? '', true);
+  if (!is_array($rels) || !$rels) fail('Nothing selected');
+  $name = $new !== '' ? $new : 'manual_'.date('Y-m-d_H-i-s');
+  if (!valid_snap($name)) fail('Bad snapshot name');
+  $failed = [];
+  foreach ($rels as $r) {
+    $r = (string)$r;
+    $label = $r === '' ? $pool : $r;
+    if (!isset($items[$r]) || ($fs == 'btrfs' && $r == '.snapshots')) { $failed[] = "$label: unknown item"; continue; }
+    if (isset($items[$r]['snaps'][$name])) { $failed[] = "$label: $name already exists"; continue; }
+    if ($fs == 'zfs') {
+      $argv = ['zfs', 'snapshot'];
+      if (!empty($_POST['recursive'])) $argv[] = '-r';
+      $argv[] = ($r === '' ? $z : "$z/$r")."@$name";
+    } else {
+      $argv = ['btrfs', 'subvolume', 'snapshot'];
+      if (!empty($_POST['readonly'])) $argv[] = '-r';
+      array_push($argv, $r === '' ? $top : "$top/$r", snapdir($top, $r)."/$name");
+    }
+    [$rc, , $err] = run($argv);
+    if ($rc != 0) $failed[] = "$label: ".trim($err);
+  }
+  reply(['ok' => true, 'failed' => $failed]);
+
 case 'quota':
   // Turns on space accounting only (no limits); btrfs then rescans the pool.
   if ($fs != 'btrfs') fail('Only btrfs pools use quotas for sizes');
