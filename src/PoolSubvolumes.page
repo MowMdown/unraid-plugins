@@ -74,12 +74,18 @@ function render(){
     kids[p].push(r);
   });
   if (open[''] === undefined) open[''] = true;
+  if (open['.snapshots'] === undefined) open['.snapshots'] = true;
+  // On btrfs, snapshots show where they live: under .snapshots, not their subvolume.
+  var byStore = data.fs == 'btrfs' && !!data.items['.snapshots'];
   function pad(d){ return ' style="padding-left:'+(8 + d*22)+'px"'; }
   function caret(r, n){ return n ? '<i class="fa fa-'+(open[r]?'minus':'plus')+'-square-o"></i> ' : '<i class="fa fa-square-o" style="visibility:hidden"></i> '; }
   function draw(rel, d, parent){
     var it = data.items[rel], root = rel === '';
     var name = root ? pool : parent === '' ? rel : rel.slice(parent.length + 1);
-    var snaps = Object.keys(it.snaps), n = kids[rel].length + snaps.length;
+    var snaps = Object.keys(it.snaps), n = kids[rel].length + (byStore ? 0 : snaps.length);
+    // btrfs: .snapshots lists each subvolume's folder, then its snapshots.
+    var held = it.store ? Object.keys(data.items).filter(function(r){ return !data.items[r].store && Object.keys(data.items[r].snaps).length; }).sort() : [];
+    if (it.store) { n += held.length; snaps = []; held.forEach(function(r){ snaps = snaps.concat(Object.keys(data.items[r].snaps)); }); }
     var acts = [browse(it.mnt)];
     if (!it.store) acts.push('<a data-a="snapshot"><i class="fa fa-camera"></i> Snapshot</a>');
     if (!root && !it.store && data.targets.length) acts.push('<a data-a="replicate"><i class="fa fa-clone"></i> Replicate</a>');
@@ -88,14 +94,25 @@ function render(){
     rows.push('<tr data-rel="'+esc(rel)+'"><td class="sb-toggle"'+pad(d)+'>'+caret(rel, n)+icon+'<b>'+esc(name)+'</b></td><td>'+(root ? 'Pool' : sub)+
       '</td><td>'+used(it.used)+'</td><td>'+snaps.length+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
-    snaps.slice().reverse().forEach(function(s){
+    if (it.store) held.forEach(function(r){
+      var key = 'snaps:'+r, cnt = Object.keys(data.items[r].snaps).length;
+      if (open[key] === undefined) open[key] = true;
+      rows.push('<tr data-key="'+esc(key)+'"><td class="sb-toggle"'+pad(d+1)+'>'+caret(key, cnt)+'<i class="fa fa-folder-o"></i> <b>'+esc(r === '' ? pool : r)+
+        '</b></td><td>Folder</td><td></td><td>'+cnt+'</td><td></td><td class="sb-act">'+browse(data.store+'/'+(r === '' ? '.root' : r))+'</td></tr>');
+      if (open[key]) drawSnaps(r, d + 2);
+    });
+    if (!byStore) drawSnaps(rel, d + 1);
+    kids[rel].sort(function(x, y){ return x.localeCompare(y); }).forEach(function(k){ draw(k, d + 1, rel); });
+  }
+  function drawSnaps(rel, d){
+    var it = data.items[rel];
+    Object.keys(it.snaps).reverse().forEach(function(s){
       var sn = it.snaps[s];
       var sp = sn.path;
-      rows.push('<tr data-rel="'+esc(rel)+'" data-snap="'+esc(s)+'"><td'+pad(d+1)+'><i class="fa fa-square-o" style="visibility:hidden"></i> <i class="fa fa-camera"></i> '+esc(s)+
+      rows.push('<tr data-rel="'+esc(rel)+'" data-snap="'+esc(s)+'"><td'+pad(d)+'><i class="fa fa-square-o" style="visibility:hidden"></i> <i class="fa fa-camera"></i> '+esc(s)+
         '</td><td>Snapshot</td><td>'+used(sn.used)+'</td><td></td><td>'+when(sn.created)+'</td><td class="sb-act">'+browse(sp)+
         '<a data-a="renamesnap"><i class="fa fa-pencil"></i> Rename</a><a data-a="deletesnap"><i class="fa fa-trash"></i> Delete</a></td></tr>');
     });
-    kids[rel].sort(function(x, y){ return x.localeCompare(y); }).forEach(function(k){ draw(k, d + 1, rel); });
   }
   draw('', 0, null);
   $('#sb-table tbody').html(rows.join(''));
@@ -124,8 +141,8 @@ $('#sb-add').click(function(){
 });
 
 $('#sb-table').on('click', '.sb-toggle', function(){
-  var rel = $(this).closest('tr').attr('data-rel');
-  open[rel] = !open[rel]; render();
+  var tr = $(this).closest('tr'), key = tr.attr('data-key') || tr.attr('data-rel');
+  open[key] = !open[key]; render();
 });
 
 $('#sb-table').on('click', 'a[data-a]', function(){
@@ -139,7 +156,7 @@ $('#sb-table').on('click', 'a[data-a]', function(){
     swal({title:'Snapshot '+esc(label), text:'Name (blank for manual_&lt;time&gt;)<br><br>'+opt, type:'input', html:true, showCancelButton:true, closeOnConfirm:true}, function(v){
       if (v === false) return;
       var on = $('#sb-opt').val();
-      post({cmd:'snapshot', rel:rel, name:$.trim(v), recursive:on, readonly:on}, function(){ open[rel] = true; load(); });
+      post({cmd:'snapshot', rel:rel, name:$.trim(v), recursive:on, readonly:on}, function(){ open[rel] = true; open['snaps:'+rel] = true; if (data.fs == 'btrfs') open['.snapshots'] = true; load(); });
     });
     break;
   case 'replicate':
