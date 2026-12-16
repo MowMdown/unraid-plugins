@@ -36,6 +36,12 @@ $sbPools = $sbMulti ? [] : [$name];
 .sweet-alert label.sb-force{display:block;margin-top:12px}
 .sweet-alert input.sb-name{display:block;width:100%;max-width:440px;margin:8px auto 4px}
 .sweet-alert .sb-snapopts label{display:block;margin:6px 0}
+/* Popups with the snapshot picker: wide enough for long snapshot names. */
+.sweet-alert.sb-pickw{width:min(640px,95vw)!important;left:50%!important;margin-left:calc(-1*min(320px,47.5vw))!important;padding:17px 24px!important}
+.sweet-alert table.sb-pick{margin:0 auto 12px;width:100%}
+.sweet-alert table.sb-pick td{padding:2px 4px;text-align:left;border:0}
+.sweet-alert table.sb-pick td:first-child{width:1%;white-space:nowrap;text-align:right}
+.sweet-alert table.sb-pick select{display:inline-block!important;width:100%!important;margin:4px 0!important}
 .sweet-alert select#sb-opt,.sweet-alert select#sb-target{display:inline-block!important;width:auto!important;min-width:240px;margin:8px 0 0}
 </style>
 
@@ -75,10 +81,10 @@ function snapOptsFor(fss){
   return '<div class="sb-snapopts"><label><input type="checkbox" id="sb-kids"> Include '+what+'</label>'+
     (b ? '<label><input type="checkbox" id="sb-ro" checked> Read-only'+(z ? ' (btrfs)' : '')+'</label>' : '')+'</div>';
 }
-// The name a blank box gets (the server's manual_<date>_<time>), shown as a hint.
+// The name a blank box gets (the server's manual_YYYYMMDD-HHMMSS), shown as a hint.
 function manualName(){
   var d = new Date(), z = function(n){ return ('0'+n).slice(-2); };
-  return 'manual_'+d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'_'+z(d.getHours())+'-'+z(d.getMinutes())+'-'+z(d.getSeconds());
+  return 'manual_'+d.getFullYear()+z(d.getMonth()+1)+z(d.getDate())+'-'+z(d.getHours())+z(d.getMinutes())+z(d.getSeconds());
 }
 // The snapshot dialog's body: its own name box (a swal input dialog would
 // style the checkboxes under it as text boxes), then the options.
@@ -89,6 +95,43 @@ function baseWarn(){
   return 'Deleting a replication base breaks incremental replication: zfs then fails until the target is fixed by hand, and btrfs falls back to an older shared snapshot or a full send.';
 }
 function when(t){ return t ? new Date(t*1000).toLocaleString() : '—'; }
+// Snapshot picker for Restore: Source (this pool, or one its snapshots
+// were replicated to), Date, then the snapshot, so a long list narrows
+// down. Days come from when each snapshot was made, not its name.
+// list: [{key, name, pool, created}]; here is this pool.
+function stamp(t){ var d = new Date(t*1000), z = function(n){ return (n < 10 ? '0' : '')+n; };
+  return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes()); }
+function picker(list, here){
+  var ps = [];
+  list.forEach(function(x){ if (ps.indexOf(x.pool) < 0) ps.push(x.pool); });
+  ps.sort(function(a, b){ return (a != here) - (b != here) || a.localeCompare(b); });
+  return '<table class="sb-pick">'+(ps.length > 1 ? '<tr><td>Source:</td><td><select id="sb-src">'+ps.map(function(p){ return '<option value="'+esc(p)+'">'+esc('/mnt/'+p)+'</option>'; }).join('')+'</select></td></tr>' : '')+
+    '<tr><td>Date:</td><td><select id="sb-day"></select></td></tr><tr><td>Snapshot:</td><td><select id="sb-opt"></select></td></tr></table>'+
+    '<p id="sb-awaynote" style="display:none;margin:0 0 12px"></p>';
+}
+// Call once the popup with picker(list) is open.
+function pickerWire(list, here){
+  var fill = function(keepDay){
+    var src = $('#sb-src').val(), mine = list.filter(function(x){ return !src || x.pool == src; }).sort(function(a, b){ return b.created - a.created; });
+    if (!keepDay) {
+      var days = [], n = {};
+      mine.forEach(function(x){ var d = stamp(x.created).slice(0, 10); if (!n[d]) { n[d] = 0; days.push(d); } n[d]++; });
+      $('#sb-day').html('<option value="">All</option>'+days.map(function(d){ return '<option value="'+d+'">'+d+' ('+n[d]+')</option>'; }).join(''));
+    }
+    var d = $('#sb-day').val();
+    $('#sb-opt').html(mine.filter(function(x){ return !d || stamp(x.created).slice(0, 10) == d; }).map(function(x){ return '<option value="'+esc(x.key)+'">'+esc(x.name)+' ('+esc(stamp(x.created))+')</option>'; }).join(''));
+    note();
+  };
+  // A copy on another pool is received back here first: say so.
+  var note = function(){
+    var x = list.filter(function(x){ return x.key == $('#sb-opt').val(); })[0];
+    $('#sb-awaynote').toggle(!!x && x.pool != here).html(x ? 'This snapshot is on <b>/mnt/'+esc(x.pool)+'</b>: it is copied back to this pool first.' : '');
+  };
+  $('#sb-opt').off('change').on('change', note);
+  $('#sb-src').off('change').on('change', function(){ fill(false); });
+  $('#sb-day').off('change').on('change', function(){ fill(true); });
+  fill(false);
+}
 // Errors show after a short delay: a confirm popup that is still closing
 // would otherwise swallow the error popup.
 function oops(text){ setTimeout(function(){ swal({title:'Error', text:text, type:'error'}); }, 150); }
@@ -212,7 +255,7 @@ function render(){
     var from = ghost ? received(rel) : '';
     var check = it.store ? '<td class="sb-cb"></td>' : ghost ? cb('sb-grp', rel, allSel(rel), 'Select all its snapshots') : cb('sb-vol', rel, vsel[rel]);
     rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(from ? '<span class="sb-dir">\u2190 '+esc(from)+'</span>' : '')+(root ? note() : '')+'</td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : sub)+
-      '</td><td>'+used(it.used)+'</td><td>'+snaps.length+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
+      '</td><td>'+used(it.used)+'</td><td>'+snaps.length+(it.away && Object.keys(it.away).length ? ' <small title="Copies replicated to other pools, to restore from">+'+Object.keys(it.away).length+'</small>' : '')+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){
       var key = 'snaps:'+r, cnt = Object.keys(data.items[r].snaps).length;
@@ -290,7 +333,7 @@ function nameWidth(kids, byStore){
   need[pool] = Math.ceil(max);
   sizeName();
 }
-// The Name column starts at 560px (a repl_ snapshot with its notes fits)
+// The Name column starts at 560px (a replicate_ snapshot with its notes fits)
 // and grows for longer names, never to the rest of the page.
 // On a narrow page the table scrolls sideways rather than wrap names.
 function sizeName(){
@@ -349,9 +392,10 @@ $body.on('click', 'a[data-a]', function(){
     snapFocus();
     break;
   case 'replicate':
-    var sel = '<select id="sb-target">' + data.targets.map(function(t){ return '<option>'+esc(t)+'</option>'; }).join('') + '</select>';
-    var where = data.fs == 'zfs' ? 'to <b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : 'to <b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'/</b>';
-    swal({title:'Replicate '+esc(rel), text:'Takes a new snapshot and sends it '+where+'. Later runs only send changes.<br><br>Target pool: '+sel,
+    var sel = '<select id="sb-target">' + data.targets.map(function(t){ return '<option value="'+esc(t)+'">/mnt/'+esc(t)+'/</option>'; }).join('') + '</select>';
+    // Three lines: what it does, where it goes, then the follow-ups.
+    var where = data.fs == 'zfs' ? '<b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : '<b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'</b>';
+    swal({title:'Replicate '+esc(rel), text:'Takes a new snapshot and sends it to:<br>'+where+'<br>Later replications only send changes.<br><br>Target pool: '+sel,
       type:'info', html:true, showCancelButton:true, confirmButtonText:'Replicate', closeOnConfirm:true}, function(ok){
       if (!ok) return;
       var target = $('#sb-target').val();
@@ -359,26 +403,31 @@ $body.on('click', 'a[data-a]', function(){
     });
     break;
   case 'restorevol':
-    var it = data.items[rel], list = Object.keys(it.snaps).reverse();
+    // Its snapshots here and the copies replicated to other pools.
+    var it = data.items[rel], list = Object.keys(it.snaps).map(function(s){ return {key:s, name:s, pool:pool, created:it.snaps[s].created}; })
+      .concat(Object.keys(it.away || {}).map(function(k){ var a = it.away[k]; return {key:k, name:a.name, pool:a.pool, created:a.created}; }));
     if (!list.length) { oops('No snapshots to restore from'); break; }
-    var pick = '<select id="sb-opt">' + list.map(function(s){ return '<option value="'+esc(s)+'">'+esc(s)+(it.snaps[s].created ? ' ('+esc(when(it.snaps[s].created))+')' : '')+'</option>'; }).join('') + '</select>';
     var zfs = data.fs == 'zfs';
-    var body = 'Makes a writable '+kind()+' on <b>'+esc(pool)+'</b> from the snapshot below. The received snapshots are left as they are, so replication into them keeps working.<br><br>Snapshot: '+pick;
-    var done = function(r){ open[rel] = true; load(); if (r && r.msg) setTimeout(function(){ swal({title:'Restored', text:r.msg, type:'success'}); }, 150); };
+    var body = 'Makes a writable '+kind()+' on <b>'+esc(pool)+'</b> from the snapshot below.'+(Object.keys(it.snaps).length ? ' The received snapshots are left as they are, so replication into them keeps working.' : '')+'<br><br>'+picker(list, pool);
+    var done = function(r){
+      if (r && r.task) { openPlugin(r.task, 'Restore '+rel, '', 'sbReload'+idx); return; }
+      open[rel] = true; load(); if (r && r.msg) setTimeout(function(){ swal({title:'Restored', text:r.msg, type:'success'}); }, 150);
+    };
     if (zfs) {
-      swal({title:'Restore '+esc(rel), type:'input', html:true, inputValue:rel+'_restored', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:true,
-        text:body+'<br><br>New dataset name (it is a zfs clone: that snapshot cannot be pruned while the clone exists, until you run <b>zfs promote</b> on it):'}, function(v){
+      swal({title:'Restore '+esc(rel), type:'input', html:true, customClass:'sb-pickw', inputValue:rel+'_restored', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:true,
+        text:body+'New dataset name (from a snapshot here it is a zfs clone: that snapshot cannot be pruned while the clone exists, until you run <b>zfs promote</b> on it):'}, function(v){
         if (v === false) return;
         var s = $('#sb-opt').val();
         if ($.trim(v)) post({cmd:'restorevol', rel:rel, snap:s, name:$.trim(v)}, done);
       });
     } else {
-      swal({title:'Restore '+esc(rel)+'?', type:'info', html:true, showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:true,
-        text:body+'<br><br>It is created at <b>/mnt/'+esc(pool)+'/'+esc(rel)+'</b>.'}, function(ok){
+      swal({title:'Restore '+esc(rel)+'?', type:'info', html:true, customClass:'sb-pickw', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:true,
+        text:body+'It is created at <b>/mnt/'+esc(pool)+'/'+esc(rel)+'</b>.'}, function(ok){
         var s = $('#sb-opt').val();
         if (ok) post({cmd:'restorevol', rel:rel, snap:s}, done);
       });
     }
+    pickerWire(list, pool);
     break;
   case 'quota':
     confirmBox('Show sizes for '+esc(pool)+'?',
@@ -391,7 +440,8 @@ $body.on('click', 'a[data-a]', function(){
     ask('Rename '+label, 'New name, relative to the pool', rel, function(n){ if (n && n != rel) post({cmd:'rename', rel:rel, name:n}, load); });
     break;
   case 'delete':
-    confirmBox('Delete '+esc(label)+'?', 'This deletes the '+kind()+' and all its data.', function(){ post({cmd:'delete', rel:rel}, load); });
+    var ns = Object.keys(data.items[rel].snaps).length;
+    confirmBox('Delete '+esc(label)+'?', 'This deletes the '+kind()+' and all its data.'+(data.fs == 'btrfs' && ns ? ' Its '+ns+' snapshot'+(ns == 1 ? ' stays' : 's stay')+' in .snapshots, and Restore can bring it back from '+(ns == 1 ? 'it' : 'them')+'.' : ''), function(){ post({cmd:'delete', rel:rel}, load); });
     break;
   case 'renamesnap':
     ask('Rename snapshot', '', snap, function(n){ if (n && n != snap) post({cmd:'renamesnap', rel:rel, snap:snap, name:n}, load); });
