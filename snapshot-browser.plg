@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.15a">
-<!ENTITY md5       "16a503c930407261b8af2f3006984ce4">
+<!ENTITY version   "2026.12.16">
+<!ENTITY md5       "3c4034e15b53f898a13f6fafba448719">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,17 @@
 
 <CHANGES>
 ###&version;
+- Snapshot Manager (Settings → User Utilities): every btrfs/zfs pool and drive in one tree, Docker image layers hidden
+- Scheduled snapshots with retention policies, and scheduled replication that prunes both ends
+- Schedules page: each section applies on its own; the log has its own tab
+- Destructive mode: Delete, Rollback, and Fast forward after a btrfs restore
+- zfs Hold and Release: held snapshots are never deleted
+- File browser: Take snapshot, Replicate, Roll back and Fast forward in the Action menu
+- File browser: deleted and received items in name order, Restore before the name; .snapshots rows hidden
+- Snapshot dialog: name hint and checkboxes
+- Stopping the array no longer waits on running snapshot or replication jobs
+
+###2026.12.15a
 - File browser: a deleted folder in history opens its copy in the snapshot
 - File browser: keep the path above the list in folders that are only in history
 - Restore received subvolumes and datasets from the pool tab and file browser
@@ -60,15 +71,28 @@
 rm -rf &emhttp;
 mkdir -p &emhttp;
 tar -C &emhttp; -xzf /boot/config/plugins/&name;/&name;-&version;.tgz
-chmod +x &emhttp;/scripts/*
+chmod +x &emhttp;/scripts/* &emhttp;/event/*
 find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete
+# Scheduled snapshots and replications: one check each every 15 minutes
+# (see the Schedules tab); each has its own lock.
+echo '# snapshot-browser scheduled snapshots
+*/15 * * * * &emhttp;/scripts/autosnap --quiet &gt;/dev/null 2&gt;&amp;1
+*/15 * * * * &emhttp;/scripts/autorepl --quiet &gt;/dev/null 2&gt;&amp;1' &gt; /boot/config/plugins/&name;/&name;.cron
+/usr/local/sbin/update_cron
 echo "&name; &version; installed"
 </INLINE>
 </FILE>
 
 <FILE Run="/bin/bash" Method="remove">
 <INLINE>
-rm -rf &emhttp; /boot/config/plugins/&name;
+# Stop the cron entry first, then any run still going (autosnap stops
+# between steps, replication takes back its half-received copy).
+rm -f /boot/config/plugins/&name;/&name;.cron
+/usr/local/sbin/update_cron
+[ -x &emhttp;/scripts/stop-runs ] &amp;&amp; &emhttp;/scripts/stop-runs 20
+rm -rf &emhttp; /var/run/snapshot-browser.stopping /var/run/snapshot-browser-auto*
+# Settings and schedules (*.json) stay on the flash for a reinstall.
+rm -f /boot/config/plugins/&name;/&name;-*.tgz
 echo "&name; removed"
 </INLINE>
 </FILE>
