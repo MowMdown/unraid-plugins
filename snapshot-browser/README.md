@@ -23,9 +23,12 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   - btrfs: `pool/.snapshots/name/replicate_<time>` → `target/.snapshots/name/`
 - Snapshots (take, or Snapshot for the selection) can include nested
   subvolumes / child datasets; received copies are never snapshotted
-- Replicated snapshots show where they went (`→ backup/appdata`) or came from
-  (`← cache/appdata`); the newest shared one is the **replication base**, which
-  Prune keeps unless you tick *Also delete replication bases*
+- Snapshots are grouped by day; each day expands on its own. Scheduled ones
+  show their interval (Hourly, Daily, ...)
+- The Replication column shows where a snapshot went (`→ backup/appdata`) or
+  came from (`← cache/appdata`); the newest shared one, the **replication
+  base**, is blue with a link icon, and Prune keeps it unless you tick *Also
+  delete replication bases*
 - Snapshots received from another pool show as a ghost row with **Restore**,
   which makes a writable subvolume (btrfs) or a clone (zfs) from one of them
 
@@ -48,7 +51,9 @@ its keep counts: frequent (15 min), hourly, daily, weekly, monthly, yearly.
 Schedules are set per subvolume/dataset (optionally recursive) and use a named
 policy (default, frequent, archive, your own) or custom counts. Only
 `autosnap_` snapshots are deleted by them, and the replication base is always
-kept. Targets that snapmgr also schedules are skipped.
+kept. Targets that snapmgr also schedules are skipped. A **Quiet** policy
+skips a pool while any of its hard drives is spun down (read without waking
+it), and takes what is due once it is awake.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily or weekly, optionally
@@ -56,7 +61,9 @@ recursive. A second cron check (`scripts/autorepl`, its own lock, so a long
 send never holds up snapshots) runs each one once its period has begun, then
 keeps the newest N replications (`replicate_` snapshots; older `repl_` ones count too) on the source and M on the
 target; the shared replication base is never deleted on either end, nor is a
-held snapshot. Each section has its own Apply and Reset. Log (its own tab):
+held snapshot. **Quiet** replications wait while either end's hard drives
+sleep, then send everything since the last one. Each section has its own
+Apply and Reset. Log (its own tab):
 `/var/log/snapshot-browser-autosnap.log`; config:
 `/boot/config/plugins/snapshot-browser/schedules.json` (kept on uninstall).
 Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,

@@ -56,6 +56,14 @@ foreach ($jobs as $j) {
     if (isset($snapmgr[$j['pool']."\n".$j['rel']])) throw new RuntimeException('snapmgr also schedules this one; skipped so the two do not prune each other\'s autosnaps');
     if (!isset($pools[$j['pool']])) throw new RuntimeException('pool not mounted');
     ['fs' => $fs, 'z' => $z] = $pools[$j['pool']];
+    // Quiet policy: leave a pool whose disks sleep alone (Run now still runs).
+    if ($only === null && $j['quiet']) {
+      if ($zz = sleeping($pools, $j['pool'])) {
+        if (!asleep_once("snap:$label", true)) say("$label: skipped while ".implode(', ', $zz).' sleeps (quiet)');
+        continue;
+      }
+      asleep_once("snap:$label", false);
+    }
     $top = '/mnt/'.$j['pool'];
     $items = listing($top, $z, $fs);
     $rel = $j['rel'];

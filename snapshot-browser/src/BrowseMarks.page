@@ -415,7 +415,7 @@ $(function(){
       var where = r.fs == 'zfs' ? '<b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : '<b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'</b>';
       setTimeout(function(){
         swal({title:'Replicate '+esc(rel), type:'info', html:true, showCancelButton:true, confirmButtonText:'Replicate', closeOnConfirm:true,
-          text:'Takes a new snapshot and sends it to:<br>'+where+'<br>Later replications only send changes.<br><br>Target pool: '+pick}, function(ok){
+          text:'Takes a new snapshot and sends it to:<br>'+where+'<br>Future replications only send the incremental changes.<br><br>Target pool: '+pick}, function(ok){
           if (!ok) return;
           var target = $('#sb-target').val();
           post({cmd:'replicate', rel:rel, target:target}, function(res){ openPlugin(res.task, 'Replicate '+rel+' to '+target, '', 'loadList'); refresh(); });

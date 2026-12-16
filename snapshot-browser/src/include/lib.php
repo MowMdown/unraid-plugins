@@ -531,16 +531,18 @@ function repl_job($r) {
   return ['pool' => (string)($r['pool'] ?? ''), 'rel' => trim((string)($r['rel'] ?? ''), '/'), 'target' => (string)($r['target'] ?? ''),
     'enabled' => !empty($r['enabled']), 'recursive' => !empty($r['recursive']),
     'every' => in_array($r['every'] ?? '', EVERY, true) ? $r['every'] : 'daily',
-    'keep_src' => max(1, min(10000, (int)($r['keep_src'] ?? 3))), 'keep_dst' => max(1, min(10000, (int)($r['keep_dst'] ?? 14)))];
+    'keep_src' => max(1, min(10000, (int)($r['keep_src'] ?? 3))), 'keep_dst' => max(1, min(10000, (int)($r['keep_dst'] ?? 14))),
+    'quiet' => !empty($r['quiet'])];
 }
-// schedules returns ['policies' => name => keep, 'jobs' => [...],
+// schedules returns ['policies' => name => keep + quiet, 'jobs' => [...],
 // 'repls' => [...]]. A job names a policy, or 'custom' with its own keep
-// counts; each job's 'keep' is filled in with the counts that apply.
+// counts; each job's 'keep' is filled in with the counts that apply, and
+// 'quiet' with its policy's (quiet: skip the pool while its disks sleep).
 function schedules() {
   $s = @json_decode(@file_get_contents(SCHEDULES), true);
   $pol = [];
   foreach ((array)($s['policies'] ?? POLICIES) as $n => $k)
-    if (is_array($k) && preg_match('/^[A-Za-z0-9_.-]{1,32}$/', (string)$n) && $n !== 'custom') $pol[(string)$n] = keep_counts($k);
+    if (is_array($k) && preg_match('/^[A-Za-z0-9_.-]{1,32}$/', (string)$n) && $n !== 'custom') $pol[(string)$n] = keep_counts($k) + ['quiet' => !empty($k['quiet'])];
   $jobs = [];
   foreach ((array)($s['jobs'] ?? []) as $j) {
     if (!is_array($j)) continue;
@@ -548,7 +550,8 @@ function schedules() {
     $own = keep_counts($j['keep'] ?? []);
     $jobs[] = ['pool' => (string)($j['pool'] ?? ''), 'rel' => (string)($j['rel'] ?? ''), 'enabled' => !empty($j['enabled']),
       'recursive' => !empty($j['recursive']), 'policy' => $policy, 'own' => $own,
-      'keep' => $policy === 'custom' ? $own : ($pol[$policy] ?? keep_counts([]))];
+      'keep' => $policy === 'custom' ? $own : keep_counts($pol[$policy] ?? []),
+      'quiet' => $policy !== 'custom' && !empty($pol[$policy]['quiet'])];
   }
   $repls = [];
   foreach ((array)($s['repls'] ?? []) as $r) if (is_array($r)) $repls[] = repl_job($r);
@@ -559,7 +562,7 @@ function save_schedules($policies, $jobs, $repls) {
   foreach ((array)$policies as $n => $k) {
     $n = (string)$n;
     if (!preg_match('/^[A-Za-z0-9_.-]{1,32}$/', $n) || $n === 'custom') throw new RuntimeException("Bad policy name: $n");
-    $pol[$n] = keep_counts((array)$k);
+    $pol[$n] = keep_counts((array)$k) + ['quiet' => !empty($k['quiet'])];
   }
   $good = fn($pool, $rel) => preg_match('/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)?$/', $pool) && ($rel === '' || valid_rel($rel));
   $out = []; $seen = [];
@@ -588,6 +591,42 @@ function save_schedules($policies, $jobs, $repls) {
   $tmp = SCHEDULES.'.tmp';
   if (@file_put_contents($tmp, json_encode(['policies' => $pol, 'jobs' => $out, 'repls' => $rout], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n") === false || !@rename($tmp, SCHEDULES))
     throw new RuntimeException('Cannot save schedules');
+}
+
+// sleeping lists the spun-down disks under pool $id, read without waking
+// them: Unraid's disks.ini for array and pool devices, hdparm -C for the
+// rest (Unassigned Devices). Solid-state devices never count.
+function sleeping($pools, $id) {
+  $p = $pools[$id] ?? null;
+  if (!$p) return [];
+  if ($p['fs'] == 'zfs') [, $out] = run(['zpool', 'status', '-P', '-L', explode('/', $p['z'])[0]]);
+  else [, $out] = run(['btrfs', 'filesystem', 'show', "/mnt/$id"]);
+  preg_match_all($p['fs'] == 'zfs' ? '#\s(/dev/\S+)#' : '#\spath (/dev/\S+)#', $out, $m);
+  $ini = @parse_ini_file('/var/local/emhttp/disks.ini', true) ?: [];
+  $res = [];
+  foreach (array_unique($m[1]) as $dev) {
+    $n = basename($dev);  // sdb1, md1p1, nvme0n1p1 (also under /dev/mapper)
+    if (preg_match('/^md(\d+)(p\d+)?$/', $n, $x)) $n = $ini["disk$x[1]"]['device'] ?? '';
+    $n = preg_replace('/^(sd[a-z]+)\d*$/', '$1', $n);
+    if (!preg_match('/^sd[a-z]+$/', $n) || trim((string)@file_get_contents("/sys/block/$n/queue/rotational")) === '0') continue;
+    $down = null;
+    foreach ($ini as $d) if (($d['device'] ?? '') === $n) $down = ($d['spundown'] ?? '0') === '1';
+    if ($down === null) { [, $o] = run(['hdparm', '-C', "/dev/$n"]); $down = strpos($o, 'standby') !== false; }
+    if ($down) $res[] = $n;
+  }
+  return $res;
+}
+// asleep_once remembers which schedules were skipped for sleeping disks,
+// so the log says so once per sleep rather than every 15 minutes: true
+// when $key was already noted. $on false forgets it.
+function asleep_once($key, $on) {
+  $f = '/var/run/snapshot-browser.asleep';
+  $l = array_values(array_filter(explode("\n", (string)@file_get_contents($f)), 'strlen'));
+  $had = in_array($key, $l, true);
+  if ($on && !$had) $l[] = $key;
+  if (!$on && $had) $l = array_values(array_diff($l, [$key]));
+  if ($on != $had) @file_put_contents($f, implode("\n", $l));
+  return $had;
 }
 
 // stamp_time reads the time in a snapshot name: YYYYMMDD-HHMMSS (what
