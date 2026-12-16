@@ -17,15 +17,16 @@ $sbPools = $sbMulti ? [] : [$name];
 .sb-table td.sb-act a i{display:inline-block;width:1.15em;text-align:center}
 .sb-table .sb-toggle{cursor:pointer}
 /* Fixed columns, so the tables of all pools line up on the manager page. */
-.sb-table{table-layout:fixed;min-width:927px}
-.sb-table col.c-cb{width:32px}.sb-table col.c-fs{width:85px}.sb-table col.c-type{width:95px}.sb-table col.c-used{width:85px}
-.sb-table col.c-snaps{width:85px}.sb-table col.c-created{width:175px}.sb-table col.c-act{width:170px}
+.sb-table{table-layout:fixed;min-width:1047px}
+.sb-table col.c-cb{width:32px}.sb-table col.c-int{width:90px}.sb-table col.c-fs{width:85px}.sb-table col.c-type{width:95px}.sb-table col.c-used{width:85px}
+.sb-table col.c-snaps{width:85px}.sb-table col.c-created{width:175px}.sb-table col.c-repl{width:170px}.sb-table col.c-act{width:170px}
 #sb-root{overflow-x:auto}
 .sb-table tbody td:nth-child(2){white-space:nowrap}
 .sb-table td.sb-cb{width:24px;padding-right:0}
 .sb-table tr.sb-ghost td:nth-child(2){font-style:italic;opacity:.6}
 .sb-table .sb-dir{margin-left:8px;opacity:.75;white-space:nowrap}
-.sb-table .sb-base{margin-left:8px;color:#486dba;white-space:nowrap}
+.sb-table td.sb-repl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sb-table td.sb-repl .sb-dir{margin-left:0}
+.sb-table .sb-base{color:#486dba}
 .sb-table .sb-held{color:#e68a00}
 .sb-table td.sb-act a.sb-held{color:#e68a00}
 /* Not held: the pin lies tilted, like the pencil; held, it stands up. */
@@ -41,7 +42,7 @@ $sbPools = $sbMulti ? [] : [$name];
 .sweet-alert table.sb-pick{margin:0 auto 12px;width:100%}
 .sweet-alert table.sb-pick td{padding:2px 4px;text-align:left;border:0}
 .sweet-alert table.sb-pick td:first-child{width:1%;white-space:nowrap;text-align:right}
-.sweet-alert table.sb-pick select{display:inline-block!important;width:100%!important;margin:4px 0!important}
+.sweet-alert table.sb-pick select,.sweet-alert table.sb-pick select#sb-opt{display:inline-block!important;width:100%!important;min-width:0;margin:4px 0!important}
 .sweet-alert select#sb-opt,.sweet-alert select#sb-target{display:inline-block!important;width:auto!important;min-width:240px;margin:8px 0 0}
 </style>
 
@@ -52,9 +53,9 @@ $sbPools = $sbMulti ? [] : [$name];
 <label class="sb-destr" title="Shows Delete and Rollback. Rollback replaces the current data with the snapshot's, and on zfs deletes the newer snapshots"><input type="checkbox" class="sb-destructive"> Destructive mode</label>
 </div>
 <table class="unraid sb-table">
-<colgroup><col class="c-cb"><col class="c-name"><col class="c-fs"><col class="c-type"><col class="c-used"><col class="c-snaps"><col class="c-created"><col class="c-act"></colgroup>
-<thead><tr><td class="sb-cb"><input type="checkbox" class="sb-all" title="Select all"></td><td>Name</td><td>Filesystem</td><td>Type</td><td>Used</td><td>Snapshots</td><td>Created</td><td>Actions</td></tr></thead>
-<tbody class="sb-loading"><tr><td colspan="8">Loading…</td></tr></tbody>
+<colgroup><col class="c-cb"><col class="c-name"><col class="c-repl"><col class="c-int"><col class="c-fs"><col class="c-type"><col class="c-used"><col class="c-snaps"><col class="c-created"><col class="c-act"></colgroup>
+<thead><tr><td class="sb-cb"><input type="checkbox" class="sb-all" title="Select all"></td><td>Name</td><td>Replication</td><td>Interval</td><td>Filesystem</td><td>Type</td><td>Used</td><td>Snapshots</td><td>Created</td><td>Actions</td></tr></thead>
+<tbody class="sb-loading"><tr><td colspan="10">Loading…</td></tr></tbody>
 </table>
 <div style="margin:16px 0">
 <input type="button" class="sb-snapshot" value="Snapshot" disabled title="Snapshot the selected ones">
@@ -92,9 +93,30 @@ function snapForm(fss){ return 'Name<input type="text" id="sb-name" class="swal-
 function snapVals(){ return {name:$.trim($('#sb-name').val() || ''), recursive:$('#sb-kids').prop('checked') ? 1 : '', readonly:$('#sb-ro').prop('checked') ? 1 : ''}; }
 function snapFocus(){ setTimeout(function(){ $('#sb-name').focus(); }, 50); }
 function baseWarn(){
-  return 'Deleting a replication base breaks incremental replication: zfs then fails until the target is fixed by hand, and btrfs falls back to an older shared snapshot or a full send.';
+  return 'Deleting a replication base breaks incremental replication:<br>'+
+    '<b>zfs:</b> fails until the target is fixed by hand.<br>'+
+    '<b>btrfs:</b> falls back to an older shared snapshot or a full send.';
 }
 function when(t){ return t ? new Date(t*1000).toLocaleString() : '—'; }
+// Interval of a scheduled (autosnap_) snapshot, from the end of its name:
+// h, d... now, hourly, daily... in older names. Blank for the others.
+// Snapshots group by local day: key YYYY-MM-DD, shown as "Wed, Dec 16, 2026".
+function dayOf(t){
+  if (!t) return '';
+  var d = new Date(t*1000), z = function(n){ return (n < 10 ? '0' : '') + n; };
+  return d.getFullYear()+'-'+z(d.getMonth() + 1)+'-'+z(d.getDate());
+}
+function dayName(k){
+  if (!k) return 'Unknown date';
+  var p = k.split('-');
+  return new Date(+p[0], p[1] - 1, +p[2]).toLocaleDateString(undefined, {weekday:'short', year:'numeric', month:'short', day:'numeric'});
+}
+var PERIOD = {f:'Frequent', h:'Hourly', d:'Daily', w:'Weekly', m:'Monthly', y:'Yearly'};
+var LONG = {frequent:'f', freq:'f', hourly:'h', daily:'d', weekly:'w', monthly:'m', yearly:'y'};
+function interval(n){
+  var m = /^autosnap_.+_([a-z]+)$/.exec(n);
+  return m ? PERIOD[LONG[m[1]] || m[1]] || '' : '';
+}
 // Copies on other pools this pool doesn't also have (the count shown).
 function awayN(it){ return Object.keys(it.away || {}).filter(function(k){ return !it.away[k].dup; }).length; }
 // Snapshot picker for Restore: Source (this pool, or one its snapshots
@@ -182,7 +204,6 @@ function badge(sn, rel){
     var txt = sn.recv ? '\u2190 ' + (to.join(', ') || 'another pool') : '\u2192 ' + to.join(', ');
     out += '<span class="sb-dir" title="'+(sn.recv ? 'Received from another pool' : 'Replicated to another pool')+'">'+esc(txt)+'</span>';
   }
-  if (sn.base) out += '<span class="sb-base" title="Newest snapshot shared with '+esc(sn.base.join(', '))+': the next replication sends changes from it. Keep it."><i class="fa fa-link"></i> replication base</span>';
   return out;
 }
 // Where a received item came from: the pools sharing its snapshots.
@@ -234,6 +255,8 @@ function render(){
   // On btrfs, snapshots show where they live: under .snapshots, not their subvolume.
   var byStore = data.fs == 'btrfs' && !!data.items['.snapshots'];
   function pad(d){ return ' style="padding-left:'+(8 + d*22)+'px"'; }
+  // The pool row counts every snapshot on the pool, not only its own.
+  function total(){ return Object.keys(data.items).reduce(function(t, r){ return t + (data.items[r].store ? 0 : Object.keys(data.items[r].snaps).length); }, 0); }
   function caret(r, n){ return n ? '<i class="fa fa-'+(open[r]?'minus':'plus')+'-square-o"></i> ' : '<i class="fa fa-square-o" style="visibility:hidden"></i> '; }
   function draw(rel, d, parent){
     var it = data.items[rel], root = rel === '';
@@ -256,14 +279,14 @@ function render(){
     var icon = '<i class="fa fa-database" style="color:#486dba"></i> ';
     var from = ghost ? received(rel) : '';
     var check = it.store ? '<td class="sb-cb"></td>' : ghost ? cb('sb-grp', rel, allSel(rel), 'Select all its snapshots') : cb('sb-vol', rel, vsel[rel]);
-    rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(from ? '<span class="sb-dir">\u2190 '+esc(from)+'</span>' : '')+(root ? note() : '')+'</td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : sub)+
-      '</td><td>'+used(it.used)+'</td><td>'+snaps.length+(awayN(it) ? ' <small title="Copies replicated to other pools, to restore from">+'+awayN(it)+'</small>' : '')+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
+    rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(root ? note() : '')+'</td><td class="sb-repl">'+(from ? '<span class="sb-dir">\u2190 '+esc(from)+'</span>' : '')+'</td><td></td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : sub)+
+      '</td><td>'+used(it.used)+'</td><td>'+(root ? total() : snaps.length)+(awayN(it) ? ' <small title="Copies replicated to other pools, to restore from">+'+awayN(it)+'</small>' : '')+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){
       var key = 'snaps:'+r, cnt = Object.keys(data.items[r].snaps).length;
       var orph = data.items[r].orphan;
       rows.push('<tr data-key="'+esc(key)+'">'+cb('sb-grp', r, allSel(r), 'Select all in this folder')+'<td class="sb-toggle"'+pad(d+1)+'>'+caret(key, cnt)+'<i class="fa fa-folder-o"></i> <b>'+esc(r === '' ? pool : r)+
-        '</b>'+(orph ? ' <i class="fa fa-download" title="No '+kind()+' named '+esc(r)+' on this pool: snapshots replicated here from another pool" style="opacity:.7"></i>' : '')+'</td><td></td><td>'+(orph ? 'Received' : 'Folder')+'</td><td></td><td>'+cnt+'</td><td></td><td class="sb-act">'+browse(data.store+'/'+(r === '' ? '.root' : r))+'</td></tr>');
+        '</b>'+(orph ? ' <i class="fa fa-download" title="No '+kind()+' named '+esc(r)+' on this pool: snapshots replicated here from another pool" style="opacity:.7"></i>' : '')+'</td><td class="sb-repl"></td><td></td><td></td><td>'+(orph ? 'Received' : 'Folder')+'</td><td></td><td>'+cnt+'</td><td></td><td class="sb-act">'+browse(data.store+'/'+(r === '' ? '.root' : r))+'</td></tr>');
       if (open[key]) drawSnaps(r, d + 2);
     });
     if (!byStore) drawSnaps(rel, d + 1);
@@ -273,11 +296,26 @@ function render(){
     var it = data.items[rel];
     // Newer than the snapshot it was made from (btrfs): Fast forward.
     var order = Object.keys(it.snaps), at = it.at ? order.indexOf(it.at) : -1;
+    // One row per day, newest first; expand a day to see its snapshots.
+    var days = {}, dayList = [];
     order.slice().reverse().forEach(function(s){
+      var k = dayOf(it.snaps[s].created);
+      if (!days[k]) { days[k] = []; dayList.push(k); }
+      days[k].push(s);
+    });
+    dayList.forEach(function(k){
+      var key = 'day:'+rel+'\n'+k, on = days[k].every(function(s){ return sel[skey(rel, s)]; });
+      rows.push('<tr data-key="'+esc(key)+'"><td class="sb-cb"><input type="checkbox" class="sb-day" data-rel="'+esc(rel)+'" data-day="'+esc(k)+'"'+(on ? ' checked' : '')+' title="Select this day"></td>'+
+        '<td class="sb-toggle"'+pad(d)+'>'+caret(key, 1)+'<i class="fa fa-calendar"></i> <b>'+esc(dayName(k))+'</b></td><td class="sb-repl"></td><td></td><td></td><td></td><td></td><td>'+days[k].length+'</td><td></td><td class="sb-act"></td></tr>');
+      if (open[key]) daySnaps(days[k], d + 1);
+    });
+    function daySnaps(list, d){ list.forEach(function(s){
       var sn = it.snaps[s];
       var sp = sn.path;
       var held = sn.holds && sn.holds.length;
       var nm = held ? '<span class="sb-held" title="Held by '+esc(sn.holds.join(', '))+': zfs will not delete it until released">'+esc(s)+'</span>' : esc(s);
+      // Replication base: blue, with a link icon.
+      if (sn.base) nm = (held ? nm : '<span class="sb-base">'+nm+'</span>')+' <i class="fa fa-link sb-base" title="Replication base: the newest snapshot shared with '+esc(sn.base.join(', '))+'. The next replication sends changes from it. Keep it."></i>';
       var acts = browse(sp);
       if (data.fs == 'zfs') acts += held ? '<a data-a="release" class="sb-held" title="Release (held by '+esc(sn.holds.join(', '))+')"><i class="fa fa-thumb-tack"></i></a>'
         : '<a data-a="hold" title="Hold: zfs will not delete it until released"><i class="fa fa-thumb-tack"></i></a>';
@@ -288,9 +326,9 @@ function render(){
       if (data.destructive && !it.recv && !it.orphan) acts += at >= 0 && order.indexOf(s) > at
         ? '<a data-a="rollback" class="sb-danger" title="Fast forward to this snapshot"><i class="fa fa-fast-forward"></i></a>'
         : '<a data-a="rollback" class="sb-danger" title="Roll back to this snapshot"><i class="fa fa-backward"></i></a>';
-      rows.push('<tr data-rel="'+esc(rel)+'" data-snap="'+esc(s)+'">'+cb('sb-sel', rel, sel[skey(rel, s)])+'<td'+pad(d)+'><i class="fa fa-square-o" style="visibility:hidden"></i> <i class="fa fa-camera"></i> '+nm+lock(sn)+badge(sn, rel)+
-        '</td><td></td><td>Snapshot</td><td>'+used(sn.used)+'</td><td></td><td>'+when(sn.created)+'</td><td class="sb-act">'+acts+'</td></tr>');
-    });
+      rows.push('<tr data-rel="'+esc(rel)+'" data-snap="'+esc(s)+'">'+cb('sb-sel', rel, sel[skey(rel, s)])+'<td'+pad(d)+'><i class="fa fa-square-o" style="visibility:hidden"></i> <i class="fa fa-camera"></i> '+nm+lock(sn)+
+        '</td><td class="sb-repl">'+badge(sn, rel)+'</td><td>'+interval(s)+'</td><td></td><td>Snapshot</td><td>'+used(sn.used)+'</td><td></td><td>'+when(sn.created)+'</td><td class="sb-act">'+acts+'</td></tr>');
+    }); }
   }
   draw('', 0, null);
   $body.html(rows.join(''));
@@ -314,34 +352,33 @@ function nameWidth(kids, byStore){
   Object.keys(data.items).forEach(function(r){
     if (data.items[r].store) return;
     // btrfs: pool > .snapshots > folder > snapshot; zfs: under its dataset.
-    var d = byStore ? depth['.snapshots'] + 2 : depth[r] + 1;
+    // A day row sits between them and their snapshots.
+    var d = (byStore ? depth['.snapshots'] + 2 : depth[r] + 1) + 1;
     Object.keys(data.items[r].snaps).forEach(function(s){
       // padding + spacer + camera icon + lock, then the name itself
-      var sn = data.items[r].snaps[s], extra = $('<div>').html(badge(sn, r)).text();
-      max = Math.max(max, 8 + d*22 + 60 + measure.measureText(s).width + (extra ? 40 + measure.measureText(extra).width : 0));
+      max = Math.max(max, 8 + d*22 + 60 + measure.measureText(s).width);
     });
   });
   // Name gets the rest of the width; the table grows sideways when that is too little.
   // Subvolume/dataset rows too (pool rows also carry their notes).
   Object.keys(data.items).forEach(function(r){
     var d = depth[r] === undefined ? 1 : depth[r];
-    var it = data.items[r], from = it.recv ? received(r) : '';
+    var it = data.items[r];
     var txt = r === '' ? pool.split('/').pop() + '   ' + $('<div>').html(note()).text() : r.split('/').pop();
-    // Names are bold (about a tenth wider than measured); a received
-    // ghost row also carries "<- pool/name" after its lock.
-    var w = measure.measureText(txt).width * 1.1 + (from ? 30 + measure.measureText('\u2190 ' + from).width : 0);
+    // Names are bold (about a tenth wider than measured).
+    var w = measure.measureText(txt).width * 1.1;
     max = Math.max(max, 8 + d*22 + 50 + w);
   });
   need[pool] = Math.ceil(max);
   sizeName();
 }
-// The Name column starts at 560px (a replicate_ snapshot with its notes fits)
+// The Name column starts at 400px
 // and grows for longer names, never to the rest of the page.
 // On a narrow page the table scrolls sideways rather than wrap names.
 function sizeName(){
-  var w = Math.max.apply(null, [560].concat(Object.keys(need).map(function(k){ return Math.ceil(need[k] / 40) * 40; })));
+  var w = Math.max.apply(null, [400].concat(Object.keys(need).map(function(k){ return Math.ceil(need[k] / 40) * 40; })));
   $('#sb-root col.c-name').css('width', w + 'px');
-  $('#sb-root .sb-table').css('width', (w + 727) + 'px');
+  $('#sb-root .sb-table').css('width', (w + 987) + 'px');
 }
 // Notes on the pool row: sizes still being counted, excluded rows, copies
 // still being received.
@@ -363,6 +400,14 @@ $body.on('change', 'input.sb-sel', function(){
 $body.on('change', 'input.sb-grp', function(){
   var rel = $(this).attr('data-rel'), on = this.checked;
   Object.keys(data.items[rel].snaps).forEach(function(s){ if (on) sel[skey(rel, s)] = 1; else delete sel[skey(rel, s)]; });
+  render();
+});
+$body.on('change', 'input.sb-day', function(){
+  var rel = $(this).attr('data-rel'), day = $(this).attr('data-day'), on = this.checked, it = data.items[rel];
+  Object.keys(it.snaps).forEach(function(s){
+    if (dayOf(it.snaps[s].created) != day) return;
+    if (on) sel[skey(rel, s)] = 1; else delete sel[skey(rel, s)];
+  });
   render();
 });
 $body.on('change', 'input.sb-vol', function(){
@@ -397,7 +442,7 @@ $body.on('click', 'a[data-a]', function(){
     var sel = '<select id="sb-target">' + data.targets.map(function(t){ return '<option value="'+esc(t)+'">/mnt/'+esc(t)+'/</option>'; }).join('') + '</select>';
     // Three lines: what it does, where it goes, then the follow-ups.
     var where = data.fs == 'zfs' ? '<b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : '<b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'</b>';
-    swal({title:'Replicate '+esc(rel), text:'Takes a new snapshot and sends it to:<br>'+where+'<br>Later replications only send changes.<br><br>Target pool: '+sel,
+    swal({title:'Replicate '+esc(rel), text:'Takes a new snapshot and sends it to:<br>'+where+'<br>Future replications only send the incremental changes.<br><br>Target pool: '+sel,
       type:'info', html:true, showCancelButton:true, confirmButtonText:'Replicate', closeOnConfirm:true}, function(ok){
       if (!ok) return;
       var target = $('#sb-target').val();
@@ -476,7 +521,7 @@ $body.on('click', 'a[data-a]', function(){
     var sn = data.items[rel].snaps[snap];
     if (sn.holds) { oops('This snapshot is held: release it first.'); break; }
     confirmBox(sn.base ? 'Delete replication base?' : 'Delete snapshot?', esc(label)+' @ '+esc(snap)+
-      (sn.base ? '<br><br>This is the newest snapshot shared with <b>'+esc(sn.base.join(', '))+'</b>. '+baseWarn()+' Do not delete it until you are sure.' : ''), function(){ post({cmd:'deletesnap', rel:rel, snap:snap}, load); });
+      (sn.base ? '<br><br>This is the newest snapshot shared with <b>'+esc(sn.base.join(', '))+'</b>. '+baseWarn()+'<br>Do not delete it until you are sure.' : ''), function(){ post({cmd:'deletesnap', rel:rel, snap:snap}, load); });
     break;
   }
 });
@@ -533,7 +578,7 @@ function run(jobs){
 }
 function start(list){
   $('#sb-root .sb-loading').remove();
-  if (!list.length) { $('#sb-root .sb-table').append('<tbody><tr><td colspan="8">No btrfs or zfs pools or drives are mounted.</td></tr></tbody>'); return; }
+  if (!list.length) { $('#sb-root .sb-table').append('<tbody><tr><td colspan="10">No btrfs or zfs pools or drives are mounted.</td></tr></tbody>'); return; }
   list.forEach(function(p, i){
     var $b = $('<tbody>').attr('data-pool', p).appendTo('#sb-root .sb-table');
     tabs.push(sbTab($b, p, multi, i, list.length == 1 || p == focus, ctl));
@@ -567,7 +612,7 @@ $('#sb-root .sb-prune').click(function(){
   var text = list.length ? 'This permanently deletes:<br><br>'+names(list, name) : 'Nothing is deleted unless you tick the box below.';
   if (bases.length) text += '<br><br><b>Kept, replication base'+(bases.length > 1 ? 's' : '')+':</b><br>'+names(bases, function(x){
       return name(x)+' (shared with '+esc(x.sn.base.join(', '))+')'; })+
-    '<br><br>'+baseWarn()+' Do not delete one until you are sure.'+
+    '<br><br>'+baseWarn()+'<br>Do not delete one until you are sure.'+
     '<label class="sb-force"><input type="checkbox" id="sb-force"> Also delete replication bases</label>';
   if (held.length) text += '<br><br><b>Kept, held:</b><br>'+names(held, name);
   text += '<br><br><b>This cannot be undone.</b> The subvolumes and datasets themselves are kept.';
