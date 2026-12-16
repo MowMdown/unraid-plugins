@@ -40,9 +40,10 @@ Markdown="false"
 </div>
 
 <div class="title"><span class="left"><i class="fa fa-history title"></i>Retention policies</span></div>
-<blockquote class="inline_help"><p>How many snapshots of each kind a schedule keeps. Rename or add your own; a policy in use cannot be removed.</p></blockquote>
+<blockquote class="inline_help"><p>How many snapshots of each kind a schedule keeps. Rename or add your own; a policy in use cannot be removed.</p>
+<p><b>Quiet</b>: schedules using the policy skip a pool while any of its hard drives is spun down, so they never wake it; due snapshots are taken once it is awake again. <b>Run now</b> still runs.</p></blockquote>
 <div class="sbs-sec">
-<table class="unraid" id="sbs-pols"><thead><tr><td>Name</td><td>Frequent</td><td>Hourly</td><td>Daily</td><td>Weekly</td><td>Monthly</td><td>Yearly</td><td></td></tr></thead><tbody></tbody></table>
+<table class="unraid" id="sbs-pols"><thead><tr><td>Name</td><td>Frequent</td><td>Hourly</td><td>Daily</td><td>Weekly</td><td>Monthly</td><td>Yearly</td><td>Quiet</td><td></td></tr></thead><tbody></tbody></table>
 <div class="sbs-row"><input type="button" id="sbs-addpol" value="Add policy"></div>
 <div class="sbs-row"><input type="button" class="sbs-save" data-sec="p" value="Apply" disabled><input type="button" class="sbs-undo" data-sec="p" value="Reset" disabled></div>
 </div>
@@ -54,9 +55,10 @@ Markdown="false"
 <p><b>On the source</b> (often a fast, small pool like cache) a replication is only needed as the starting point for the next incremental send: the newest one both ends share, plus one or two spares in case a send fails. Every replication kept there holds on to the data it saw, so a file deleted from cache keeps using space on cache until the last replication holding it is gone. Keep this low: 2 or 3.</p>
 <p><b>On the target</b> (often a bigger backup pool or drive) the replications are your history: the versions you would restore from. Keep as many as you want to be able to go back to, e.g. 14 dailies for two weeks, or 48 hourlies for two days.</p>
 <p>The newest replication both ends share (the replication base) is never deleted on either end, whatever the counts, so the next send can always be incremental. Only replications are deleted here, never autosnap_ or other snapshots. A target that is not mounted (an unplugged Unassigned Devices drive) is skipped and shown under Last run. Stopping the array stops a running replication within seconds and removes its unfinished copy.</p>
+<p><b>Quiet</b> skips a replication while any hard drive of its source or target is spun down, so it never wakes them; it runs once both are awake. <b>Run now</b> still runs.</p>
 </blockquote>
 <div class="sbs-sec">
-<table class="unraid" id="sbs-repls"><thead><tr><td>On</td><td>Source</td><td></td><td>Target</td><td>Recursive</td><td>Every</td><td>Keep on source</td><td>Keep on target</td><td>Last run</td><td>Actions</td></tr></thead><tbody></tbody></table>
+<table class="unraid" id="sbs-repls"><thead><tr><td>On</td><td>Source</td><td></td><td>Target</td><td>Recursive</td><td>Quiet</td><td>Every</td><td>Keep on source</td><td>Keep on target</td><td>Last run</td><td>Actions</td></tr></thead><tbody></tbody></table>
 <div class="sbs-row"><span class="sbs-lbl">Add replication</span><select id="sbr-pool" class="sbs-pick" title="Source pool or drive"></select><select id="sbr-rel" class="sbs-pick" title="Subvolume or dataset"></select><i class="fa fa-long-arrow-right" style="margin:0 8px 0 0"></i><select id="sbr-target" class="sbs-pick" title="Target pool or drive"></select><input type="button" id="sbr-add" value="Add"></div>
 <div class="sbs-row"><input type="button" class="sbs-save" data-sec="r" value="Apply" disabled><input type="button" class="sbs-undo" data-sec="r" value="Reset" disabled></div>
 </div>
@@ -108,6 +110,7 @@ $(function(){
     names.forEach(function(n){
       var used = jobs.some(function(j){ return j.policy == n; });
       $p.append('<tr><td><input type="text" class="pn" value="'+esc(n)+'" data-old="'+esc(n)+'"></td>'+counts(pols[n], n)+
+        '<td><input type="checkbox" class="pq" data-pol="'+esc(n)+'"'+(pols[n].quiet ? ' checked' : '')+' title="Skip a pool while its disks sleep"></td>'+
         '<td>'+(used ? '' : '<i class="fa fa-trash act delpol" data-pol="'+esc(n)+'" title="Remove policy"></i>')+'</td></tr>');
     });
     var $j = $('#sbs-jobs tbody').empty();
@@ -150,7 +153,7 @@ $(function(){
   };
   var drawRepls = function(){
     var $b = $('#sbs-repls tbody').empty();
-    if (!repls.length) $b.append('<tr><td colspan="10" class="sbs-empty">No scheduled replications yet. Pick a source and target below and add one.</td></tr>');
+    if (!repls.length) $b.append('<tr><td colspan="11" class="sbs-empty">No scheduled replications yet. Pick a source and target below and add one.</td></tr>');
     repls.forEach(function(r, i){
       var st = (data.replstate || {})[rkey(r)], last;
       if (data.replrunning && data.replrunning == rkey(r)) last = '<i class="fa fa-spinner fa-spin"></i> running';
@@ -163,6 +166,7 @@ $(function(){
         '<td>'+esc(label(r))+'</td><td><i class="fa fa-long-arrow-right"></i></td>'+
         '<td><select class="rtarget pol">'+tg.map(function(q){ return '<option'+(q == r.target ? ' selected' : '')+'>'+esc(q)+'</option>'; }).join('')+'</select></td>'+
         '<td><input type="checkbox" class="rrec"'+(r.recursive ? ' checked' : '')+' title="Also every child under it, each sent on its own, except received copies and anything under Exclusions"></td>'+
+        '<td><input type="checkbox" class="rquiet"'+(r.quiet ? ' checked' : '')+' title="Skip while the source or target disks sleep"></td>'+
         '<td><select class="revery pol">'+Object.keys(EVERY).map(function(e){ return '<option value="'+e+'"'+(e == r.every ? ' selected' : '')+'>'+EVERY[e]+'</option>'; }).join('')+'</select></td>'+
         '<td><input class="n rk" type="number" min="1" max="10000" data-k="keep_src" value="'+r.keep_src+'"></td>'+
         '<td><input class="n rk" type="number" min="1" max="10000" data-k="keep_dst" value="'+r.keep_dst+'"></td>'+
@@ -237,15 +241,16 @@ $(function(){
   $('#sbs-pool').change(rels);
   $('#sbr-pool').change(rrels);
   $('#sbr-add').click(function(){
-    var r = {pool:$('#sbr-pool').val(), rel:$('#sbr-rel').val(), target:$('#sbr-target').val(), enabled:true, recursive:false, every:'daily', keep_src:3, keep_dst:14};
+    var r = {pool:$('#sbr-pool').val(), rel:$('#sbr-rel').val(), target:$('#sbr-target').val(), enabled:true, recursive:false, quiet:false, every:'daily', keep_src:3, keep_dst:14};
     if (repls.some(function(x){ return rkey(x) == rkey(r); })) { swal({title:'Already there', text:label(r)+' to '+r.target+' is already scheduled.', type:'info'}); return; }
     repls.push(r);
     draw();
   });
-  $('#sbs-repls').on('change input', '.ron,.rrec,.rtarget,.revery,.rk', function(){
+  $('#sbs-repls').on('change input', '.ron,.rrec,.rquiet,.rtarget,.revery,.rk', function(){
     var r = repls[+$(this).closest('tr[data-i]').attr('data-i')];
     if ($(this).hasClass('ron')) r.enabled = this.checked;
     else if ($(this).hasClass('rrec')) r.recursive = this.checked;
+    else if ($(this).hasClass('rquiet')) r.quiet = this.checked;
     else if ($(this).hasClass('rtarget')) r.target = this.value;
     else if ($(this).hasClass('revery')) r.every = this.value;
     else r[$(this).attr('data-k')] = Math.max(1, Math.min(10000, parseInt(this.value, 10) || 1));
@@ -299,6 +304,7 @@ $(function(){
     jobs.forEach(function(j){ if (j.policy == old) j.policy = n; });
     draw();
   });
+  $('#sbs-pols').on('change', 'input.pq', function(){ pols[$(this).attr('data-pol')].quiet = this.checked; dirty(); });
   $('#sbs-pols').on('click', '.delpol', function(){ delete pols[$(this).attr('data-pol')]; draw(); });
   $('#sbs-jobs').on('change', '.on,.rec,.pol', function(){
     var j = jobs[+$(this).closest('tr[data-i]').attr('data-i')];
@@ -352,7 +358,7 @@ $(function(){
         if (cj && out.p[cj.policy]) sj.policy = cj.policy;
       });
       title = 'Apply retention policies?';
-      text = Object.keys(pols).map(function(n){ return '<b>'+esc(n)+'</b>: '+esc(keepText(pols[n])); }).join('<br>')+
+      text = Object.keys(pols).map(function(n){ return '<b>'+esc(n)+'</b>: '+esc(keepText(pols[n]))+(pols[n].quiet ? ', quiet' : ''); }).join('<br>')+
         '<br><br>Schedules using them delete autosnap_ snapshots past these counts at the next check.';
     } else if (k == 'j') {
       var miss = jobs.filter(function(j){ return j.policy != 'custom' && !out.p[j.policy]; });
@@ -364,7 +370,7 @@ $(function(){
     } else {
       title = 'Apply scheduled replication?';
       text = (repls.length ? repls.map(function(r){
-        return '<b>'+esc(label(r))+'</b> → <b>'+esc(r.target)+'</b>'+(r.recursive ? ' (recursive)' : '')+': '+(r.enabled ? '' : 'off, ')+EVERY[r.every]+', keep '+r.keep_src+' on source, '+r.keep_dst+' on target';
+        return '<b>'+esc(label(r))+'</b> → <b>'+esc(r.target)+'</b>'+(r.recursive ? ' (recursive)' : '')+': '+(r.enabled ? '' : 'off, ')+(r.quiet ? 'quiet, ' : '')+EVERY[r.every]+', keep '+r.keep_src+' on source, '+r.keep_dst+' on target';
       }).join('<br>') : 'none')+'<br><br>The next check (every 15 minutes) sends what is due, then deletes replications past these counts, never a replication base.';
     }
     swal({title:title, type:'info', html:true, showCancelButton:true, confirmButtonText:'Apply', closeOnConfirm:true, text:text}, function(ok){

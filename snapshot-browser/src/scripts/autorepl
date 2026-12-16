@@ -88,6 +88,14 @@ foreach ($repls as $r) {
     foreach ([$r['pool'], $r['target']] as $p) if (!isset($pools[$p])) throw new RuntimeException("$p not mounted");
     ['fs' => $fs, 'z' => $z] = $pools[$r['pool']];
     if ($pools[$r['target']]['fs'] != $fs) throw new RuntimeException("{$r['target']} is not $fs");
+    // Quiet: leave it while either end's disks sleep (Run now still runs).
+    if ($only === null && $r['quiet']) {
+      if ($zz = array_merge(sleeping($pools, $r['pool']), sleeping($pools, $r['target']))) {
+        if (!asleep_once("repl:$key", true)) say("$label: skipped while ".implode(', ', array_unique($zz)).' sleeps (quiet)');
+        continue;
+      }
+      asleep_once("repl:$key", false);
+    }
     $items = listing("/mnt/{$r['pool']}", $z, $fs);
     $rel = $r['rel'];
     if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
