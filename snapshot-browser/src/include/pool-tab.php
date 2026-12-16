@@ -95,6 +95,8 @@ function baseWarn(){
   return 'Deleting a replication base breaks incremental replication: zfs then fails until the target is fixed by hand, and btrfs falls back to an older shared snapshot or a full send.';
 }
 function when(t){ return t ? new Date(t*1000).toLocaleString() : '—'; }
+// Copies on other pools this pool doesn't also have (the count shown).
+function awayN(it){ return Object.keys(it.away || {}).filter(function(k){ return !it.away[k].dup; }).length; }
 // Snapshot picker for Restore: Source (this pool, or one its snapshots
 // were replicated to), Date, then the snapshot, so a long list narrows
 // down. Days come from when each snapshot was made, not its name.
@@ -105,7 +107,7 @@ function picker(list, here){
   var ps = [];
   list.forEach(function(x){ if (ps.indexOf(x.pool) < 0) ps.push(x.pool); });
   ps.sort(function(a, b){ return (a != here) - (b != here) || a.localeCompare(b); });
-  return '<table class="sb-pick">'+(ps.length > 1 ? '<tr><td>Source:</td><td><select id="sb-src">'+ps.map(function(p){ return '<option value="'+esc(p)+'">'+esc('/mnt/'+p)+'</option>'; }).join('')+'</select></td></tr>' : '')+
+  return '<table class="sb-pick">'+(ps.length ? '<tr><td>Source:</td><td><select id="sb-src">'+ps.map(function(p){ return '<option value="'+esc(p)+'">'+esc('/mnt/'+p)+'</option>'; }).join('')+'</select></td></tr>' : '')+
     '<tr><td>Date:</td><td><select id="sb-day"></select></td></tr><tr><td>Snapshot:</td><td><select id="sb-opt"></select></td></tr></table>'+
     '<p id="sb-awaynote" style="display:none;margin:0 0 12px"></p>';
 }
@@ -255,7 +257,7 @@ function render(){
     var from = ghost ? received(rel) : '';
     var check = it.store ? '<td class="sb-cb"></td>' : ghost ? cb('sb-grp', rel, allSel(rel), 'Select all its snapshots') : cb('sb-vol', rel, vsel[rel]);
     rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(from ? '<span class="sb-dir">\u2190 '+esc(from)+'</span>' : '')+(root ? note() : '')+'</td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : sub)+
-      '</td><td>'+used(it.used)+'</td><td>'+snaps.length+(it.away && Object.keys(it.away).length ? ' <small title="Copies replicated to other pools, to restore from">+'+Object.keys(it.away).length+'</small>' : '')+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
+      '</td><td>'+used(it.used)+'</td><td>'+snaps.length+(awayN(it) ? ' <small title="Copies replicated to other pools, to restore from">+'+awayN(it)+'</small>' : '')+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){
       var key = 'snaps:'+r, cnt = Object.keys(data.items[r].snaps).length;

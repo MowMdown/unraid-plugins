@@ -284,15 +284,15 @@ function shares(&$items, $pools, $pool, $fs, $top) {
   }
 }
 
-// away finds the copies of this pool's subvolumes/datasets that were
-// replicated to other pools, so Restore, History and Roll back can use
+// away finds snapshots of this pool's subvolumes/datasets on other pools
+// (replicated copies, mostly), so Restore, History and Roll back can use
 // them too: rel => ["<snapshot>@<pool>" => [name, pool, created, path
-// (btrfs) or ds (zfs)]], oldest first. A copy counts when it was
-// received there and is tagged with this pool (zfs snapshot-browser:from,
-// btrfs FROM_FILE in its .snapshots folder) or, untagged btrfs, has a
-// subvolume or snapshots of the same name here. Names this pool still
-// has are left out: those are the same snapshot.
-const FROM_FILE = '.snapshot-browser-from';
+// (btrfs) or ds (zfs)]], oldest first. zfs: a dataset tagged with this
+// pool (snapshot-browser:from). btrfs: every snapshot in another pool's
+// .snapshots/<rel> when <rel> is a subvolume here, and received ones even
+// when it is not (to restore a deleted one). Names this pool also has are
+// listed too, with dup set, so a restore can still read the other pool's
+// copy.
 function away($items, $pools, $pool, $fs) {
   $res = [];
   $when = fn($n, $p) => repl_time($n) ?? (autosnap_parse($n)[0] ?? (int)@filectime($p));
@@ -303,10 +303,9 @@ function away($items, $pools, $pool, $fs) {
       $qt = "/mnt/$q";
       [$rc, $out] = run(['btrfs', 'subvolume', 'list', '-r', '-R', $qt]);
       foreach ($rc == 0 ? explode("\n", $out) : [] as $l) {
-        if (!preg_match('# received_uuid (\S+) .*path (?:<FS_TREE>/)?\.snapshots/(.+)/([^/]+)$#', $l, $m) || $m[1] == '-') continue;
+        if (!preg_match('# received_uuid (\S+) .*path (?:<FS_TREE>/)?\.snapshots/(.+)/([^/]+)$#', $l, $m)) continue;
         $rel = $m[2] == '.root' ? '' : $m[2];
-        $tag = @file_get_contents("$qt/.snapshots/$m[2]/".FROM_FILE);
-        if ($tag !== false ? trim($tag) !== $pool : !isset($items[$rel])) continue;
+        if ($m[1] == '-' && ($rel === '' || empty($items[$rel]['mnt']))) continue;
         $path = "$qt/.snapshots/$m[2]/$m[3]";
         $found[$rel][$m[3]] = ['path' => $path, 'created' => $when($m[3], $path)];
       }
@@ -324,7 +323,7 @@ function away($items, $pools, $pool, $fs) {
       }
     }
     foreach ($found as $rel => $list)
-      foreach ($list as $n => $e) if (!isset($items[$rel]['snaps'][$n])) $res[$rel]["$n@$q"] = $e + ['name' => $n, 'pool' => $q];
+      foreach ($list as $n => $e) $res[$rel]["$n@$q"] = $e + ['name' => $n, 'pool' => $q, 'dup' => isset($items[$rel]['snaps'][$n])];
   }
   foreach ($res as &$l) uasort($l, fn($a, $b) => $a['created'] <=> $b['created']);
   return $res;
@@ -346,27 +345,38 @@ function pipe(array $a, array $b) {
 // pull receives a btrfs copy from another pool into this pool's
 // .snapshots/<rel>, as changes since a snapshot both pools have when
 // there is one, and returns its name here. It is then a snapshot like
-// the others (and a base for the next replication).
+// the others (and a base for the next replication). A copy of a snapshot
+// this pool also has (dup) comes over whole, so nothing is read from
+// this pool's copy, as <name>_<pool>.
 function pull($items, $pools, $pool, $fs, $top, $rel, $aw) {
   shares($items, $pools, $pool, $fs, $top);
   $dir = snapdir($top, $rel);
   $n = $aw['name'];
-  if (file_exists("$dir/$n")) fail("$dir/$n already exists");
+  $dup = file_exists("$dir/$n");
+  $as = $dup ? $n.'_'.str_replace('/', '-', $aw['pool']) : $n;
+  if (file_exists("$dir/$as")) fail("$dir/$as already exists");
   $parent = null;
   $gap = null;
-  foreach ($items[$rel]['snaps'] as $s => $sn) {
+  if (!$dup) foreach ($items[$rel]['snaps'] as $s => $sn) {
     if (!in_array($aw['pool'], $sn['peers'] ?? [], true)) continue;
     $d = abs($sn['created'] - $aw['created']);
     if ($gap === null || $d < $gap) { $gap = $d; $parent = dirname($aw['path'])."/$s"; }
   }
   out("Receiving $n from {$aw['pool']}".($parent ? ' (changes since '.basename($parent).')' : ' (full copy)')."...\n");
-  [$rc, $err] = pipe(array_merge(['btrfs', 'send', '-q'], $parent ? ['-p', $parent] : [], [$aw['path']]), ['btrfs', 'receive', $dir]);
+  // receive names the copy after the snapshot: a dup goes into a folder
+  // of its own first, then takes its new name.
+  $to = $dup ? "$dir/.pull-".getmypid() : $dir;
+  if ($dup && !@mkdir($to, 0700)) fail("Cannot create $to");
+  [$rc, $err] = pipe(array_merge(['btrfs', 'send', '-q'], $parent ? ['-p', $parent] : [], [$aw['path']]), ['btrfs', 'receive', $to]);
+  if ($rc == 0 && $dup && !@rename("$to/$n", "$dir/$as")) { $rc = 1; $err = "cannot rename it to $as"; }
   if ($rc != 0) {
-    if (file_exists("$dir/$n")) run(['btrfs', 'subvolume', 'delete', "$dir/$n"]);
+    if (file_exists("$to/$n")) run(['btrfs', 'subvolume', 'delete', "$to/$n"]);
+    if ($dup) @rmdir($to);
     fail("Could not receive $n from {$aw['pool']}: $err");
   }
-  out("Received $dir/$n\n");
-  return $n;
+  if ($dup) @rmdir($to);
+  out("Received $dir/$as\n");
+  return $as;
 }
 // qgroups maps subvolume id => [referenced, exclusive] bytes from
 // `btrfs qgroup show`; empty when quotas are off. This only reads the
