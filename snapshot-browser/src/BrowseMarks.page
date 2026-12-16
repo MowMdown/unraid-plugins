@@ -72,7 +72,7 @@ $(function(){
   var pickStyle = ' style="display:inline-block;width:100%;margin:4px 0"';
   function picker(list){
     var ps = pools(list);
-    return '<table class="sb-pick">'+(ps.length > 1 ? '<tr><td>Source:</td><td><select id="sb-src"'+pickStyle+'>'+ps.map(function(p){ return '<option value="'+esc(p)+'">'+esc(srcLabel(p))+'</option>'; }).join('')+'</select></td></tr>' : '')+
+    return '<table class="sb-pick">'+(ps.length ? '<tr><td>Source:</td><td><select id="sb-src"'+pickStyle+'>'+ps.map(function(p){ return '<option value="'+esc(p)+'">'+esc(srcLabel(p))+'</option>'; }).join('')+'</select></td></tr>' : '')+
       '<tr><td>Date:</td><td><select id="sb-day"'+pickStyle+'></select></td></tr><tr><td>Snapshot:</td><td><select id="sb-opt"'+pickStyle+'></select></td></tr></table>'+
       '<p id="sb-awaynote" style="display:none;margin:0 0 12px"></p>';
   }
@@ -121,7 +121,7 @@ $(function(){
       // Source and Date narrow the rows down, as in the Roll back picker.
       var ps = pools(r.versions), days = [];
       r.versions.forEach(function(v){ if (days.indexOf(day(v.created)) < 0) days.push(day(v.created)); });
-      var filt = r.versions.length < 2 ? '' : '<div class="sb-vfilt">'+(ps.length > 1 ? 'Source: <select id="sb-vsrc"'+pickStyle+'><option value="">All</option>'+ps.map(function(p){ return '<option value="'+esc(p)+'">'+esc(srcLabel(p))+'</option>'; }).join('')+'</select> ' : '')+
+      var filt = r.versions.length < 2 ? '' : '<div class="sb-vfilt">'+(ps.length ? 'Source: <select id="sb-vsrc"'+pickStyle+'><option value="">All</option>'+ps.map(function(p){ return '<option value="'+esc(p)+'">'+esc(srcLabel(p))+'</option>'; }).join('')+'</select> ' : '')+
         'Date: <select id="sb-vday"'+pickStyle+'><option value="">All</option>'+days.map(function(d){ return '<option>'+d+'</option>'; }).join('')+'</select></div>';
       swal({title:esc(name), html:true, confirmButtonText:'Close', customClass:'sb-wide',
         text: esc(cur) + filt + (rows.length ? '<div class="sb-scroll"><table class="sb-vtable" data-path="'+esc(path)+'">'+head+'<tbody>'+rows.join('')+'</tbody></table></div>' : '<p>Not in any snapshot.</p>')});

@@ -135,9 +135,6 @@ else
         btrfs subvolume delete "$snap"
         fail "send/receive"
     fi
-    # Tag the copies with the pool they came from, so Restore there can
-    # offer them even after the subvolume and its snapshots are gone here.
-    echo "$spool" > "$tdir/.snapshot-browser-from" || say "Could not tag $tdir with its source"
 fi
 
 say "Done: $spool/$rel to $tpool"
