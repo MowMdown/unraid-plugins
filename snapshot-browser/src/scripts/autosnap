@@ -1,0 +1,126 @@
+#!/usr/bin/php -q
+<?php
+// autosnap [-n|--dry-run] [--job pool/name] [--quiet]
+// Run by cron every 15 minutes (--quiet): takes the scheduled autosnap_
+// snapshots that are due and prunes the ones past their keep counts (see
+// lib.php). --job runs one saved schedule, even one that is off.
+// One run at a time; output goes to /var/log/snapshot-browser-autosnap.log
+// (and to the terminal or task window when run by hand).
+define('SNAPSHOT_BROWSER_CLI', 1);
+require_once __DIR__.'/../include/lib.php';
+
+const LOG = '/var/log/snapshot-browser-autosnap.log';
+$opt = getopt('n', ['dry-run', 'job:', 'quiet']);
+$dry = isset($opt['n']) || isset($opt['dry-run']);
+$only = $opt['job'] ?? null;
+$quiet = isset($opt['quiet']);
+
+if (!$dry && @filesize(LOG) > 2 << 20) @rename(LOG, LOG.'.1');
+function say($msg) {
+  global $dry, $quiet;
+  $line = date('Y-m-d H:i:s').' '.$msg."\n";
+  if (!$dry) @file_put_contents(LOG, $line, FILE_APPEND);
+  if (!$quiet) echo $line;
+}
+
+$lock = fopen('/var/run/snapshot-browser-autosnap.lock', 'c');
+if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) { say('another autosnap run is still going; skipping'); exit(0); }
+
+// Stop between steps, never in the middle of one, when the array starts
+// stopping (event/stopping) or on SIGTERM (plugin removed). Each single
+// snapshot or delete is atomic, so nothing is left half done.
+$stop = false;
+if (function_exists('pcntl_async_signals')) {
+  pcntl_async_signals(true);
+  foreach ([SIGTERM, SIGINT, SIGHUP] as $sig) pcntl_signal($sig, function() use (&$stop) { $stop = true; });
+}
+function stopping() { global $stop; return $stop || file_exists(STOPPING); }
+if (stopping()) { say('the array is stopping; skipping'); exit(0); }
+
+$now = time();
+$jobs = schedules()['jobs'];
+$pools = pools();
+$snapmgr = snapmgr_jobs($pools);
+$set = settings();
+// A schedule of its own wins over a recursive one above it.
+$own = [];
+foreach ($jobs as $j) if ($j['enabled']) $own[$j['pool']."\n".$j['rel']] = 1;
+$failed = 0; $ran = 0;
+foreach ($jobs as $j) {
+  $label = $j['rel'] === '' ? $j['pool'] : $j['pool'].'/'.$j['rel'];
+  if ($only !== null) { if ($label !== $only) continue; }
+  elseif (!$j['enabled']) continue;
+  $ran++;
+  if (stopping()) { say('stopping: '.$label.' and the rest skipped'); break; }
+  try {
+    if (isset($snapmgr[$j['pool']."\n".$j['rel']])) throw new RuntimeException('snapmgr also schedules this one; skipped so the two do not prune each other\'s autosnaps');
+    if (!isset($pools[$j['pool']])) throw new RuntimeException('pool not mounted');
+    ['fs' => $fs, 'z' => $z] = $pools[$j['pool']];
+    $top = '/mnt/'.$j['pool'];
+    $items = listing($top, $z, $fs);
+    $rel = $j['rel'];
+    if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
+    // What it covers: the one named, and with recursive everything nested
+    // in it, except received copies (a snapshot would stop replication
+    // into them), the .snapshots store, exclusions and children that
+    // snapmgr or a schedule of their own covers.
+    $zname = fn($t) => $t === '' ? $z : "$z/$t";
+    $show = fn($t) => $t === '' ? $j['pool'] : $t;
+    $targets = [$rel];
+    if ($j['recursive'])
+      foreach ($items as $k => $it) {
+        $k = (string)$k;
+        if ($k === $rel || ($rel !== '' && strpos($k, "$rel/") !== 0) || $k === '.snapshots') continue;
+        if (!empty($it['recv']) || hidden($k, $set) || isset($snapmgr[$j['pool']."\n".$k]) || isset($own[$j['pool']."\n".$k])) continue;
+        $targets[] = $k;
+      }
+
+    // Take: what is due on the one named goes for all of them, one name.
+    $stamp = date('Y-m-d_H-i-s', $now);
+    $due = autosnap_due($j['keep'], array_keys($items[$rel]['snaps']), $now);
+    foreach ($due as $p) {
+      $name = "autosnap_{$stamp}_$p";
+      $todo = array_values(array_filter($targets, fn($t) => !isset($items[$t]['snaps'][$name])));
+      say("$label: take $name".(count($todo) > 1 ? ' ('.count($todo).' '.($fs == 'zfs' ? 'datasets' : 'subvolumes').')' : ''));
+      if ($dry) {  // so the prune below counts it
+        foreach ($todo as $t) $items[$t]['snaps'][$name] = [];
+        continue;
+      }
+      if (stopping()) throw new RuntimeException('stopping, not finished');
+      if ($fs == 'zfs') {
+        // All at once, like zfs snapshot -r but without received copies.
+        must(array_merge(['zfs', 'snapshot'], array_map(fn($t) => $zname($t)."@$name", $todo)));
+      } else {
+        foreach ($todo as $t) {
+          if (stopping()) throw new RuntimeException('stopping, not finished');
+          [$rc, , $err] = run(['btrfs', 'subvolume', 'snapshot', '-r', $t === '' ? $top : "$top/$t", snapdir($top, $t)."/$name"]);
+          if ($rc != 0) say("$label: take $name of ".$show($t).': '.trim($err));
+        }
+      }
+    }
+
+    // Prune each one, keeping replication bases.
+    if (!$dry && $due) $items = listing($top, $z, $fs);
+    shares($items, $pools, $j['pool'], $fs, $top);
+    $pruned = 0;
+    foreach ($targets as $t) {
+      if (!isset($items[$t])) continue;
+      $protect = [];
+      foreach ($items[$t]['snaps'] as $n => $sn) if (!empty($sn['base']) || !empty($sn['holds'])) $protect[$n] = 1;
+      foreach (autosnap_expired($j['keep'], array_keys($items[$t]['snaps']), $protect) as $n) {
+        say("$label: prune ".($t === $rel ? '' : $show($t).' @ ').$n);
+        if ($dry) { $pruned++; continue; }
+        if (stopping()) throw new RuntimeException("stopping, not finished ($pruned pruned)");
+        $argv = $fs == 'zfs' ? ['zfs', 'destroy', $zname($t)."@$n"] : ['btrfs', 'subvolume', 'delete', $items[$t]['snaps'][$n]['path']];
+        [$rc, , $err] = run($argv);
+        if ($rc != 0) say("$label: prune $n: ".trim($err)); else $pruned++;
+      }
+    }
+    if (!$quiet || $due || $pruned) say("$label: ok, ".count($due).' taken, '.$pruned.' pruned');
+  } catch (Throwable $e) {
+    say("$label: ERROR ".$e->getMessage());
+    $failed++;
+  }
+}
+if ($only !== null && !$ran) { say("no schedule $only"); exit(1); }
+exit($failed ? 1 : 0);

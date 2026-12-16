@@ -1,0 +1,7 @@
+#!/bin/bash
+# Array stopping: no new snapshot or replication runs, and the running ones
+# stop now (autosnap between steps; replicate removes its half-received
+# copy) so the pools are free to unmount. Waits at most 20 seconds,
+# then kills what is left.
+touch /var/run/snapshot-browser.stopping
+/usr/local/emhttp/plugins/snapshot-browser/scripts/stop-runs 20
