@@ -2,8 +2,8 @@
 <?php
 // autorepl [-n|--dry-run] [--job "pool/name>target"] [--quiet]
 // Run by cron every 15 minutes (--quiet): for each replication schedule
-// that is due (no repl_ snapshot on the source since its period started)
-// it runs scripts/replicate, then deletes the oldest repl_ snapshots on
+// that is due (no replicate_ snapshot on the source since its period started)
+// it runs scripts/replicate, then deletes the oldest replicate_ snapshots on
 // both ends past their keep counts, never a replication base. --job runs
 // one saved schedule now, due or not, even one that is off.
 // Its own lock, apart from autosnap's, so a long send never holds up the
@@ -48,7 +48,7 @@ function result($key, $ok, $msg, $secs) {
   @file_put_contents(STATE, json_encode($state));
 }
 
-// prune deletes the repl_ snapshots of $rel on $pool past $keep, keeping
+// prune deletes the replicate_ (and older repl_) snapshots of $rel on $pool past $keep, keeping
 // replication bases; returns how many went.
 function prune($pools, $pool, $rel, $keep, $label) {
   global $dry;

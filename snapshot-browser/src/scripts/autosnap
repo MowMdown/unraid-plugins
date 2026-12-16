@@ -76,10 +76,10 @@ foreach ($jobs as $j) {
       }
 
     // Take: what is due on the one named goes for all of them, one name.
-    $stamp = date('Y-m-d_H-i-s', $now);
+    $stamp = date('Ymd-His', $now);
     $due = autosnap_due($j['keep'], array_keys($items[$rel]['snaps']), $now);
     foreach ($due as $p) {
-      $name = "autosnap_{$stamp}_$p";
+      $name = autosnap_name($stamp, $p);
       $todo = array_values(array_filter($targets, fn($t) => !isset($items[$t]['snaps'][$name])));
       say("$label: take $name".(count($todo) > 1 ? ' ('.count($todo).' '.($fs == 'zfs' ? 'datasets' : 'subvolumes').')' : ''));
       if ($dry) {  // so the prune below counts it

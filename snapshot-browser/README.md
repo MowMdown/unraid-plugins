@@ -19,8 +19,8 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   its snapshots (Restore, Rollback) gets **Fast forward** on newer ones, e.g.
   newer replications received since the restore. Changes since are lost.
 - Replicate to another pool of the same type, incrementally after the first run:
-  - zfs: `pool/name@repl_<time>` → `target/name` (read-only, not mounted)
-  - btrfs: `pool/.snapshots/name/repl_<time>` → `target/.snapshots/name/`
+  - zfs: `pool/name@replicate_<time>` → `target/name` (read-only, not mounted)
+  - btrfs: `pool/.snapshots/name/replicate_<time>` → `target/.snapshots/name/`
 - Snapshots (take, or Snapshot for the selection) can include nested
   subvolumes / child datasets; received copies are never snapshotted
 - Replicated snapshots show where they went (`→ backup/appdata`) or came from
@@ -41,7 +41,7 @@ schedules.
 
 ### Schedules tab
 
-Scheduled `autosnap_<date>_<time>_<period>` snapshots, sanoid style. One cron
+Scheduled `autosnap_YYYYMMDD-HHMMSS_<period>` (period `f`, `h`, `d`, `w`, `m` or `y`) snapshots, sanoid style. One cron
 check every 15 minutes (`scripts/autosnap`, installed via the plugin's .cron
 file) takes what is due for each enabled schedule and prunes the oldest past
 its keep counts: frequent (15 min), hourly, daily, weekly, monthly, yearly.
@@ -54,7 +54,7 @@ kept. Targets that snapmgr also schedules are skipped.
 the same kind, every 15 minutes, hourly, daily or weekly, optionally
 recursive. A second cron check (`scripts/autorepl`, its own lock, so a long
 send never holds up snapshots) runs each one once its period has begun, then
-keeps the newest N replications (`repl_` snapshots) on the source and M on the
+keeps the newest N replications (`replicate_` snapshots; older `repl_` ones count too) on the source and M on the
 target; the shared replication base is never deleted on either end, nor is a
 held snapshot. Each section has its own Apply and Reset. Log (its own tab):
 `/var/log/snapshot-browser-autosnap.log`; config:

@@ -2,14 +2,14 @@
 # replicate <zfs|btrfs> <source pool> <relative name> <target pool>
 # Snapshots the source and sends it to the same name on the target pool,
 # incrementally from the newest snapshot both sides share.
-#   zfs:   pool/rel@repl_<time>  ->  target/rel (unmounted, read-only,
+#   zfs:   pool/rel@replicate_<time>  ->  target/rel (unmounted, read-only,
 #          tagged snapshot-browser:from=pool/rel)
-#   btrfs: pool/.snapshots/rel/repl_<time>  ->  target/.snapshots/rel/
+#   btrfs: pool/.snapshots/rel/replicate_<time>  ->  target/.snapshots/rel/
 set -uo pipefail
 fs=$1 spool=$2 rel=$3 tpool=$4
 # Output goes to the Unraid task window (actions.php streams it).
 
-ts=$(date +%Y-%m-%d_%H-%M-%S)
+ts=$(date +%Y%m%d-%H%M%S)  # as lib.php stamp()
 say() { echo "$*"; }
 fail() {
     say "FAILED: $*"
@@ -57,7 +57,7 @@ send_recv() {
 say "Replicating $spool/$rel to $tpool ($fs)"
 
 if [ "$fs" = zfs ]; then
-    src="$spool/$rel" dst="$tpool/$rel" snap="$spool/$rel@repl_$ts"
+    src="$spool/$rel" dst="$tpool/$rel" snap="$spool/$rel@replicate_$ts"
     zfs snapshot "$snap" || fail "snapshot $snap"
     made=$snap
     if zfs list -H -o name "$dst" >/dev/null 2>&1; then
@@ -68,7 +68,7 @@ if [ "$fs" = zfs ]; then
             < <(zfs list -H -p -o name,guid -t snapshot -d 1 -s createtxg "$src")
         [ -n "$base" ] || fail "$dst exists but shares no snapshot with $src"
         say "Incremental from ${base#*@}"
-        partial="$dst@repl_$ts"
+        partial="$dst@replicate_$ts"
         send_recv zfs send -i "$base" "$snap" -- zfs recv -u "$dst" || fail "send/recv"
     else
         parent=${dst%/*}
@@ -101,7 +101,7 @@ else
     }
     mkmirror "/mnt/$spool/.snapshots"
     mkmirror "/mnt/$tpool/.snapshots"
-    snap="$sdir/repl_$ts"
+    snap="$sdir/replicate_$ts"
     btrfs subvolume snapshot -r "$src" "$snap" || fail "snapshot $snap"
     made=$snap
     btrfs filesystem sync "/mnt/$spool"
@@ -110,9 +110,10 @@ else
     # received_uuid at the very end, so a half-received one has none.
     received() { btrfs subvolume show "$1" 2>/dev/null | grep -Eq 'Received UUID:[[:space:]]+[0-9a-f]'; }
     base=""
-    for s in "$sdir"/repl_*; do
+    # Older replications are named repl_<time>; they come first in time.
+    for s in "$sdir"/repl_* "$sdir"/replicate_*; do
         n=${s##*/}
-        [ "$n" != "repl_$ts" ] && [ -e "$tdir/$n" ] && received "$tdir/$n" && base=$n
+        [ "$n" != "replicate_$ts" ] && [ -e "$tdir/$n" ] && received "$tdir/$n" && base=$n
     done
     # Take away copies a crash or kill left unfinished, then hold the
     # receive lock shared so no cleanup runs while this one receives.
@@ -120,7 +121,7 @@ else
     exec 9>/var/run/snapshot-browser-recv.lock
     flock -s 9
     sent=true
-    partial="$tdir/repl_$ts"
+    partial="$tdir/replicate_$ts"
     if [ -n "$base" ]; then
         say "Incremental from $base"
         send_recv btrfs send -p "$sdir/$base" "$snap" -- btrfs receive "$tdir" || sent=false
@@ -130,10 +131,13 @@ else
     fi
     partial="" made=""
     if ! $sent; then
-        [ -e "$tdir/repl_$ts" ] && btrfs subvolume delete "$tdir/repl_$ts"
+        [ -e "$tdir/replicate_$ts" ] && btrfs subvolume delete "$tdir/replicate_$ts"
         btrfs subvolume delete "$snap"
         fail "send/receive"
     fi
+    # Tag the copies with the pool they came from, so Restore there can
+    # offer them even after the subvolume and its snapshots are gone here.
+    echo "$spool" > "$tdir/.snapshot-browser-from" || say "Could not tag $tdir with its source"
 fi
 
 say "Done: $spool/$rel to $tpool"

@@ -5,6 +5,11 @@ Link="nav-user"
 /* Unraid task window: wrap long lines (paths) instead of scrolling sideways. */
 pre#swaltext{white-space:pre-wrap;word-break:break-all}
 tr.sb-hist td{opacity:.5;font-style:italic;white-space:nowrap}
+/* Popups with the snapshot picker: wide enough for long snapshot names. */
+.sweet-alert.sb-pickw{width:min(640px,95vw)!important;left:50%!important;margin-left:calc(-1*min(320px,47.5vw))!important;padding:17px 24px!important}
+.sweet-alert table.sb-pick{margin:0 auto 12px;width:100%}
+.sweet-alert table.sb-pick td{padding:2px 4px;text-align:left;border:0}
+.sweet-alert table.sb-pick td:first-child{width:1%;white-space:nowrap;text-align:right}
 .sweet-alert input.sb-name{display:block;width:100%;max-width:440px;margin:8px auto 4px}
 .sweet-alert .sb-snapopts label{display:block;margin:6px 0}
 tr.sb-hist td.sb-hact{opacity:1;font-style:normal}
@@ -53,6 +58,49 @@ $(function(){
     $.post(url, args, function(r){ if (r && r.error) oops(r.error); else done(r); }, 'json')
       .fail(function(x){ oops(x.responseText || 'Request failed'); });
   }
+  // Snapshot picker for Roll back and Restore: Source (this pool, or one
+  // its snapshots were replicated to), Date, then the snapshot, so a long
+  // list narrows down. Days come from when each snapshot was made, not
+  // its name. list: [{key, name, pool, created}].
+  function day(t){ return stamp(t).slice(0, 10); }
+  function pools(list){
+    var ps = [];
+    list.forEach(function(x){ if (ps.indexOf(x.pool) < 0) ps.push(x.pool); });
+    return ps.sort(function(a, b){ return (a != pool) - (b != pool) || a.localeCompare(b); });
+  }
+  function srcLabel(p){ return '/mnt/'+p; }
+  var pickStyle = ' style="display:inline-block;width:100%;margin:4px 0"';
+  function picker(list){
+    var ps = pools(list);
+    return '<table class="sb-pick">'+(ps.length > 1 ? '<tr><td>Source:</td><td><select id="sb-src"'+pickStyle+'>'+ps.map(function(p){ return '<option value="'+esc(p)+'">'+esc(srcLabel(p))+'</option>'; }).join('')+'</select></td></tr>' : '')+
+      '<tr><td>Date:</td><td><select id="sb-day"'+pickStyle+'></select></td></tr><tr><td>Snapshot:</td><td><select id="sb-opt"'+pickStyle+'></select></td></tr></table>'+
+      '<p id="sb-awaynote" style="display:none;margin:0 0 12px"></p>';
+  }
+  // Call once the popup with picker(list) is open.
+  function pickerWire(list){
+    var here = pool;
+    var fill = function(keepDay){
+      var src = $('#sb-src').val(), mine = list.filter(function(x){ return !src || x.pool == src; }).sort(function(a, b){ return b.created - a.created; });
+      if (!keepDay) {
+        var days = [], n = {};
+        mine.forEach(function(x){ var d = day(x.created); if (!n[d]) { n[d] = 0; days.push(d); } n[d]++; });
+        $('#sb-day').html('<option value="">All</option>'+days.map(function(d){ return '<option value="'+d+'">'+d+' ('+n[d]+')</option>'; }).join(''));
+      }
+      var d = $('#sb-day').val();
+      $('#sb-opt').html(mine.filter(function(x){ return !d || day(x.created) == d; }).map(function(x){ return '<option value="'+esc(x.key)+'">'+esc(x.name)+' ('+esc(stamp(x.created))+')</option>'; }).join(''));
+      note();
+    };
+    // A copy on another pool is received back here first: say so.
+    var note = function(){
+      var x = list.filter(function(x){ return x.key == $('#sb-opt').val(); })[0];
+      $('#sb-awaynote').toggle(!!x && x.pool != here).html(x ? 'This snapshot is on <b>/mnt/'+esc(x.pool)+'</b>: it is copied back to this pool first.' : '');
+    };
+    $('#sb-opt').off('change').on('change', note);
+    $('#sb-src').off('change').on('change', function(){ fill(false); });
+    $('#sb-day').off('change').on('change', function(){ fill(true); });
+    fill(false);
+  }
+  window.sbReloadPage = function(){ location.reload(); };
 
   function versions(path){
     post({cmd:'versions', path:path}, function(r){
@@ -65,19 +113,28 @@ $(function(){
           (gone ? '<a class="sb-vact" data-a="replace" title="Restore"><i class="fa fa-undo"></i></a>'
             : '<a class="sb-vact" data-a="copy" title="Restore a copy next to it"><i class="fa fa-history"></i></a>' +
               (v.same ? '' : '<a class="sb-vact" data-a="replace" title="Replace current"><i class="fa fa-undo"></i></a>'));
-        return '<tr data-snap="'+esc(v.snap)+'"><td><i class="fa fa-camera"></i> '+esc(v.snap)+'</td><td>'+stamp(v.created)+'</td>'+
+        return '<tr data-snap="'+esc(v.snap)+'" data-name="'+esc(v.name)+'" data-src="'+esc(v.pool)+'" data-day="'+day(v.created)+'"><td><i class="fa fa-camera"></i> '+esc(v.name)+(v.pool != pool ? ' <small>on /mnt/'+esc(v.pool)+'</small>' : '')+'</td><td>'+stamp(v.created)+'</td>'+
           '<td>'+(v.type == 'd' ? '&lt;folder&gt;' : size(v.size))+'</td><td>'+stamp(v.mtime)+(v.same ? ' <i class="fa fa-check" title="Same as now"></i>' : '')+'</td><td class="sb-acts">'+acts+'</td></tr>';
       });
       var head = '<thead><tr><td>Snapshot</td><td>Created</td><td>Size</td><td>Modified</td><td>Actions</td></tr></thead>';
       var cur = r.current ? 'Now: '+(r.current.size !== null ? size(r.current.size)+', ' : '')+'modified '+when(r.current.mtime) : 'Deleted. In history:';
+      // Source and Date narrow the rows down, as in the Roll back picker.
+      var ps = pools(r.versions), days = [];
+      r.versions.forEach(function(v){ if (days.indexOf(day(v.created)) < 0) days.push(day(v.created)); });
+      var filt = r.versions.length < 2 ? '' : '<div class="sb-vfilt">'+(ps.length > 1 ? 'Source: <select id="sb-vsrc"'+pickStyle+'><option value="">All</option>'+ps.map(function(p){ return '<option value="'+esc(p)+'">'+esc(srcLabel(p))+'</option>'; }).join('')+'</select> ' : '')+
+        'Date: <select id="sb-vday"'+pickStyle+'><option value="">All</option>'+days.map(function(d){ return '<option>'+d+'</option>'; }).join('')+'</select></div>';
       swal({title:esc(name), html:true, confirmButtonText:'Close', customClass:'sb-wide',
-        text: esc(cur) + (rows.length ? '<div class="sb-scroll"><table class="sb-vtable" data-path="'+esc(path)+'">'+head+'<tbody>'+rows.join('')+'</tbody></table></div>' : '<p>Not in any snapshot.</p>')});
+        text: esc(cur) + filt + (rows.length ? '<div class="sb-scroll"><table class="sb-vtable" data-path="'+esc(path)+'">'+head+'<tbody>'+rows.join('')+'</tbody></table></div>' : '<p>Not in any snapshot.</p>')});
+      $('#sb-vsrc,#sb-vday').off('change').on('change', function(){
+        var src = $('#sb-vsrc').val(), d = $('#sb-vday').val();
+        $('table.sb-vtable tbody tr').each(function(){ $(this).toggle((!src || this.getAttribute('data-src') == src) && (!d || this.getAttribute('data-day') == d)); });
+      });
     });
   }
 
   $(document).on('click', '.sb-hist-restore', function(){ versions($(this).attr('data-path')); });
   $(document).on('click', '.sb-vact', function(){
-    var tr = $(this).closest('tr'), a = $(this).data('a'), snap = tr.attr('data-snap'), path = tr.attr('data-path') || $(this).closest('table').attr('data-path');
+    var tr = $(this).closest('tr'), a = $(this).data('a'), snap = tr.attr('data-snap'), sname = tr.attr('data-name') || snap, path = tr.attr('data-path') || $(this).closest('table').attr('data-path');
     if (a == 'download') {
       var f = $('<form method="POST" style="display:none">').attr('action', url);
       $.each({cmd:'download', pool:pool, path:path, snap:snap, csrf_token:csrf_token}, function(k, v){ f.append($('<input type="hidden">').attr({name:k, value:v})); });
@@ -85,15 +142,15 @@ $(function(){
       return;
     }
     var name = esc(path.split('/').pop());
-    var text = a == 'copy' ? 'Copies it next to the original as <b>'+name+'.restore_'+esc(snap)+'</b>.'
-      : 'Puts <b>'+name+'</b> back as it was in <b>'+esc(snap)+'</b>, replacing what is there now.';
+    var text = a == 'copy' ? 'Copies it next to the original as <b>'+name+'.restore_'+esc(sname)+'</b>.'
+      : 'Puts <b>'+name+'</b> back as it was in <b>'+esc(sname)+'</b>, replacing what is there now.';
     setTimeout(function(){
       swal({title:a == 'copy' ? 'Restore a copy?' : 'Replace current?', text:text, type:a == 'copy' ? 'info' : 'warning', html:true,
         showCancelButton:true, confirmButtonText:a == 'copy' ? 'Restore' : 'Replace', closeOnConfirm:false, showLoaderOnConfirm:true}, function(){
         // The server checks it, then the work runs as an Unraid task.
         post({cmd:'restore', path:path, snap:snap, mode:a}, function(r){
           swal.close();
-          openPlugin(r.task, 'Restore '+path.split('/').pop()+' from '+snap, '', window.sbRestored ? 'sbRestored' : 'loadList');
+          openPlugin(r.task, 'Restore '+path.split('/').pop()+' from '+sname, '', window.sbRestored ? 'sbRestored' : 'loadList');
         });
       });
     }, 100);
@@ -197,20 +254,21 @@ $(function(){
     };
     var restoreReceived = function(p){
       var x = r.received[p], zfs = r.fs == 'zfs', name = p.split('/').pop();
-      var pick = '<select id="sb-opt" style="display:inline-block;width:auto;min-width:240px">' + x.snaps.slice().reverse().map(function(s){ return '<option value="'+esc(s.name)+'">'+esc(s.name)+' ('+esc(stamp(s.created))+')</option>'; }).join('') + '</select>';
-      var body = 'Makes a writable '+(zfs ? 'dataset' : 'subvolume')+' on this pool from the snapshot below. The received snapshots stay as they are, so replication into them keeps working.<br><br>Snapshot: '+pick;
+      var body = 'Makes a writable '+(zfs ? 'dataset' : 'subvolume')+' on this pool from the snapshot below. '+(x.gone ? '' : 'The received snapshots stay as they are, so replication into them keeps working.')+'<br><br>'+picker(x.snaps);
       var done = function(res){
+        if (res.task) { swal.close(); openPlugin(res.task, 'Restore '+name, '', 'sbReloadPage'); return; }
         swal({title:'Restored', text:res.msg || '', type:'success'}, function(){ location.reload(); });
       };
-      if (zfs) swal({title:'Restore '+esc(name), type:'input', html:true, inputValue:x.rel+'_restored', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:false,
+      if (zfs) swal({title:'Restore '+esc(name), type:'input', html:true, customClass:'sb-pickw', inputValue:x.rel+'_restored', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:false,
         text:body+'<br><br>New dataset name, relative to the pool (a zfs clone: that snapshot cannot be pruned while the clone exists, until you run <b>zfs promote</b> on it):'}, function(v){
           if (v === false) return;
           post({cmd:'restorevol', rel:x.rel, snap:$('#sb-opt').val(), name:$.trim(v)}, done);
         });
-      else swal({title:'Restore '+esc(name)+'?', type:'info', html:true, showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:false,
+      else swal({title:'Restore '+esc(name)+'?', type:'info', html:true, customClass:'sb-pickw', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:false,
         text:body+'<br><br>It is created at <b>'+esc(p)+'</b>.'}, function(ok){
           if (ok) post({cmd:'restorevol', rel:x.rel, snap:$('#sb-opt').val()}, done);
         });
+      pickerWire(x.snaps);
     };
     $(document).on('click', '.sb-recv-restore', function(){ restoreReceived($(this).closest('tr').attr('data-path')); });
     var mark = function(){
@@ -243,7 +301,10 @@ $(function(){
             opts.splice(i < 0 ? opts.length : i, 0, {text:text, icon:icon, action:function(e){ e.preventDefault(); fn(p); }});
           };
           var live = inHist(p) && !/\/\.(zfs|snapshots)(\/|$)/.test(p), k = r.marks[p];
-          if (live) add('Restore', 'fa-undo', versions);
+          // A whole live subvolume/dataset has no versions of its own to pick
+          // from: it goes back with Roll back or the Snapshot Manager.
+          var whole = k == 'dataset' || k == 'subvolume' || (r.rels && p in r.rels);
+          if (live && !whole) add('Restore', 'fa-undo', versions);
           if (live && row.attr('type') == 'f') add((p in shown) ? 'Hide history' : 'History', 'fa-clock-o', toggleHistory);
           if (k == 'dataset' || k == 'subvolume') add('View snapshots', 'fa-camera', snapshots);
           if ((k == 'dataset' || k == 'subvolume') && r.rels && p in r.rels) {
@@ -253,7 +314,8 @@ $(function(){
             // newer than the snapshot it was made from (btrfs).
             var sl = r.destructive && r.snaps[p] ? r.snaps[p] : [], ai = sl.map(function(x){ return x.name; }).indexOf((r.at || {})[p]);
             if (ai >= 0 && ai < sl.length - 1) add('Fast forward', 'fa-fast-forward', function(q){ rollback(q, sl.slice(ai + 1), true); });
-            if (sl.length && r.rels[p] !== '') add('Roll back', 'fa-backward', function(q){ rollback(q, ai >= 0 ? sl.slice(0, ai + 1) : sl, false); });
+            var aw = r.destructive ? (r.away || {})[p] || [] : [];
+            if ((sl.length || aw.length) && r.rels[p] !== '') add('Roll back', 'fa-backward', function(q){ rollback(q, ai >= 0 ? sl.slice(0, ai + 1) : sl, false); });
           }
           if (r.received && r.received[p]) add('Restore', 'fa-undo', restoreReceived);
           // A pool or drive's own folder (Unassigned Devices too) opens the
@@ -301,18 +363,22 @@ $(function(){
     // (Destructive mode; the same action as on the pool tab).
     var rollback = function(p, list, fwd){
       var name = p.split('/').pop(), word = fwd ? 'Fast forward' : 'Roll back';
-      var pick = '<select id="sb-opt"'+selStyle+'>'+list.slice().reverse().map(function(x){ return '<option value="'+esc(x.name)+'">'+esc(x.name)+' ('+esc(stamp(x.created))+')</option>'; }).join('')+'</select>';
+      // Rolling back can also use copies replicated to another pool (btrfs).
+      var all = list.map(function(x){ return {key:x.name, name:x.name, pool:pool, created:x.created}; }).concat(fwd ? [] : (r.away || {})[p] || []);
+      var pick = picker(all);
       var text = (fwd ? 'Everything in <b>'+esc(name)+'</b> moves forward to the snapshot below. Changes made in it since <b>'+esc(r.at[p])+'</b> are lost.'
-        : 'Everything in <b>'+esc(name)+'</b> goes back to the snapshot below. Changes made since then are lost.')+'<br><br>Snapshot: '+pick+
-        (r.fs == 'zfs' ? '<br><br>zfs also deletes every snapshot newer than the one you pick.' : '<br><br>Its snapshots are kept.')+
+        : 'Everything in <b>'+esc(name)+'</b> goes back to the snapshot below. Changes made since then are lost.')+'<br><br>'+pick+
+        (r.fs == 'zfs' ? 'zfs also deletes every snapshot newer than the one you pick.' : 'Its snapshots are kept.')+
         '<br><br>Stop Docker containers and VMs that use it first.<br><br><b>This cannot be undone.</b>';
       setTimeout(function(){
-        swal({title:word+' '+esc(name)+'?', type:'warning', html:true, showCancelButton:true, confirmButtonText:word, closeOnConfirm:true, text:text}, function(ok){
+        swal({title:word+' '+esc(name)+'?', type:'warning', html:true, customClass:'sb-pickw', showCancelButton:true, confirmButtonText:word, closeOnConfirm:true, text:text}, function(ok){
           if (!ok) return;
           post({cmd:'rollback', rel:r.rels[p], snap:$('#sb-opt').val()}, function(res){
+            if (res.task) { openPlugin(res.task, word+' '+name, '', 'sbReloadPage'); return; }
             setTimeout(function(){ swal({title:fwd ? 'Fast-forwarded' : 'Rolled back', text:res.msg, type:'success'}, function(){ location.reload(); }); }, 150);
           });
         });
+        pickerWire(all);
       }, 100);
     };
     var selStyle = ' style="display:inline-block;width:auto;min-width:240px;margin-top:8px"';
@@ -326,7 +392,7 @@ $(function(){
         var d = new Date(), z = function(n){ return ('0'+n).slice(-2); };
         // Its own name box: a swal input dialog would style the checkboxes
         // under it as text boxes.
-        var ph = 'manual_'+d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'_'+z(d.getHours())+'-'+z(d.getMinutes())+'-'+z(d.getSeconds());
+        var ph = 'manual_'+d.getFullYear()+z(d.getMonth()+1)+z(d.getDate())+'-'+z(d.getHours())+z(d.getMinutes())+z(d.getSeconds());
         swal({title:'Snapshot '+esc(name), html:true, showCancelButton:true, confirmButtonText:'Snapshot', closeOnConfirm:false, showLoaderOnConfirm:true,
           text:'<b>Each snapshot is kept until you prune it.</b><br><br>Name<input type="text" id="sb-name" class="swal-input-show sb-name" placeholder="'+ph+'">'+opts}, function(ok){
           if (!ok) return;
@@ -344,11 +410,12 @@ $(function(){
     // Replicate to another pool of the same kind, as an Unraid task.
     var replicate = function(p){
       var rel = r.rels[p];
-      var pick = '<select id="sb-target"'+selStyle+'>' + r.targets.map(function(t){ return '<option>'+esc(t)+'</option>'; }).join('') + '</select>';
-      var where = r.fs == 'zfs' ? 'to <b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : 'to <b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'/</b>';
+      var pick = '<select id="sb-target"'+selStyle+'>' + r.targets.map(function(t){ return '<option value="'+esc(t)+'">/mnt/'+esc(t)+'/</option>'; }).join('') + '</select>';
+      // Three lines: what it does, where it goes, then the follow-ups.
+      var where = r.fs == 'zfs' ? '<b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : '<b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'</b>';
       setTimeout(function(){
         swal({title:'Replicate '+esc(rel), type:'info', html:true, showCancelButton:true, confirmButtonText:'Replicate', closeOnConfirm:true,
-          text:'Takes a new snapshot and sends it '+where+'. Later runs only send changes.<br><br>Target pool: '+pick}, function(ok){
+          text:'Takes a new snapshot and sends it to:<br>'+where+'<br>Later replications only send changes.<br><br>Target pool: '+pick}, function(ok){
           if (!ok) return;
           var target = $('#sb-target').val();
           post({cmd:'replicate', rel:rel, target:target}, function(res){ openPlugin(res.task, 'Replicate '+rel+' to '+target, '', 'loadList'); refresh(); });
