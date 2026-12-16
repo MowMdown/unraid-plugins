@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.16a">
-<!ENTITY md5       "fd038ea35c28beff81a7831cc5ed9ee8">
+<!ENTITY version   "2026.12.16b">
+<!ENTITY md5       "de2739e38c953a932af56ab67f28fa9b">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,11 @@
 
 <CHANGES>
 ###&version;
+- Roll back and Restore always show Source, listing every other pool's snapshots of the subvolume, also ones this pool has
+- Picking another pool's copy of a snapshot this pool also has receives it whole, as &lt;name&gt;_&lt;pool&gt;
+- btrfs copies are found by subvolume name and received snapshots, with no tag file
+
+###2026.12.16a
 - Restore, History and Roll back also offer the copies replicated to
 - A subvolume or dataset deleted here, with copies left on another pool,
 - Roll back and Restore pick a snapshot by Source, Date, then name. Dates
