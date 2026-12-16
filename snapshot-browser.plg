@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.16b">
-<!ENTITY md5       "de2739e38c953a932af56ab67f28fa9b">
+<!ENTITY version   "2026.12.16c">
+<!ENTITY md5       "e1dbc36d73959a631a115348b66cfc6b">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,13 @@
 
 <CHANGES>
 ###&version;
+- Quiet option on retention policies and replication schedules: scheduled runs skip a pool while its hard drives are spun down, and catch up once awake
+- Snapshots are grouped by day, each day expands on its own
+- New Interval column (Hourly, Daily...) and Replication column next to Name
+- Replication base shown as a blue name with a link icon
+- Pool rows count every snapshot on the pool
+
+###2026.12.16b
 - Roll back and Restore always show Source, listing every other pool's snapshots of the subvolume, also ones this pool has
 - Picking another pool's copy of a snapshot this pool also has receives it whole, as &lt;name&gt;_&lt;pool&gt;
 - btrfs copies are found by subvolume name and received snapshots, with no tag file
