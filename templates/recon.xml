@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>ReCON</Name>
+  <Repository>ghcr.io/mowmdown/recon:latest</Repository>
+  <Registry>https://github.com/mowmdown/recon/pkgs/container/recon</Registry>
+  <Network>bridge</Network>
+  <Privileged>false</Privileged>
+  <Shell>sh</Shell>
+  <Support>https://github.com/mowmdown/recon/issues</Support>
+  <Project>https://github.com/mowmdown/recon</Project>
+  <Overview>Web admin panel for DayZ servers, built on BattlEye RCON: live player list and history, Steam profiles, RCON console, bans, automated flows (restarts, messages, chat replies), in-game chat commands and, with recon-mod, a live map. One container per DayZ server. The Live Map's terrain is not included: generate the map's tiles yourself and put them in a folder named after the world in the data folder, e.g. chernarusplus/ (see the ReCON README).</Overview>
+  <Category>GameServers: Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/templates/recon.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/mowmdown/recon/main/internal/web/assets/icons/dayz-rcon-app-icon-256.png</Icon>
+  <Config Name="Web UI port" Target="8080" Default="8080" Mode="tcp" Description="ReCON's web page." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/recon" Mode="rw" Description="Databases, settings and a folder per map. Use one folder per DayZ server." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/recon</Config>
+  <Config Name="Steam tables" Target="/data/steamtables" Default="" Mode="ro" Description="Optional: a folder of steam2guid tables (steam2guid-*.bin) shared by all your ReCON containers. Leave empty to use the data folder's steamtables/." Type="Path" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="RCON host" Target="RCON_HOST" Default="" Mode="" Description="IP or hostname of the DayZ server." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="RCON port" Target="RCON_PORT" Default="2306" Mode="" Description="BattlEye RCON UDP port (RConPort in BEServer_x64.cfg)." Type="Variable" Display="always" Required="true" Mask="false">2306</Config>
+  <Config Name="RCON password" Target="RCON_PASSWORD" Default="" Mode="" Description="BattlEye RCON password. Can also be set in Settings on the Players page." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Steam API key" Target="STEAM_API_KEY" Default="" Mode="" Description="Optional: turns on the full Steam Profile tab. Free at steamcommunity.com/dev/apikey." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="MaxMind account ID" Target="MAXMIND_ACCOUNT_ID" Default="" Mode="" Description="Optional, with the license key: country flags next to IPs. Free MaxMind GeoLite2 account." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="MaxMind license key" Target="MAXMIND_LICENSE_KEY" Default="" Mode="" Description="Optional: MaxMind license key for the GeoLite2-City database." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Steam search mode" Target="STEAM_SEARCH_MODE" Default="manual|auto" Mode="" Description="manual: search SteamIDs when you press Search Steam ID. auto: by itself after players join." Type="Variable" Display="advanced" Required="false" Mask="false">manual</Config>
+  <Config Name="Steam search cores" Target="STEAM_SEARCH_CORES" Default="1" Mode="" Description="CPU cores a SteamID search may use." Type="Variable" Display="advanced" Required="false" Mask="false">1</Config>
+  <Config Name="Steam search priority" Target="STEAM_SEARCH_PRIORITY" Default="medium|low|high" Mode="" Description="How much of each core it uses: low 33%, medium 66%, high 99%." Type="Variable" Display="advanced" Required="false" Mask="false">medium</Config>
+  <Config Name="Query port" Target="QUERY_PORT" Default="27016" Mode="" Description="The server's Steam query port (steamQueryPort in serverDZ.cfg), for the Server Info page." Type="Variable" Display="advanced" Required="false" Mask="false">27016</Config>
+  <Config Name="World Time" Target="SERVER_TIME" Default="SystemTime" Mode="" Description="The game world's start time: serverTime from serverDZ.cfg (YYYY/MM/DD/HH/MM or SystemTime). Used for in-game sunrise and sunset." Type="Variable" Display="advanced" Required="false" Mask="false">SystemTime</Config>
+  <Config Name="Map latitude" Target="SERVER_LATITUDE" Default="" Mode="" Description="Optional: the map's latitude for sunrise and sunset, on maps ReCON doesn't know." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+</Container>

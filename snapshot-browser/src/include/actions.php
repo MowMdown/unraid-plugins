@@ -158,7 +158,7 @@ if (in_array($cmd, ['versions', 'download', 'restore'])) {
     if ($si['type'] != 'f' || is_link($src)) fail('Only files can be downloaded');
     header('Content-Type: application/octet-stream');
     header('Content-Length: '.filesize($src));
-    header('Content-Disposition: attachment; filename="'.str_replace('"', '', basename($live)).'"');
+    header('Content-Disposition: attachment; filename="'.str_replace(['"', "\r", "\n"], '', basename($live)).'"');
     readfile($src);
     exit;
   }
@@ -484,7 +484,9 @@ case 'rollback':
   if ($rel === '') fail('The top level of a btrfs pool cannot be rolled back');
   // Newer than the snapshot it was made from: a fast forward.
   $at = $items[$rel]['at'] ?? null;
-  $done = $at !== null && array_search($snap, $names, true) > array_search($at, $names, true) ? 'Fast-forwarded' : 'Rolled back';
+  // (false, when one is not in the list, would compare as 0.)
+  $to = array_search($snap, $names, true); $from = $at === null ? false : array_search($at, $names, true);
+  $done = $to !== false && $from !== false && $to > $from ? 'Fast-forwarded' : 'Rolled back';
   $nested = array_values(array_filter(array_map('strval', array_keys($items)), fn($k) => strpos($k, "$rel/") === 0 && empty($items[$k]['orphan'])));
   if ($nested) fail("$label has nested subvolumes (".implode(', ', $nested)."): a rollback would lose them. Move them out first.");
   if ($aw) {

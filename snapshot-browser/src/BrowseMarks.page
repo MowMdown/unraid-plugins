@@ -6,7 +6,7 @@ Link="nav-user"
 pre#swaltext{white-space:pre-wrap;word-break:break-all}
 tr.sb-hist td{opacity:.5;font-style:italic;white-space:nowrap}
 /* Popups with the snapshot picker: wide enough for long snapshot names. */
-.sweet-alert.sb-pickw{width:min(640px,95vw)!important;left:50%!important;margin-left:calc(-1*min(320px,47.5vw))!important;padding:17px 24px!important}
+.sweet-alert.sb-pickw{width:min(640px,95vw)!important;max-width:95vw!important;left:50%!important;top:50%!important;margin:0!important;transform:translate(-50%,-50%);padding:17px 24px!important}
 .sweet-alert table.sb-pick{margin:0 auto 12px;width:100%}
 .sweet-alert table.sb-pick td{padding:2px 4px;text-align:left;border:0}
 .sweet-alert table.sb-pick td:first-child{width:1%;white-space:nowrap;text-align:right}
@@ -55,8 +55,19 @@ $(function(){
     if (!args.pool) delete args.pool;
     // Delayed so a closing popup doesn't swallow the error popup.
     var oops = function(text){ setTimeout(function(){ swal({title:'Error', text:text, type:'error'}); }, 150); };
+    // Unraid's loading logo while it takes over half a second (sleeping
+    // disks spinning up), so the page doesn't look stuck.
+    spin(true);
     $.post(url, args, function(r){ if (r && r.error) oops(r.error); else done(r); }, 'json')
-      .fail(function(x){ oops(x.responseText || 'Request failed'); });
+      .fail(function(x){ oops(x.responseText || 'Request failed'); }).always(function(){ spin(false); });
+  }
+  // Hides it only if we showed it: Unraid's list redraw uses it too.
+  var spinN = 0, spinT = null, spinMine = false;
+  function spin(on){
+    spinN = Math.max(0, spinN + (on ? 1 : -1));
+    clearTimeout(spinT);
+    if (spinN) spinT = setTimeout(function(){ var s = $('div.spinner.fixed'); if (!s.is(':visible')) { s.show(); spinMine = true; } }, 500);
+    else if (spinMine) { $('div.spinner.fixed').hide(); spinMine = false; }
   }
   // Snapshot picker for Roll back and Restore: Source (this pool, or one
   // its snapshots were replicated to), Date, then the snapshot, so a long
@@ -100,7 +111,35 @@ $(function(){
     $('#sb-day').off('change').on('change', function(){ fill(true); });
     fill(false);
   }
+  // After an action. Reloads the page until the marks are in; then it
+  // redraws the list in place (set below).
   window.sbReloadPage = function(){ location.reload(); };
+  // Run an action as an Unraid task and redraw the list the moment it
+  // finishes. Unraid's own callback (func) waits until Dismiss is pressed,
+  // so we watch its task list instead. Older Unraid without a task list:
+  // fall back to that callback.
+  var sbTask = function(cmd, title, func){
+    if (!Array.isArray(window.taskList)) { openPlugin(cmd, title, '', func); return; }
+    var before = {};
+    taskList.forEach(function(t){ before[t.id] = 1; });
+    openPlugin(cmd, title, '', '');
+    // Ours is the new task with this command (its arguments make it unique;
+    // Unraid may add its own after them), else the new one with this title.
+    var cmdOf = function(t){ var c = String(t.cmd || ''); try { c = decodeURIComponent(c); } catch (e) {} return c; };
+    var find = function(){
+      var fresh = taskList.filter(function(t){ return !before[t.id]; });
+      return fresh.filter(function(t){ return cmdOf(t).indexOf(cmd) === 0; })[0] || fresh.filter(function(t){ return t.title == title; })[0];
+    };
+    var done = function(){ clearInterval(iv); if (typeof window[func] == 'function') window[func](); };
+    var seen = false, n = 0, iv = setInterval(function(){
+      var t = find();
+      if (t) { seen = true; if (t.status == 'done' || t.status == 'error') done(); }
+      // Gone from the list once seen: dismissed (it had finished).
+      else if (seen) done();
+      // Stop: never showed up within 30 s, or still running after an hour.
+      if (++n > (seen ? 3600 : 30)) clearInterval(iv);
+    }, 1000);
+  };
 
   function versions(path){
     post({cmd:'versions', path:path}, function(r){
@@ -149,11 +188,10 @@ $(function(){
       : 'Puts <b>'+name+'</b> back as it was in <b>'+esc(sname)+'</b>, replacing what is there now.';
     setTimeout(function(){
       swal({title:a == 'copy' ? 'Restore a copy?' : 'Replace current?', text:text, type:a == 'copy' ? 'info' : 'warning', html:true,
-        showCancelButton:true, confirmButtonText:a == 'copy' ? 'Restore' : 'Replace', closeOnConfirm:false, showLoaderOnConfirm:true}, function(){
+        showCancelButton:true, confirmButtonText:a == 'copy' ? 'Restore' : 'Replace', closeOnConfirm:true}, function(){
         // The server checks it, then the work runs as an Unraid task.
         post({cmd:'restore', path:path, snap:snap, mode:a}, function(r){
-          swal.close();
-          openPlugin(r.task, 'Restore '+path.split('/').pop()+' from '+sname, '', window.sbRestored ? 'sbRestored' : 'loadList');
+          sbTask(r.task, 'Restore '+path.split('/').pop()+' from '+sname, 'sbReloadPage');
         });
       });
     }, 100);
@@ -182,12 +220,27 @@ $(function(){
     var inHist = function(p){ return r.snapped.some(function(h){ return p.indexOf(h + '/') === 0; }); };
     // History: deleted entries still in a snapshot, as gray italic rows at the bottom.
     var hist = null, gone = false, here = dir.replace(/\/+$/, '');
-    if (r.snapped.some(function(h){ return here == h || here.indexOf(h + '/') === 0; }))
-      post({cmd:'history', path:here}, function(g){ hist = g.entries; gone = g.gone; mark(); });
-    // After a restore: fetch history again, then reload the list.
-    window.sbRestored = function(){
-      post({cmd:'history', path:here}, function(g){ hist = g.entries; goneRows = null; $('tbody.sb-hist,tr.sb-gone').remove(); if (typeof loadList == 'function') loadList(); else mark(); });
+    // Fetch history (again), dropping our rows: mark() puts them back.
+    var reHist = function(){
+      if (!r.snapped.some(function(h){ return here == h || here.indexOf(h + '/') === 0; })) return;
+      post({cmd:'history', path:here}, function(g){ hist = g.entries; gone = g.gone; goneRows = null; $('tbody.sb-hist,tr.sb-gone').remove(); mark(); });
     };
+    reHist();
+    // After an action: fetch marks again, then Unraid redraws the list in
+    // place (its loadList, wrapped below, fetches history too). No F5.
+    window.sbReloadPage = function(){
+      $.post(url, {cmd:'marks', path:dir, csrf_token:csrf_token}, function(r2){
+        if (r2 && r2.marks) $.extend(r, r2);
+        if (typeof window.loadList == 'function') window.loadList(); else reHist();
+      }, 'json');
+    };
+    // Unraid's own file actions (delete, move, rename) redraw through
+    // loadList: fetch history with each redraw, so a deleted file shows up
+    // as a history row right away.
+    if (typeof window.loadList == 'function') {
+      var unraidLoad = window.loadList;
+      window.loadList = function(){ var x = unraidLoad.apply(this, arguments); reHist(); return x; };
+    }
     // place puts a row we add among the list's rows in name order: a folder
     // among the folders, a file among the files (Unraid lists folders
     // first). Run on every redraw: sorting the list moves rows around.
@@ -259,15 +312,15 @@ $(function(){
       var x = r.received[p], zfs = r.fs == 'zfs', name = p.split('/').pop();
       var body = 'Makes a writable '+(zfs ? 'dataset' : 'subvolume')+' on this pool from the snapshot below. '+(x.gone ? '' : 'The received snapshots stay as they are, so replication into them keeps working.')+'<br><br>'+picker(x.snaps);
       var done = function(res){
-        if (res.task) { swal.close(); openPlugin(res.task, 'Restore '+name, '', 'sbReloadPage'); return; }
-        swal({title:'Restored', text:res.msg || '', type:'success'}, function(){ location.reload(); });
+        if (res.task) { sbTask(res.task, 'Restore '+name, 'sbReloadPage'); return; }
+        swal({title:'Restored', text:res.msg || '', type:'success'}, window.sbReloadPage);
       };
-      if (zfs) swal({title:'Restore '+esc(name), type:'input', html:true, customClass:'sb-pickw', inputValue:x.rel+'_restored', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:false,
+      if (zfs) swal({title:'Restore '+esc(name), type:'input', html:true, customClass:'sb-pickw', inputValue:x.rel+'_restored', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:true,
         text:body+'<br><br>New dataset name, relative to the pool (a zfs clone: that snapshot cannot be pruned while the clone exists, until you run <b>zfs promote</b> on it):'}, function(v){
           if (v === false) return;
           post({cmd:'restorevol', rel:x.rel, snap:$('#sb-opt').val(), name:$.trim(v)}, done);
         });
-      else swal({title:'Restore '+esc(name)+'?', type:'info', html:true, customClass:'sb-pickw', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:false,
+      else swal({title:'Restore '+esc(name)+'?', type:'info', html:true, customClass:'sb-pickw', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:true,
         text:body+'<br><br>It is created at <b>'+esc(p)+'</b>.'}, function(ok){
           if (ok) post({cmd:'restorevol', rel:x.rel, snap:$('#sb-opt').val()}, done);
         });
@@ -357,10 +410,6 @@ $(function(){
       shown[p] = null;
       post({cmd:'versions', path:p}, function(v){ if (!(p in shown)) return; shown[p] = v; placeShown(); });
     };
-    // Fetch the marks again (after a new snapshot), keeping this r.
-    var refresh = function(){
-      $.post(url, {cmd:'marks', path:dir, csrf_token:csrf_token}, function(r2){ if (r2 && r2.marks) $.extend(r, r2); }, 'json');
-    };
     var kindOf = function(){ return r.fs == 'zfs' ? 'dataset' : 'subvolume'; };
     // Roll back or fast forward the whole subvolume/dataset to a snapshot
     // (Destructive mode; the same action as on the pool tab).
@@ -377,8 +426,8 @@ $(function(){
         swal({title:word+' '+esc(name)+'?', type:'warning', html:true, customClass:'sb-pickw', showCancelButton:true, confirmButtonText:word, closeOnConfirm:true, text:text}, function(ok){
           if (!ok) return;
           post({cmd:'rollback', rel:r.rels[p], snap:$('#sb-opt').val()}, function(res){
-            if (res.task) { openPlugin(res.task, word+' '+name, '', 'sbReloadPage'); return; }
-            setTimeout(function(){ swal({title:fwd ? 'Fast-forwarded' : 'Rolled back', text:res.msg, type:'success'}, function(){ location.reload(); }); }, 150);
+            if (res.task) { sbTask(res.task, word+' '+name, 'sbReloadPage'); return; }
+            setTimeout(function(){ swal({title:fwd ? 'Fast-forwarded' : 'Rolled back', text:res.msg, type:'success'}, window.sbReloadPage); }, 150);
           });
         });
         pickerWire(all);
@@ -396,12 +445,12 @@ $(function(){
         // Its own name box: a swal input dialog would style the checkboxes
         // under it as text boxes.
         var ph = 'manual_'+d.getFullYear()+z(d.getMonth()+1)+z(d.getDate())+'-'+z(d.getHours())+z(d.getMinutes())+z(d.getSeconds());
-        swal({title:'Snapshot '+esc(name), html:true, showCancelButton:true, confirmButtonText:'Snapshot', closeOnConfirm:false, showLoaderOnConfirm:true,
+        swal({title:'Snapshot '+esc(name), html:true, showCancelButton:true, confirmButtonText:'Snapshot', closeOnConfirm:true,
           text:'<b>Each snapshot is kept until you prune it.</b><br><br>Name<input type="text" id="sb-name" class="swal-input-show sb-name" placeholder="'+ph+'">'+opts}, function(ok){
           if (!ok) return;
           var nm = $.trim($('#sb-name').val() || ''), kids = $('#sb-kids').prop('checked') ? 1 : '', ro = $('#sb-ro').prop('checked') ? 1 : '';
           post({cmd:'snapshot', rel:rel, name:nm, recursive:kids, readonly:ro}, function(res){
-            refresh();
+            window.sbReloadPage();
             var bad = res.failed && res.failed.length;
             swal({title:bad ? 'Some did not go through' : 'Snapshot taken', type:bad ? 'warning' : 'success',
               text:(res.count ? res.count+' snapshot'+(res.count == 1 ? '' : 's')+' taken.' : '')+(bad ? '\n'+res.failed.join('\n') : '')});
@@ -421,7 +470,7 @@ $(function(){
           text:'Takes a new snapshot and sends it to:<br>'+where+'<br>Future replications only send the incremental changes.<br><br>Target pool: '+pick}, function(ok){
           if (!ok) return;
           var target = $('#sb-target').val();
-          post({cmd:'replicate', rel:rel, target:target}, function(res){ openPlugin(res.task, 'Replicate '+rel+' to '+target, '', 'loadList'); refresh(); });
+          post({cmd:'replicate', rel:rel, target:target}, function(res){ sbTask(res.task, 'Replicate '+rel+' to '+target, 'sbReloadPage'); });
         });
       }, 100);
     };

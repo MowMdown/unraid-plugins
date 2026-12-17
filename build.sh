@@ -32,7 +32,7 @@ prebuild() { :; }
 
 # Tags of earlier releases: the remote's when it can be reached, plus local ones.
 tags=$( { git ls-remote --tags --refs origin 2>/dev/null | sed 's|.*refs/tags/||'; git tag; } | sort -u)
-taken() { printf '%s\n' "$tags" | grep -qxF "$name-$1"; }
+taken() { grep -qxF "$name-$1" <<<"$tags"; }
 if [ -n "${VERSION:-}" ]; then
     version=$VERSION
 else
@@ -57,7 +57,7 @@ pkg="$root/$name-$version.tgz"
     prebuild
     echo "$version" > "$pkg_dir/VERSION"
     owner=(--owner=0 --group=0)
-    tar --version 2>/dev/null | grep -q GNU || owner=(--uid 0 --gid 0)
+    grep -q GNU <<<"$(tar --version 2>/dev/null)" || owner=(--uid 0 --gid 0)
     COPYFILE_DISABLE=1 tar "${owner[@]}" --exclude .DS_Store -czf "$pkg" -C "$pkg_dir" .
 )
 

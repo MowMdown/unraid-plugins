@@ -39,7 +39,7 @@ $sbPools = $sbMulti ? [] : [$name];
 .sweet-alert input.sb-name{display:block;width:100%;max-width:440px;margin:8px auto 4px}
 .sweet-alert .sb-snapopts label{display:block;margin:6px 0}
 /* Popups with the snapshot picker: wide enough for long snapshot names. */
-.sweet-alert.sb-pickw{width:min(640px,95vw)!important;left:50%!important;margin-left:calc(-1*min(320px,47.5vw))!important;padding:17px 24px!important}
+.sweet-alert.sb-pickw{width:min(640px,95vw)!important;max-width:95vw!important;left:50%!important;top:50%!important;margin:0!important;transform:translate(-50%,-50%);padding:17px 24px!important}
 .sweet-alert table.sb-pick{margin:0 auto 12px;width:100%}
 .sweet-alert table.sb-pick td{padding:2px 4px;text-align:left;border:0}
 .sweet-alert table.sb-pick td:first-child{width:1%;white-space:nowrap;text-align:right}
@@ -118,8 +118,6 @@ function interval(n){
   var m = /^autosnap_.+_([a-z]+)$/.exec(n);
   return m ? PERIOD[LONG[m[1]] || m[1]] || '' : '';
 }
-// Copies on other pools this pool doesn't also have (the count shown).
-function awayN(it){ return Object.keys(it.away || {}).filter(function(k){ return !it.away[k].dup; }).length; }
 // Snapshot picker for Restore: Source (this pool, or one its snapshots
 // were replicated to), Date, then the snapshot, so a long list narrows
 // down. Days come from when each snapshot was made, not its name.
@@ -229,12 +227,25 @@ function received(rel){
   Object.keys(data.items[rel].snaps).forEach(function(s){ (data.items[rel].snaps[s].peers || []).forEach(function(q){ p[q] = 1; }); });
   return Object.keys(p).map(function(q){ return q + '/' + rel; }).join(', ');
 }
+// Unraid's loading logo while a request takes over half a second (sleeping
+// disks spinning up), so the page doesn't look stuck. Shared by every tab.
+// Hides it only if we showed it: Unraid uses it too.
+window.sbSpin = window.sbSpin || (function(){
+  var n = 0, t = null, mine = false;
+  return function(on){
+    n = Math.max(0, n + (on ? 1 : -1));
+    clearTimeout(t);
+    if (n) t = setTimeout(function(){ var s = $('div.spinner.fixed'); if (!s.is(':visible')) { s.show(); mine = true; } }, 500);
+    else if (mine) { $('div.spinner.fixed').hide(); mine = false; }
+  };
+})();
 function post(args, done){
   args.pool = pool; args.csrf_token = csrf_token;
+  sbSpin(true);
   $.post(url, args, function(r){
     if (r && r.error) { oops(r.error); return; }
     if (done) done(r);
-  }, 'json').fail(function(x){ oops(x.responseText || 'Request failed'); });
+  }, 'json').fail(function(x){ oops(x.responseText || 'Request failed'); }).always(function(){ sbSpin(false); });
 }
 
 function load(){ post({cmd:'list'}, function(r){ data = r; destr(!!r.destructive); render(); }); }
@@ -301,7 +312,7 @@ function render(){
     var from = ghost ? received(rel) : '';
     var check = it.store ? '<td class="sb-cb"></td>' : ghost ? cb('sb-grp', rel, allSel(rel), 'Select all its snapshots') : cb('sb-vol', rel, vsel[rel]);
     rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(root ? note() : '')+'</td><td class="sb-repl">'+(from ? '<span class="sb-dir">\u2190 '+esc(from)+'</span>' : '')+'</td><td></td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : sub)+
-      '</td><td>'+used(it.used)+'</td><td>'+(root ? total() : snaps.length)+(awayN(it) ? ' <small title="Copies replicated to other pools, to restore from">+'+awayN(it)+'</small>' : '')+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
+      '</td><td>'+used(it.used)+'</td><td>'+(root ? total() : snaps.length)+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){
       var key = 'snaps:'+r, cnt = Object.keys(data.items[r].snaps).length;
