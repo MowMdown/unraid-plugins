@@ -10,6 +10,8 @@ if (!isset($sbMulti)) {
 $sbPools = $sbMulti ? [] : [$name];
 ?>
 <style>
+/* Unraid task window: wrap long lines (paths) instead of scrolling sideways. */
+pre#swaltext{white-space:pre-wrap;word-break:break-all}
 /* Actions are icons, named on hover, so they fit on one line. */
 .sb-table td.sb-act{white-space:nowrap;overflow:visible}
 .sb-table td.sb-act a{margin-right:14px;cursor:pointer;font-size:1.25em;text-decoration:none}

@@ -1,5 +1,6 @@
 Menu="Buttons:199"
 Link="nav-user"
+Cond="substr(strtok($_SERVER['REQUEST_URI'], '?'), -7) == '/Browse'"
 ---
 <style>
 /* Unraid task window: wrap long lines (paths) instead of scrolling sideways. */
@@ -30,14 +31,13 @@ tr.sb-ghost td{font-style:italic}
 .sb-vtable a{cursor:pointer;margin-right:10px;white-space:nowrap}
 </style>
 <script>
-// File browser additions:
+// File browser additions (the Cond above loads this page only on Browse):
 // - icons for zfs datasets, btrfs subvolumes and snapshots
 // - Action menu: Restore (versions popup), History (files: versions as rows
 //   under the file), View snapshots, Take snapshot and Replicate
 //   (datasets/subvolumes)
 // - deleted files and folders still in a snapshot as gray history rows
 $(function(){
-  if (!/\/Browse$/.test(location.pathname)) return;
   var dir = new URLSearchParams(location.search).get('dir') || '';
   if (!/^\/mnt\//.test(dir) || /^\/mnt\/user0?(\/|$)/.test(dir)) return;
   var pool = '', url = '/plugins/snapshot-browser/include/actions.php';
