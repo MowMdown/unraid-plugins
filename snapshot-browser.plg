@@ -12,13 +12,9 @@
 
 <CHANGES>
 ###&version;
-- Drop the .snapshots share settings: Unraid makes no share for a dot-folder
-
-###2026.12.17
 - Received subvolumes restore with a download icon; the circle is only for deleted items
 - Restore list: Pool column, labels beside the Source and Date pickers
 - Replace current for every file version, in red; Roll back and Fast forward menu icons red
-- Install writes .snapshots share settings (no secondary, no export) so mover leaves it alone
 
 ###2026.12.16c
 - Quiet option on retention policies and replication schedules: scheduled runs skip a pool while its hard drives are spun down, and catch up once awake
