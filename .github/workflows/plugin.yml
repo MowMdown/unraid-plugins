@@ -45,7 +45,7 @@ jobs:
       group: release    # one release at a time: every plugin's release pushes to main
       cancel-in-progress: false
     env:
-      TZ: UTC           # the date in the version is taken in this time zone
+      TZ: America/New_York   # the date in the version is taken in this time zone
       GH_TOKEN: ${{ github.token }}
       PLUGIN: ${{ inputs.plugin }}
     steps:
