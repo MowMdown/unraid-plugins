@@ -108,7 +108,7 @@ if ($cmd == 'history') {
   $entries = [];
   foreach (array_slice(snapkeys($items, $crel, $fs), 0, 50) as $s) {
     $sd = snappath($items, $crel, $s, $inner);
-    if ($sd === null || !is_dir($sd)) continue;
+    if ($sd === null || is_link($sd) || !is_dir($sd)) continue;
     foreach (scandir($sd) ?: [] as $e) {
       if ($e == '.' || $e == '..' || isset($seen[$e])) continue;
       $seen[$e] = 1;
@@ -199,10 +199,14 @@ if (in_array($cmd, ['versions', 'download', 'restore'])) {
     // Make the folder match the snapshot exactly.
     must(['rsync', '-aHAX', '--delete', '--info=progress2', '--no-inc-recursive', "$src/", "$live/"], true);
   } else {
-    // Copy beside it, then swap in one step.
-    $tmp = dirname($live).'/.'.basename($live).'.restoring';
-    must(['cp', '-a', '--reflink=auto', $src, $tmp], true);
-    if (!@rename($tmp, $live)) { @unlink($tmp); fail('Replace failed'); }
+    // Copy beside it, then swap in one step. The copy goes into a new private
+    // folder, so nothing already in the share can stand in for it.
+    $dir = dirname($live).'/.restoring-'.bin2hex(random_bytes(8));
+    if (!@mkdir($dir, 0700)) fail('Cannot create a folder for the restored copy');
+    $tmp = "$dir/file";
+    register_shutdown_function(function() use ($dir, $tmp) { @unlink($tmp); @rmdir($dir); });
+    must(['cp', '-a', '-T', '--reflink=auto', $src, $tmp], true);
+    if (!@rename($tmp, $live)) fail('Replace failed');
   }
   reply(['msg' => "Restored $live from $snap"]);
 }
