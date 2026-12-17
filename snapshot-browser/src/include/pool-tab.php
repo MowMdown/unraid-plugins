@@ -269,7 +269,7 @@ function render(){
     var ghost = !!it.recv, acts = [browse(it.mnt || (it.orphan ? data.store+'/'+rel : null))];
     // A received copy is only restored (or, zfs, deleted): snapshotting or
     // renaming it would break the next incremental receive.
-    if (ghost) acts.push('<a data-a="restorevol" title="Restore"><i class="fa fa-undo"></i></a>');
+    if (ghost) acts.push('<a data-a="restorevol" title="Restore"><i class="fa fa-download"></i></a>');
     if (!it.store && !ghost) acts.push('<a data-a="snapshot" title="Snapshot"><i class="fa fa-camera"></i></a>');
     if (root && data.quota == 'off') acts.push('<a data-a="quota" title="Turn on btrfs quotas to see sizes"><i class="fa fa-pie-chart"></i></a>');
     if (!root && !it.store && !ghost && data.targets.length) acts.push('<a data-a="replicate" title="Replicate"><i class="fa fa-clone"></i></a>');
