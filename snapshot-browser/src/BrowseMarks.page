@@ -111,7 +111,9 @@ $(function(){
     $('#sb-day').off('change').on('change', function(){ fill(true); });
     fill(false);
   }
-  window.sbReloadPage = function(){ if (window.sbRefresh) window.sbRefresh(); else location.reload(); };
+  // After an action. Reloads the page until the marks are in; then it
+  // redraws the list in place (set below).
+  window.sbReloadPage = function(){ location.reload(); };
   // Run an action as an Unraid task and redraw the list the moment it
   // finishes. Unraid's own callback (func) waits until Dismiss is pressed,
   // so we watch its task list instead. Older Unraid without a task list:
@@ -189,7 +191,7 @@ $(function(){
         showCancelButton:true, confirmButtonText:a == 'copy' ? 'Restore' : 'Replace', closeOnConfirm:true}, function(){
         // The server checks it, then the work runs as an Unraid task.
         post({cmd:'restore', path:path, snap:snap, mode:a}, function(r){
-          sbTask(r.task, 'Restore '+path.split('/').pop()+' from '+sname, window.sbRestored ? 'sbRestored' : 'loadList');
+          sbTask(r.task, 'Restore '+path.split('/').pop()+' from '+sname, 'sbReloadPage');
         });
       });
     }, 100);
@@ -226,7 +228,7 @@ $(function(){
     reHist();
     // After an action: fetch marks again, then Unraid redraws the list in
     // place (its loadList, wrapped below, fetches history too). No F5.
-    window.sbRefresh = window.sbRestored = function(){
+    window.sbReloadPage = function(){
       $.post(url, {cmd:'marks', path:dir, csrf_token:csrf_token}, function(r2){
         if (r2 && r2.marks) $.extend(r, r2);
         if (typeof window.loadList == 'function') window.loadList(); else reHist();
@@ -235,10 +237,9 @@ $(function(){
     // Unraid's own file actions (delete, move, rename) redraw through
     // loadList: fetch history with each redraw, so a deleted file shows up
     // as a history row right away.
-    if (typeof window.loadList == 'function' && !window.loadList.sbWrapped) {
+    if (typeof window.loadList == 'function') {
       var unraidLoad = window.loadList;
       window.loadList = function(){ var x = unraidLoad.apply(this, arguments); reHist(); return x; };
-      window.loadList.sbWrapped = true;
     }
     // place puts a row we add among the list's rows in name order: a folder
     // among the folders, a file among the files (Unraid lists folders
@@ -409,10 +410,6 @@ $(function(){
       shown[p] = null;
       post({cmd:'versions', path:p}, function(v){ if (!(p in shown)) return; shown[p] = v; placeShown(); });
     };
-    // Fetch the marks again (after a new snapshot), keeping this r.
-    var refresh = function(){
-      $.post(url, {cmd:'marks', path:dir, csrf_token:csrf_token}, function(r2){ if (r2 && r2.marks) $.extend(r, r2); }, 'json');
-    };
     var kindOf = function(){ return r.fs == 'zfs' ? 'dataset' : 'subvolume'; };
     // Roll back or fast forward the whole subvolume/dataset to a snapshot
     // (Destructive mode; the same action as on the pool tab).
@@ -453,7 +450,7 @@ $(function(){
           if (!ok) return;
           var nm = $.trim($('#sb-name').val() || ''), kids = $('#sb-kids').prop('checked') ? 1 : '', ro = $('#sb-ro').prop('checked') ? 1 : '';
           post({cmd:'snapshot', rel:rel, name:nm, recursive:kids, readonly:ro}, function(res){
-            refresh();
+            window.sbReloadPage();
             var bad = res.failed && res.failed.length;
             swal({title:bad ? 'Some did not go through' : 'Snapshot taken', type:bad ? 'warning' : 'success',
               text:(res.count ? res.count+' snapshot'+(res.count == 1 ? '' : 's')+' taken.' : '')+(bad ? '\n'+res.failed.join('\n') : '')});
