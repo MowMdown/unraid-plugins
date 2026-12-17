@@ -6,6 +6,7 @@ Markdown="false"
 <style>
 #sbs table.unraid{width:auto;min-width:0;margin:0 0 4px}
 #sbs table.unraid td{white-space:nowrap;vertical-align:middle;text-align:left}
+#sbs table.unraid>thead>tr>td,#sbs table.unraid>tbody>tr>td{padding-left:12px;padding-right:12px}
 #sbs table.unraid input[type=checkbox]{margin:0}
 #sbs input.n{width:5em;min-width:0;margin:0}
 #sbs input.pn{width:10em;min-width:0;margin:0}
@@ -19,6 +20,9 @@ Markdown="false"
 #sbs .sbs-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 0;margin:10px 0 0}
 #sbs .sbs-row input[type=button]{margin:0 8px 0 0}
 #sbs .sbs-row .sbs-lbl{min-width:9em;font-weight:bold}
+/* Add rows: a small table, headed like the ones above. */
+#sbs table.sbs-addt{margin:10px 0 0}
+#sbs table.sbs-addt select.sbs-pick,#sbs table.sbs-addt input[type=button]{margin:0}
 #sbs .sbs-sec{margin:0 0 28px}
 #sbs .off{opacity:.5}
 #sbs textarea#sbx-hide{width:100%;max-width:520px;height:6em;font-family:monospace;margin:4px 0}
@@ -30,37 +34,37 @@ Markdown="false"
 <blockquote class="inline_help">
 <p>One check runs every 15 minutes. For each schedule that is on, it takes the <b>autosnap_</b> snapshots that are due and deletes the oldest ones past the keep counts of its policy: <b>frequent</b> every 15 minutes, then <b>hourly</b>, <b>daily</b>, <b>weekly</b> (from Monday), <b>monthly</b> and <b>yearly</b>. A count of 0 takes none of that kind.</p>
 <p><b>Recursive</b> also covers every child dataset or subvolume, except copies received by replication, anything under Exclusions below, and children that have a schedule of their own.</p>
+<p><b>Quiet</b> skips a schedule while any hard drive of its pool is spun down, so it never wakes them; due snapshots are taken once it is awake again. <b>Run now</b> still runs.</p>
 <p>Only snapshots named <b>autosnap_…</b> are deleted here; replications are pruned by their own schedules below. The newest snapshot shared with another pool (the replication base) is always kept. Anything snapmgr also schedules is skipped.</p>
 </blockquote>
 <div class="sbs-sec">
-<table class="unraid" id="sbs-jobs"><thead><tr><td>On</td><td>Subvolume / dataset</td><td>Recursive</td><td>Policy</td><td>Keeps</td><td>Actions</td></tr></thead><tbody></tbody></table>
-<div class="sbs-row"><span class="sbs-lbl">Add schedule</span><select id="sbs-pool" class="sbs-pick" title="Pool or drive"></select><select id="sbs-rel" class="sbs-pick" title="Subvolume or dataset"></select><input type="button" id="sbs-add" value="Add"></div>
+<table class="unraid" id="sbs-jobs"><thead><tr><td>Enable</td><td>Subvolume / dataset</td><td>Recursive</td><td>Quiet</td><td>Policy</td><td>Keeps</td><td>Actions</td></tr></thead><tbody></tbody></table>
+<table class="unraid sbs-addt"><thead><tr><td>Pool</td><td>Subvolume / dataset</td><td></td></tr></thead><tbody><tr><td><select id="sbs-pool" class="sbs-pick" title="Pool or drive"></select></td><td><select id="sbs-rel" class="sbs-pick" title="Subvolume or dataset"></select></td><td><input type="button" id="sbs-add" value="Add schedule"></td></tr></tbody></table>
 <blockquote class="inline_help"><p>Pick a pool or drive, then the subvolume or dataset to snapshot. Ones that already have a schedule are not listed.</p></blockquote>
 <div class="sbs-row"><input type="button" class="sbs-save" data-sec="j" value="Apply" disabled><input type="button" class="sbs-undo" data-sec="j" value="Reset" disabled></div>
 </div>
 
-<div class="title"><span class="left"><i class="fa fa-history title"></i>Retention policies</span></div>
-<blockquote class="inline_help"><p>How many snapshots of each kind a schedule keeps. Rename or add your own; a policy in use cannot be removed.</p>
-<p><b>Quiet</b>: schedules using the policy skip a pool while any of its hard drives is spun down, so they never wake it; due snapshots are taken once it is awake again. <b>Run now</b> still runs.</p></blockquote>
-<div class="sbs-sec">
-<table class="unraid" id="sbs-pols"><thead><tr><td>Name</td><td>Frequent</td><td>Hourly</td><td>Daily</td><td>Weekly</td><td>Monthly</td><td>Yearly</td><td>Quiet</td><td></td></tr></thead><tbody></tbody></table>
-<div class="sbs-row"><input type="button" id="sbs-addpol" value="Add policy"></div>
-<div class="sbs-row"><input type="button" class="sbs-save" data-sec="p" value="Apply" disabled><input type="button" class="sbs-undo" data-sec="p" value="Reset" disabled></div>
-</div>
-
 <div class="title"><span class="left"><i class="fa fa-exchange title"></i>Scheduled replication</span></div>
 <blockquote class="inline_help">
-<p>Each row sends a subvolume or dataset to the same name on another pool or drive of the same kind (btrfs to btrfs, zfs to zfs), on its own schedule: <b>every 15 minutes</b>, <b>hourly</b>, <b>daily</b> or <b>weekly</b> (from Monday). The same 15-minute check starts a replication once its period has begun and nothing was replicated in it yet. Each send is incremental from the newest replication both ends share, so after the first full copy only the changes go across. A replication still running when the next check comes is left to finish; it is never started twice. With <b>Recursive</b>, every child is sent too, each on its own (not received copies or anything under Exclusions).</p>
-<p><b>Keep on source</b> and <b>Keep on target</b> are how many replications each end keeps after a successful send; older ones are deleted, oldest first. The two ends do different jobs, so they usually differ:</p>
-<p><b>On the source</b> (often a fast, small pool like cache) a replication is only needed as the starting point for the next incremental send: the newest one both ends share, plus one or two spares in case a send fails. Every replication kept there holds on to the data it saw, so a file deleted from cache keeps using space on cache until the last replication holding it is gone. Keep this low: 2 or 3.</p>
-<p><b>On the target</b> (often a bigger backup pool or drive) the replications are your history: the versions you would restore from. Keep as many as you want to be able to go back to, e.g. 14 dailies for two weeks, or 48 hourlies for two days.</p>
-<p>The newest replication both ends share (the replication base) is never deleted on either end, whatever the counts, so the next send can always be incremental. Only replications are deleted here, never autosnap_ or other snapshots. A target that is not mounted (an unplugged Unassigned Devices drive) is skipped and shown under Last run. Stopping the array stops a running replication within seconds and removes its unfinished copy.</p>
+<p>Each row sends a subvolume or dataset to the same name on another pool or drive of the same kind (btrfs to btrfs, zfs to zfs), on its own schedule: <b>every 15 minutes</b>, <b>hourly</b>, <b>daily</b> or <b>weekly</b> (from Monday). The same 15-minute check starts a replication once its period has begun and nothing was sent in it yet. It sends the source's new autosnap_ snapshots, oldest first, each as the changes since the one before; on the target each is named replicate_ with the same time and _h/_d/_w... marker. With no new autosnap it first takes one, marked with the replication's period. Manual snapshots are not sent: the next autosnap carries their changes. A replication still running when the next check comes is left to finish; it is never started twice. With <b>Recursive</b>, every child is sent too, each on its own (not received copies or anything under Exclusions).</p>
+<p>The source's snapshot schedule decides what the source keeps. Without one (a <i class="fa fa-exclamation-triangle"></i> by the source), the source keeps only the newest autosnap the target also has, so a mirrored target keeps just that one too.</p>
+<p><b>Prune policy</b> is what the target keeps. <b>Mirror source</b> keeps the copies of the autosnaps the source still has, so the target matches it. A retention policy keeps its own counts per period (e.g. 30 dailies, 12 monthlies), so the target can hold more history than the source.</p>
+<p>The newest snapshot both ends share (the replication base) is never deleted on either end, so the next send can always be incremental. Older replicate_ snapshots on the source, from before autosnaps were sent, are deleted once they are no longer the base. A target that is not mounted (an unplugged Unassigned Devices drive) is skipped and shown under Last run. Stopping the array stops a running replication within seconds and removes its unfinished copy.</p>
 <p><b>Quiet</b> skips a replication while any hard drive of its source or target is spun down, so it never wakes them; it runs once both are awake. <b>Run now</b> still runs.</p>
 </blockquote>
 <div class="sbs-sec">
-<table class="unraid" id="sbs-repls"><thead><tr><td>On</td><td>Source</td><td></td><td>Target</td><td>Recursive</td><td>Quiet</td><td>Every</td><td>Keep on source</td><td>Keep on target</td><td>Last run</td><td>Actions</td></tr></thead><tbody></tbody></table>
-<div class="sbs-row"><span class="sbs-lbl">Add replication</span><select id="sbr-pool" class="sbs-pick" title="Source pool or drive"></select><select id="sbr-rel" class="sbs-pick" title="Subvolume or dataset"></select><i class="fa fa-long-arrow-right" style="margin:0 8px 0 0"></i><select id="sbr-target" class="sbs-pick" title="Target pool or drive"></select><input type="button" id="sbr-add" value="Add"></div>
+<table class="unraid" id="sbs-repls"><thead><tr><td>Enable</td><td>Source</td><td></td><td>Target</td><td>Recursive</td><td>Quiet</td><td>Send interval</td><td>Prune policy</td><td>Last run</td><td>Actions</td></tr></thead><tbody></tbody></table>
+<table class="unraid sbs-addt"><thead><tr><td>Source pool</td><td>Subvolume / dataset</td><td></td><td>Target pool</td><td></td></tr></thead><tbody><tr><td><select id="sbr-pool" class="sbs-pick" title="Source pool or drive"></select></td><td><select id="sbr-rel" class="sbs-pick" title="Subvolume or dataset"></select></td><td><i class="fa fa-long-arrow-right"></i></td><td><select id="sbr-target" class="sbs-pick" title="Target pool or drive"></select></td><td><input type="button" id="sbr-add" value="Add replication"></td></tr></tbody></table>
 <div class="sbs-row"><input type="button" class="sbs-save" data-sec="r" value="Apply" disabled><input type="button" class="sbs-undo" data-sec="r" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-history title"></i>Retention policies</span></div>
+<blockquote class="inline_help"><p>How many snapshots of each kind a snapshot schedule keeps, or a replication keeps on its target (Prune policy). Rename or add your own; a policy in use cannot be removed.</p>
+</blockquote>
+<div class="sbs-sec">
+<table class="unraid" id="sbs-pols"><thead><tr><td>Name</td><td>Frequent</td><td>Hourly</td><td>Daily</td><td>Weekly</td><td>Monthly</td><td>Yearly</td><td></td></tr></thead><tbody></tbody></table>
+<div class="sbs-row"><input type="button" id="sbs-addpol" value="Add policy"></div>
+<div class="sbs-row"><input type="button" class="sbs-save" data-sec="p" value="Apply" disabled><input type="button" class="sbs-undo" data-sec="p" value="Reset" disabled></div>
 </div>
 <blockquote class="inline_help"><p>Each section has its own <b>Apply</b> and <b>Reset</b>: Apply saves only that section, Reset puts back what is saved for it.</p></blockquote>
 
@@ -110,11 +114,10 @@ $(function(){
     names.forEach(function(n){
       var used = jobs.some(function(j){ return j.policy == n; });
       $p.append('<tr><td><input type="text" class="pn" value="'+esc(n)+'" data-old="'+esc(n)+'"></td>'+counts(pols[n], n)+
-        '<td><input type="checkbox" class="pq" data-pol="'+esc(n)+'"'+(pols[n].quiet ? ' checked' : '')+' title="Skip a pool while its disks sleep"></td>'+
         '<td>'+(used ? '' : '<i class="fa fa-trash act delpol" data-pol="'+esc(n)+'" title="Remove policy"></i>')+'</td></tr>');
     });
     var $j = $('#sbs-jobs tbody').empty();
-    if (!jobs.length) $j.append('<tr><td colspan="6" class="sbs-empty">No schedules yet. Pick a subvolume or dataset below and add one.</td></tr>');
+    if (!jobs.length) $j.append('<tr><td colspan="7" class="sbs-empty">No schedules yet. Pick a subvolume or dataset below and add one.</td></tr>');
     jobs.forEach(function(j, i){
       var k = j.policy == 'custom' ? j.own : (pols[j.policy] || {});
       var clash = data.snapmgr.indexOf(j.pool+'\n'+j.rel) >= 0;
@@ -125,6 +128,7 @@ $(function(){
         '<td>'+esc(label(j))+(clash ? ' <span class="sb-warn" title="snapmgr also schedules this one, so this schedule is skipped until it is turned off in one of them"><i class="fa fa-exclamation-triangle"></i> also in snapmgr</span>' : '')+
           (gone ? ' <span class="sb-warn" title="Not mounted or no longer there"><i class="fa fa-exclamation-triangle"></i> not found</span>' : '')+'</td>'+
         '<td><input type="checkbox" class="rec"'+(j.recursive ? ' checked' : '')+' title="Also every child under it, except received copies and anything under Exclusions"></td>'+
+        '<td><input type="checkbox" class="quiet"'+(j.quiet ? ' checked' : '')+' title="Skip while the pool\'s disks sleep"></td>'+
         '<td><select class="pol">'+opts+'</select></td>'+
         '<td>'+(j.policy == 'custom' ? '<table class="sbs-own"><tr>'+PER.map(function(p){ return '<td>'+p+'</td>'; }).join('')+'</tr><tr>'+counts(j.own, '\n'+i)+'</tr></table>' : esc(keepText(k)))+'</td>'+
         '<td><i class="fa fa-eye act run" data-dry="1" title="Preview: what a run now would take and delete"></i>'+
@@ -151,9 +155,13 @@ $(function(){
     var hm = ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
     return (d.toDateString() == now.toDateString() ? 'today ' : d.toLocaleDateString()+' ')+hm;
   };
+  // A saved, enabled snapshot schedule covers r's source (as autorepl checks).
+  var covered = function(r){
+    return JSON.parse(saved.j || "[]").some(function(j){ return j.enabled && j.pool == r.pool && (j.rel == r.rel || (j.recursive && (j.rel === '' || r.rel.indexOf(j.rel+'/') === 0))); });
+  };
   var drawRepls = function(){
     var $b = $('#sbs-repls tbody').empty();
-    if (!repls.length) $b.append('<tr><td colspan="11" class="sbs-empty">No scheduled replications yet. Pick a source and target below and add one.</td></tr>');
+    if (!repls.length) $b.append('<tr><td colspan="10" class="sbs-empty">No scheduled replications yet. Pick a source and target below and add one.</td></tr>');
     repls.forEach(function(r, i){
       var st = (data.replstate || {})[rkey(r)], last;
       if (data.replrunning && data.replrunning == rkey(r)) last = '<i class="fa fa-spinner fa-spin"></i> running';
@@ -163,13 +171,13 @@ $(function(){
       var tg = targetsOf(r.pool);
       if (tg.indexOf(r.target) < 0) tg.unshift(r.target);
       $b.append('<tr data-i="'+i+'"><td><input type="checkbox" class="ron"'+(r.enabled ? ' checked' : '')+'></td>'+
-        '<td>'+esc(label(r))+'</td><td><i class="fa fa-long-arrow-right"></i></td>'+
+        '<td>'+esc(label(r))+(covered(r) ? '' : ' <i class="fa fa-exclamation-triangle sb-warn" style="margin:0" title="No snapshot schedule covers '+esc(label(r))+': the source keeps only the newest autosnap the target has"></i>')+'</td><td><i class="fa fa-long-arrow-right"></i></td>'+
         '<td><select class="rtarget pol">'+tg.map(function(q){ return '<option'+(q == r.target ? ' selected' : '')+'>'+esc(q)+'</option>'; }).join('')+'</select></td>'+
         '<td><input type="checkbox" class="rrec"'+(r.recursive ? ' checked' : '')+' title="Also every child under it, each sent on its own, except received copies and anything under Exclusions"></td>'+
         '<td><input type="checkbox" class="rquiet"'+(r.quiet ? ' checked' : '')+' title="Skip while the source or target disks sleep"></td>'+
         '<td><select class="revery pol">'+Object.keys(EVERY).map(function(e){ return '<option value="'+e+'"'+(e == r.every ? ' selected' : '')+'>'+EVERY[e]+'</option>'; }).join('')+'</select></td>'+
-        '<td><input class="n rk" type="number" min="1" max="10000" data-k="keep_src" value="'+r.keep_src+'"></td>'+
-        '<td><input class="n rk" type="number" min="1" max="10000" data-k="keep_dst" value="'+r.keep_dst+'"></td>'+
+        '<td><select class="rdst pol">'+['mirror'].concat(Object.keys(pols)).map(function(p){ return '<option value="'+esc(p)+'"'+(p == r.dst ? ' selected' : '')+'>'+(p == 'mirror' ? 'Mirror source' : esc(p))+'</option>'; }).join('')+
+          (r.dst != 'mirror' && !pols[r.dst] ? '<option selected>'+esc(r.dst)+'</option>' : '')+'</select></td>'+
         '<td>'+last+'</td>'+
         '<td><i class="fa fa-eye act rrun" data-dry="1" title="Preview: what a run now would send and delete"></i>'+
           '<i class="fa fa-play act rrun" title="Run now"></i>'+
@@ -197,7 +205,7 @@ $(function(){
     var keep = {};
     if (data) ['j','p','r'].forEach(function(k){ keep[k] = k != applied && changed(k); });
     data = r;
-    var fresh = {p:r.policies, j:r.jobs.map(function(j){ return {pool:j.pool, rel:j.rel, enabled:j.enabled, recursive:j.recursive, policy:j.policy, own:j.own}; }), r:r.repls};
+    var fresh = {p:r.policies, j:r.jobs.map(function(j){ return {pool:j.pool, rel:j.rel, enabled:j.enabled, recursive:j.recursive, quiet:j.quiet, policy:j.policy, own:j.own}; }), r:r.repls};
     if (!keep.p) pols = copy(fresh.p);
     if (!keep.j) jobs = copy(fresh.j);
     if (!keep.r) repls = copy(fresh.r);
@@ -241,19 +249,19 @@ $(function(){
   $('#sbs-pool').change(rels);
   $('#sbr-pool').change(rrels);
   $('#sbr-add').click(function(){
-    var r = {pool:$('#sbr-pool').val(), rel:$('#sbr-rel').val(), target:$('#sbr-target').val(), enabled:true, recursive:false, quiet:false, every:'daily', keep_src:3, keep_dst:14};
+    var r = {pool:$('#sbr-pool').val(), rel:$('#sbr-rel').val(), target:$('#sbr-target').val(), enabled:true, recursive:false, quiet:false, every:'daily', dst:'mirror'};
     if (repls.some(function(x){ return rkey(x) == rkey(r); })) { swal({title:'Already there', text:label(r)+' to '+r.target+' is already scheduled.', type:'info'}); return; }
     repls.push(r);
     draw();
   });
-  $('#sbs-repls').on('change input', '.ron,.rrec,.rquiet,.rtarget,.revery,.rk', function(){
+  $('#sbs-repls').on('change input', '.ron,.rrec,.rquiet,.rtarget,.revery,.rdst', function(){
     var r = repls[+$(this).closest('tr[data-i]').attr('data-i')];
     if ($(this).hasClass('ron')) r.enabled = this.checked;
     else if ($(this).hasClass('rrec')) r.recursive = this.checked;
     else if ($(this).hasClass('rquiet')) r.quiet = this.checked;
     else if ($(this).hasClass('rtarget')) r.target = this.value;
     else if ($(this).hasClass('revery')) r.every = this.value;
-    else r[$(this).attr('data-k')] = Math.max(1, Math.min(10000, parseInt(this.value, 10) || 1));
+    else r.dst = this.value;
     dirty();
   });
   $('#sbs-repls').on('click', '.rdel', function(){ repls.splice(+$(this).closest('tr[data-i]').attr('data-i'), 1); draw(); });
@@ -272,12 +280,12 @@ $(function(){
     };
     if (dry) go();
     else swal({title:'Replicate '+name+' now?', type:'info', html:true, showCancelButton:true, confirmButtonText:'Run', closeOnConfirm:true,
-      text:'Sends the changes since the last replication, then keeps the newest '+r.keep_src+' on '+esc(r.pool)+' and '+r.keep_dst+' on '+esc(r.target)+' (never the replication base).'},
+      text:'Sends the new autosnaps (taking one if there is none), then prunes '+esc(r.target)+' to '+(r.dst == 'mirror' ? 'mirror '+esc(r.pool) : 'policy '+esc(r.dst))+' (never the replication base).'},
       function(ok){ if (ok) go(); });
   });
   $('#sbs-add').click(function(){
     var first = Object.keys(pols)[0];
-    jobs.push({pool:$('#sbs-pool').val(), rel:$('#sbs-rel').val(), enabled:true, recursive:false,
+    jobs.push({pool:$('#sbs-pool').val(), rel:$('#sbs-rel').val(), enabled:true, recursive:false, quiet:false,
       policy:first || 'custom', own:$.extend({}, data.defaults['default'])});
     draw();
   });
@@ -297,19 +305,20 @@ $(function(){
   $('#sbs-pols').on('change', 'input[data-k]', function(){ if ($(this).attr('data-pol').charAt(0) != '\n') draw(); });
   $('#sbs-pols').on('change', 'input.pn', function(){
     var old = $(this).attr('data-old'), n = this.value.trim();
-    if (!/^[A-Za-z0-9_.-]{1,32}$/.test(n) || n == 'custom' || (n != old && pols[n])) { this.value = old; return; }
+    if (!/^[A-Za-z0-9_.-]{1,32}$/.test(n) || n == 'custom' || n == 'mirror' || (n != old && pols[n])) { this.value = old; return; }
     var np = {};
     Object.keys(pols).forEach(function(k){ np[k == old ? n : k] = pols[k]; });
     pols = np;
     jobs.forEach(function(j){ if (j.policy == old) j.policy = n; });
+    repls.forEach(function(r){ if (r.dst == old) r.dst = n; });
     draw();
   });
-  $('#sbs-pols').on('change', 'input.pq', function(){ pols[$(this).attr('data-pol')].quiet = this.checked; dirty(); });
   $('#sbs-pols').on('click', '.delpol', function(){ delete pols[$(this).attr('data-pol')]; draw(); });
-  $('#sbs-jobs').on('change', '.on,.rec,.pol', function(){
+  $('#sbs-jobs').on('change', '.on,.rec,.quiet,.pol', function(){
     var j = jobs[+$(this).closest('tr[data-i]').attr('data-i')];
     if ($(this).hasClass('on')) j.enabled = this.checked;
     else if ($(this).hasClass('rec')) j.recursive = this.checked;
+    else if ($(this).hasClass('quiet')) j.quiet = this.checked;
     else { j.policy = this.value; draw(); return; }
     dirty();
   });
@@ -357,21 +366,28 @@ $(function(){
         var cj = jobs.filter(function(j){ return j.pool == sj.pool && j.rel == sj.rel; })[0];
         if (cj && out.p[cj.policy]) sj.policy = cj.policy;
       });
+      out.r.forEach(function(sr){
+        if (sr.dst == 'mirror' || out.p[sr.dst]) return;
+        var cr = repls.filter(function(r){ return rkey(r) == rkey(sr); })[0];
+        if (cr && (cr.dst == 'mirror' || out.p[cr.dst])) sr.dst = cr.dst;
+      });
       title = 'Apply retention policies?';
-      text = Object.keys(pols).map(function(n){ return '<b>'+esc(n)+'</b>: '+esc(keepText(pols[n]))+(pols[n].quiet ? ', quiet' : ''); }).join('<br>')+
+      text = Object.keys(pols).map(function(n){ return '<b>'+esc(n)+'</b>: '+esc(keepText(pols[n])); }).join('<br>')+
         '<br><br>Schedules using them delete autosnap_ snapshots past these counts at the next check.';
     } else if (k == 'j') {
       var miss = jobs.filter(function(j){ return j.policy != 'custom' && !out.p[j.policy]; });
       if (miss.length) { swal({title:'Apply policies first', text:'Policy '+miss[0].policy+' is not saved yet: apply Retention policies first.', type:'info'}); return; }
       title = 'Apply scheduled snapshots?';
       text = (jobs.length ? jobs.map(function(j){
-        return '<b>'+esc(label(j))+'</b>'+(j.recursive ? ' (recursive)' : '')+': '+(j.enabled ? '' : 'off, ')+esc(j.policy == 'custom' ? keepText(j.own) : j.policy+' = '+keepText(pols[j.policy]));
+        return '<b>'+esc(label(j))+'</b>'+(j.recursive ? ' (recursive)' : '')+': '+(j.enabled ? '' : 'off, ')+(j.quiet ? 'quiet, ' : '')+esc(j.policy == 'custom' ? keepText(j.own) : j.policy+' = '+keepText(pols[j.policy]));
       }).join('<br>') : 'none')+'<br><br>The next check (every 15 minutes) takes what is due, then deletes autosnap_ snapshots past these counts, never a replication base.';
     } else {
+      var rmiss = repls.filter(function(r){ return r.dst != 'mirror' && !out.p[r.dst]; });
+      if (rmiss.length) { swal({title:'Apply policies first', text:'Policy '+rmiss[0].dst+' is not saved yet: apply Retention policies first.', type:'info'}); return; }
       title = 'Apply scheduled replication?';
       text = (repls.length ? repls.map(function(r){
-        return '<b>'+esc(label(r))+'</b> → <b>'+esc(r.target)+'</b>'+(r.recursive ? ' (recursive)' : '')+': '+(r.enabled ? '' : 'off, ')+(r.quiet ? 'quiet, ' : '')+EVERY[r.every]+', keep '+r.keep_src+' on source, '+r.keep_dst+' on target';
-      }).join('<br>') : 'none')+'<br><br>The next check (every 15 minutes) sends what is due, then deletes replications past these counts, never a replication base.';
+        return '<b>'+esc(label(r))+'</b> → <b>'+esc(r.target)+'</b>'+(r.recursive ? ' (recursive)' : '')+': '+(r.enabled ? '' : 'off, ')+(r.quiet ? 'quiet, ' : '')+EVERY[r.every]+', target '+(r.dst == 'mirror' ? 'mirrors source' : 'policy '+esc(r.dst));
+      }).join('<br>') : 'none')+'<br><br>The next check (every 15 minutes) sends what is due, then prunes, never a replication base.';
     }
     swal({title:title, type:'info', html:true, showCancelButton:true, confirmButtonText:'Apply', closeOnConfirm:true, text:text}, function(ok){
       if (!ok) return;
