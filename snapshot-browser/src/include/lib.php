@@ -11,7 +11,8 @@ define('TASK', defined('SNAPSHOT_BROWSER_TASK'));
 function task($args) {
   reply(['task' => 'snapshot-browser-task '.rtrim(strtr(base64_encode(json_encode($args)), '+/', '-_'), '=')]);
 }
-function out($s) { publish('plugins', $s, 1, false); }
+// The task window inserts what it gets as HTML, and file names end up in it.
+function out($s) { publish('plugins', htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), 1, false); }
 function reply($data) {
   // From the command line (scripts/autosnap) an error is an exception.
   if (defined('SNAPSHOT_BROWSER_CLI')) { if (isset($data['error'])) throw new RuntimeException($data['error']); return; }
@@ -423,7 +424,14 @@ function container($items, $path) {
 // $snap may be a copy on another pool (a key of away()); null if unknown.
 function snappath($items, $rel, $snap, $inner) {
   $p = $items[$rel]['snaps'][$snap]['path'] ?? $items[$rel]['away'][$snap]['path'] ?? null;
-  return $p === null ? null : $p.$inner;
+  if ($p === null || $inner === '') return $p;
+  // A folder in the snapshot can be a symlink to somewhere else: the folder
+  // holding the item must really be inside the snapshot. The item itself is
+  // left unresolved, so a symlink is still restored as a symlink.
+  $root = realpath($p);
+  $dir = realpath(dirname($p.$inner));
+  if ($root === false || $dir === false) return null;
+  return $dir === $root || strpos($dir, rtrim($root, '/').'/') === 0 ? $p.$inner : null;
 }
 // A path on this pool, outside snapshot folders. It (and folders above
 // it) may be gone: the nearest existing folder is resolved, the rest kept.

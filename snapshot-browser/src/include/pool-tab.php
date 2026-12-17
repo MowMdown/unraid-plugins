@@ -68,7 +68,7 @@ $sbPools = $sbMulti ? [] : [$name];
 (function(){
 var url = '/plugins/snapshot-browser/include/actions.php';
 var need = {};  // pool => width its rows need
-function esc(s){ return $('<div>').text(s).html(); }
+function esc(s){ return $('<div>').text(s).html().replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 function size(b){
   if (b === null || b === undefined) return '—';
   var u = ['B','KB','MB','GB','TB','PB'], i = 0;
