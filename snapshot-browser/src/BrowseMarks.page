@@ -61,12 +61,13 @@ $(function(){
     $.post(url, args, function(r){ if (r && r.error) oops(r.error); else done(r); }, 'json')
       .fail(function(x){ oops(x.responseText || 'Request failed'); }).always(function(){ spin(false); });
   }
-  var spinN = 0, spinT = null;
+  // Hides it only if we showed it: Unraid's list redraw uses it too.
+  var spinN = 0, spinT = null, spinMine = false;
   function spin(on){
     spinN = Math.max(0, spinN + (on ? 1 : -1));
     clearTimeout(spinT);
-    if (spinN) spinT = setTimeout(function(){ $('div.spinner.fixed').show(); }, 500);
-    else $('div.spinner.fixed').hide();
+    if (spinN) spinT = setTimeout(function(){ var s = $('div.spinner.fixed'); if (!s.is(':visible')) { s.show(); spinMine = true; } }, 500);
+    else if (spinMine) { $('div.spinner.fixed').hide(); spinMine = false; }
   }
   // Snapshot picker for Roll back and Restore: Source (this pool, or one
   // its snapshots were replicated to), Date, then the snapshot, so a long
@@ -120,11 +121,21 @@ $(function(){
     var before = {};
     taskList.forEach(function(t){ before[t.id] = 1; });
     openPlugin(cmd, title, '', '');
-    var n = 0, iv = setInterval(function(){
-      var mine = taskList.filter(function(t){ return !before[t.id]; });
-      var t = mine.filter(function(t){ return t.title == title; })[0] || (mine.length == 1 ? mine[0] : null);
-      if (t && (t.status == 'done' || t.status == 'error')) { clearInterval(iv); if (typeof window[func] == 'function') window[func](); }
-      else if (++n > 3600) clearInterval(iv);
+    // Ours is the new task with this command (its arguments make it unique;
+    // Unraid may add its own after them), else the new one with this title.
+    var cmdOf = function(t){ var c = String(t.cmd || ''); try { c = decodeURIComponent(c); } catch (e) {} return c; };
+    var find = function(){
+      var fresh = taskList.filter(function(t){ return !before[t.id]; });
+      return fresh.filter(function(t){ return cmdOf(t).indexOf(cmd) === 0; })[0] || fresh.filter(function(t){ return t.title == title; })[0];
+    };
+    var done = function(){ clearInterval(iv); if (typeof window[func] == 'function') window[func](); };
+    var seen = false, n = 0, iv = setInterval(function(){
+      var t = find();
+      if (t) { seen = true; if (t.status == 'done' || t.status == 'error') done(); }
+      // Gone from the list once seen: dismissed (it had finished).
+      else if (seen) done();
+      // Stop: never showed up within 30 s, or still running after an hour.
+      if (++n > (seen ? 3600 : 30)) clearInterval(iv);
     }, 1000);
   };
 

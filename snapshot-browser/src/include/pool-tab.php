@@ -231,13 +231,14 @@ function received(rel){
 }
 // Unraid's loading logo while a request takes over half a second (sleeping
 // disks spinning up), so the page doesn't look stuck. Shared by every tab.
+// Hides it only if we showed it: Unraid uses it too.
 window.sbSpin = window.sbSpin || (function(){
-  var n = 0, t = null;
+  var n = 0, t = null, mine = false;
   return function(on){
     n = Math.max(0, n + (on ? 1 : -1));
     clearTimeout(t);
-    if (n) t = setTimeout(function(){ $('div.spinner.fixed').show(); }, 500);
-    else $('div.spinner.fixed').hide();
+    if (n) t = setTimeout(function(){ var s = $('div.spinner.fixed'); if (!s.is(':visible')) { s.show(); mine = true; } }, 500);
+    else if (mine) { $('div.spinner.fixed').hide(); mine = false; }
   };
 })();
 function post(args, done){
