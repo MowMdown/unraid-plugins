@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.17">
-<!ENTITY md5       "2eba712830f2e79b0c43e6199f577e25">
+<!ENTITY version   "2026.12.16d">
+<!ENTITY md5       "9815d4bc99d999b19b86aa1cd7286b7b">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,9 @@
 
 <CHANGES>
 ###&version;
+- Drop the .snapshots share settings: Unraid makes no share for a dot-folder
+
+###2026.12.17
 - Received subvolumes restore with a download icon; the circle is only for deleted items
 - Restore list: Pool column, labels beside the Source and Date pickers
 - Replace current for every file version, in red; Roll back and Fast forward menu icons red
@@ -106,48 +109,6 @@ echo '# snapshot-browser scheduled snapshots
 */15 * * * * &emhttp;/scripts/autosnap --quiet &gt;/dev/null 2&gt;&amp;1
 */15 * * * * &emhttp;/scripts/autorepl --quiet &gt;/dev/null 2&gt;&amp;1' &gt; /boot/config/plugins/&name;/&name;.cron
 /usr/local/sbin/update_cron
-# With user shares on, a top-level .snapshots on a pool or disk shows up as a
-# share. Give it its own settings: one primary storage and no secondary, so
-# mover never moves it, and no SMB/NFS export. Written once: edits are kept.
-cfg=/boot/config/shares/.snapshots.cfg
-if [ ! -e "$cfg" ]; then
-  mkdir -p /boot/config/shares
-  # Primary: a pool that has a .snapshots, else any mounted pool (a pool
-  # config can exist without a pool, e.g. boot).
-  first="" any=""
-  for p in /boot/config/pools/*.cfg; do
-    [ -e "$p" ] || continue
-    n=${p##*/}; n=${n%.cfg}
-    mountpoint -q "/mnt/$n" || continue
-    [ -n "$any" ] || any=$n
-    if [ -d "/mnt/$n/.snapshots" ]; then first=$n; break; fi
-  done
-  [ -n "$first" ] || first=$any
-  if [ -n "$first" ]; then use=only; else use=no; fi
-  cat &gt; "$cfg" &lt;&lt;EOF
-shareComment="Snapshots (snapshot-browser)"
-shareInclude=""
-shareExclude=""
-shareUseCache="$use"
-shareCachePool="$first"
-shareCachePool2=""
-shareCOW="auto"
-shareAllocator="highwater"
-shareSplitLevel=""
-shareFloor="0"
-shareExport="-"
-shareFruit="no"
-shareCaseSensitive="auto"
-shareSecurity="public"
-shareReadList=""
-shareWriteList=""
-shareVolsizelimit=""
-shareExportNFS="-"
-shareExportNFSFsid="0"
-shareSecurityNFS="public"
-shareHostListNFS=""
-EOF
-fi
 echo "&name; &version; installed"
 </INLINE>
 </FILE>
