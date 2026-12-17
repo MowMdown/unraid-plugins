@@ -112,17 +112,20 @@ $(function(){
           (v.type == 'f' ? '<a class="sb-vact" data-a="download" title="Download"><i class="fa fa-download"></i></a>' : '') +
           (gone ? '<a class="sb-vact" data-a="replace" title="Restore"><i class="fa fa-undo"></i></a>'
             : '<a class="sb-vact" data-a="copy" title="Restore a copy next to it"><i class="fa fa-history"></i></a>' +
-              (v.same ? '' : '<a class="sb-vact" data-a="replace" title="Replace current"><i class="fa fa-undo"></i></a>'));
-        return '<tr data-snap="'+esc(v.snap)+'" data-name="'+esc(v.name)+'" data-src="'+esc(v.pool)+'" data-day="'+day(v.created)+'"><td><i class="fa fa-camera"></i> '+esc(v.name)+(v.pool != pool ? ' <small>on /mnt/'+esc(v.pool)+'</small>' : '')+'</td><td>'+stamp(v.created)+'</td>'+
+              (v.same && v.type != 'f' ? '' : '<a class="sb-vact" data-a="replace" title="Replace current" style="color:#d44"><i class="fa fa-exchange"></i></a>'));
+        return '<tr data-snap="'+esc(v.snap)+'" data-name="'+esc(v.name)+'" data-src="'+esc(v.pool)+'" data-day="'+day(v.created)+'"><td><i class="fa fa-camera"></i> '+esc(v.name)+'</td><td>'+esc(v.pool)+'</td><td>'+stamp(v.created)+'</td>'+
           '<td>'+(v.type == 'd' ? '&lt;folder&gt;' : size(v.size))+'</td><td>'+stamp(v.mtime)+(v.same ? ' <i class="fa fa-check" title="Same as now"></i>' : '')+'</td><td class="sb-acts">'+acts+'</td></tr>';
       });
-      var head = '<thead><tr><td>Snapshot</td><td>Created</td><td>Size</td><td>Modified</td><td>Actions</td></tr></thead>';
+      var head = '<thead><tr><td>Snapshot</td><td>Pool</td><td>Created</td><td>Size</td><td>Modified</td><td>Actions</td></tr></thead>';
       var cur = r.current ? 'Now: '+(r.current.size !== null ? size(r.current.size)+', ' : '')+'modified '+when(r.current.mtime) : 'Deleted. In history:';
       // Source and Date narrow the rows down, as in the Roll back picker.
       var ps = pools(r.versions), days = [];
       r.versions.forEach(function(v){ if (days.indexOf(day(v.created)) < 0) days.push(day(v.created)); });
-      var filt = r.versions.length < 2 ? '' : '<div class="sb-vfilt">'+(ps.length ? 'Source: <select id="sb-vsrc"'+pickStyle+'><option value="">All</option>'+ps.map(function(p){ return '<option value="'+esc(p)+'">'+esc(srcLabel(p))+'</option>'; }).join('')+'</select> ' : '')+
-        'Date: <select id="sb-vday"'+pickStyle+'><option value="">All</option>'+days.map(function(d){ return '<option>'+d+'</option>'; }).join('')+'</select></div>';
+      // Each label sits beside its picker, which fills the rest of the line.
+      var line = function(label, sel){ return '<div style="display:flex;align-items:center;gap:8px;margin:4px 0"><span>'+label+'</span>'+sel+'</div>'; };
+      var fit = ' style="flex:1;width:auto;min-width:0;margin:0"';
+      var filt = r.versions.length < 2 ? '' : '<div class="sb-vfilt">'+(ps.length ? line('Source:', '<select id="sb-vsrc"'+fit+'><option value="">All</option>'+ps.map(function(p){ return '<option value="'+esc(p)+'">'+esc(srcLabel(p))+'</option>'; }).join('')+'</select>') : '')+
+        line('Date:', '<select id="sb-vday"'+fit+'><option value="">All</option>'+days.map(function(d){ return '<option>'+d+'</option>'; }).join('')+'</select>')+'</div>';
       swal({title:esc(name), html:true, confirmButtonText:'Close', customClass:'sb-wide',
         text: esc(cur) + filt + (rows.length ? '<div class="sb-scroll"><table class="sb-vtable" data-path="'+esc(path)+'">'+head+'<tbody>'+rows.join('')+'</tbody></table></div>' : '<p>Not in any snapshot.</p>')});
       $('#sb-vsrc,#sb-vday').off('change').on('change', function(){
@@ -246,7 +249,7 @@ $(function(){
           var cols = $('table.indexer thead tr').first().children().length || 9;
           var from = x.from.length ? 'from '+x.from.join(', ') : 'from another pool';
           row = $('<tr class="sb-ghost sb-recv" title="Received '+esc(from)+': only its snapshots are on this pool. Restore makes a writable copy here.">'+
-            '<td></td><td><i class="fa fa-database" style="opacity:.6"></i></td><td><a class="sb-recv-restore" title="Restore" style="cursor:pointer;margin-right:8px"><i class="fa fa-undo"></i></a><span style="opacity:.6">'+esc(p.split('/').pop())+' <small>(received '+esc(from)+', '+x.snaps.length+' snapshot'+(x.snaps.length == 1 ? '' : 's')+')</small></span></td>'+
+            '<td></td><td><i class="fa fa-database" style="opacity:.6"></i></td><td><a class="sb-recv-restore" title="Restore" style="cursor:pointer;margin-right:8px"><i class="fa fa-download"></i></a><span style="opacity:.6">'+esc(p.split('/').pop())+' <small>(received '+esc(from)+', '+x.snaps.length+' snapshot'+(x.snaps.length == 1 ? '' : 's')+')</small></span></td>'+
             '<td colspan="'+Math.max(1, cols - 3)+'"></td></tr>').attr({'data-path':p, 'data-name':p.split('/').pop(), 'data-dir':'1'});
         }
         place(tb, row);
@@ -313,11 +316,11 @@ $(function(){
             // Destructive mode: back to an older snapshot, or forward to one
             // newer than the snapshot it was made from (btrfs).
             var sl = r.destructive && r.snaps[p] ? r.snaps[p] : [], ai = sl.map(function(x){ return x.name; }).indexOf((r.at || {})[p]);
-            if (ai >= 0 && ai < sl.length - 1) add('Fast forward', 'fa-fast-forward', function(q){ rollback(q, sl.slice(ai + 1), true); });
+            if (ai >= 0 && ai < sl.length - 1) add('Fast forward', 'fa-fast-forward red-text', function(q){ rollback(q, sl.slice(ai + 1), true); });
             var aw = r.destructive ? (r.away || {})[p] || [] : [];
-            if ((sl.length || aw.length) && r.rels[p] !== '') add('Roll back', 'fa-backward', function(q){ rollback(q, ai >= 0 ? sl.slice(0, ai + 1) : sl, false); });
+            if ((sl.length || aw.length) && r.rels[p] !== '') add('Roll back', 'fa-backward red-text', function(q){ rollback(q, ai >= 0 ? sl.slice(0, ai + 1) : sl, false); });
           }
-          if (r.received && r.received[p]) add('Restore', 'fa-undo', restoreReceived);
+          if (r.received && r.received[p]) add('Restore', 'fa-download', restoreReceived);
           // A pool or drive's own folder (Unassigned Devices too) opens the
           // Snapshot Manager there.
           var id = p.replace(/^\/mnt\//, '');
@@ -336,7 +339,7 @@ $(function(){
       return rows.map(function(v){
         var acts = '<a class="sb-vact" data-a="download" title="Download"><i class="fa fa-download"></i></a> '+
           '<a class="sb-vact" data-a="copy" title="Restore a copy next to it"><i class="fa fa-history"></i></a>'+
-          (v.same ? '' : ' <a class="sb-vact" data-a="replace" title="Replace current"><i class="fa fa-undo"></i></a>');
+          (v.same ? '' : ' <a class="sb-vact" data-a="replace" title="Replace current" style="color:#d44"><i class="fa fa-exchange"></i></a>');
         return '<tr class="sb-hist" data-for="'+esc(p)+'" data-path="'+esc(p)+'" data-snap="'+esc(v.snap)+'" title="Version in snapshot '+esc(v.snap)+'"><td></td><td><i class="fa fa-camera"></i></td>'+
           '<td style="padding-left:28px">'+esc(p.split('/').pop())+' <small>(history: '+esc(v.snap)+')</small>'+(v.same ? ' <i class="fa fa-check" title="Same as now"></i>' : '')+'</td><td></td><td></td><td>'+size(v.size)+
           '</td><td>'+stamp(v.mtime)+'</td><td></td><td class="sb-hact">'+acts+'</td></tr>';
