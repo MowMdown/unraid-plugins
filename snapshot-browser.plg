@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.16d">
-<!ENTITY md5       "9815d4bc99d999b19b86aa1cd7286b7b">
+<!ENTITY version   "2026.12.16e">
+<!ENTITY md5       "025131765fc8848db34eea4f9787410f">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,13 @@
 
 <CHANGES>
 ###&version;
+- Replication sends the source's autosnaps as replicate_ copies with the same _h/_d/_w marker (manual snapshots are skipped)
+- Target keeps a Prune policy: Mirror source, or a retention policy
+- Quiet moved from retention policies to each snapshot schedule
+- Delete is grayed out while snapshots or other subvolumes/datasets are inside
+- Schedules page: Enable/Send interval/Prune policy columns, headed Add rows, more padding, policies below replication
+
+###2026.12.16d
 - Received subvolumes restore with a download icon; the circle is only for deleted items
 - Restore list: Pool column, labels beside the Source and Date pickers
 - Replace current for every file version, in red; Roll back and Fast forward menu icons red
