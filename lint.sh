@@ -10,7 +10,8 @@
 #   xmllint     template.plg, the committed .plg, its CA template
 #   tests/*.sh  any test scripts in the plugin folder, each must exit 0
 #   lint_extra  anything else the plugin's plugin.sh defines (Go tests, ...)
-# Also ca_profile.xml and the other XML files under ca/.
+# Also ca_profile.xml, the other XML files under ca/ and the Docker
+# templates under templates/.
 set -uo pipefail
 cd "$(dirname "$0")" || exit 2
 root=$PWD
@@ -31,7 +32,7 @@ fi
 
 echo "== Repo"
 for f in build.sh lint.sh; do check "$f" shellcheck -x "$f"; done
-for f in ca_profile.xml ca/*.xml; do [ -f "$f" ] && check "$f" xmllint --noout "$f"; done
+for f in ca_profile.xml ca/*.xml templates/*.xml; do [ -f "$f" ] && check "$f" xmllint --noout "$f"; done
 
 lint_plugin() { # in a subshell, from the plugin's folder
     local name=$1
