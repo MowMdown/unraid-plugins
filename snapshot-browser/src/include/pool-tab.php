@@ -32,6 +32,7 @@ $sbPools = $sbMulti ? [] : [$name];
 /* Not held: the pin lies tilted, like the pencil; held, it stands up. */
 .sb-table td.sb-act a[data-a=hold] i{display:inline-block;transform:rotate(45deg)}
 .sb-table td.sb-act a.sb-danger{color:#d44}
+.sb-table td.sb-act a.sb-blocked{color:#888;opacity:.5}
 #sb-root label.sb-destr{margin-left:16px;cursor:pointer}
 #sb-root label.sb-destr.on{color:#d44;font-weight:bold}
 .sweet-alert label.sb-force{display:block;margin-top:12px}
@@ -185,6 +186,22 @@ function cb(cls, rel, on, title){ return '<td class="sb-cb"><input type="checkbo
 // A group is checked when every snapshot in it is selected.
 function allSel(rel){ var n = Object.keys(data.items[rel].snaps); return n.length && n.every(function(s){ return sel[skey(rel, s)]; }); }
 var kind = function(){ return data && data.fs == 'zfs' ? 'dataset' : 'subvolume'; };
+// noDelete says why a subvolume/dataset can't be deleted yet: snapshots
+// or other subvolumes/datasets inside it ('' when it can). zfs snapshots
+// are inside their dataset; btrfs ones in .snapshots sit next to it and
+// don't count.
+function noDelete(rel){
+  var it = data.items[rel], k = kind(), zfs = data.fs == 'zfs', ns = 0, nk = 0;
+  Object.keys(data.items).forEach(function(r){
+    var o = data.items[r];
+    if (r.indexOf(rel+'/') === 0 && !o.store && (zfs || o.mnt)) nk++;
+    if (!zfs && it.mnt) Object.keys(o.snaps).forEach(function(n){ if ((o.snaps[n].path || '').indexOf(it.mnt+'/') === 0) ns++; });
+  });
+  if (zfs) ns = Object.keys(it.snaps).length;
+  if (ns) return 'This '+k+' contains '+ns+' snapshot'+(ns == 1 ? '' : 's')+'. Delete '+(ns == 1 ? 'it' : 'them')+' first.';
+  if (nk) return 'This '+k+' contains '+nk+' other '+k+(nk == 1 ? '' : 's')+'. Delete or move '+(nk == 1 ? 'it' : 'them')+' first.';
+  return '';
+}
 
 // btrfs sizes need quotas: a dash then says why.
 function used(b){
@@ -275,7 +292,11 @@ function render(){
     if (!root && !it.store && !ghost && data.targets.length) acts.push('<a data-a="replicate" title="Replicate"><i class="fa fa-clone"></i></a>');
     if (!root && !it.store && !ghost) acts.push('<a data-a="rename" title="Rename"><i class="fa fa-pencil"></i></a>');
     // Delete only in Destructive mode, last so nothing else moves.
-    if (data.destructive && !root && !it.store && !it.orphan) acts.push('<a data-a="delete" class="sb-danger" title="Delete"><i class="fa fa-trash"></i></a>');
+    // Grayed while snapshots or others are inside it.
+    if (data.destructive && !root && !it.store && !it.orphan) {
+      var nd = noDelete(rel);
+      acts.push('<a data-a="delete" class="'+(nd ? 'sb-blocked' : 'sb-danger')+'" title="'+(nd ? esc(nd) : 'Delete')+'"><i class="fa fa-trash"></i></a>');
+    }
     var icon = '<i class="fa fa-database" style="color:#486dba"></i> ';
     var from = ghost ? received(rel) : '';
     var check = it.store ? '<td class="sb-cb"></td>' : ghost ? cb('sb-grp', rel, allSel(rel), 'Select all its snapshots') : cb('sb-vol', rel, vsel[rel]);
@@ -487,6 +508,8 @@ $body.on('click', 'a[data-a]', function(){
     ask('Rename '+label, 'New name, relative to the pool', rel, function(n){ if (n && n != rel) post({cmd:'rename', rel:rel, name:n}, load); });
     break;
   case 'delete':
+    var nd = noDelete(rel);
+    if (nd) { swal({title:'Can\'t delete '+esc(label)+' yet', text:nd, type:'info', html:true}); break; }
     var ns = Object.keys(data.items[rel].snaps).length;
     confirmBox('Delete '+esc(label)+'?', 'This deletes the '+kind()+' and all its data.'+(data.fs == 'btrfs' && ns ? ' Its '+ns+' snapshot'+(ns == 1 ? ' stays' : 's stay')+' in .snapshots, and Restore can bring it back from '+(ns == 1 ? 'it' : 'them')+'.' : ''), function(){ post({cmd:'delete', rel:rel}, load); });
     break;

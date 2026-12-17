@@ -2,10 +2,14 @@
 <?php
 // autorepl [-n|--dry-run] [--job "pool/name>target"] [--quiet]
 // Run by cron every 15 minutes (--quiet): for each replication schedule
-// that is due (no replicate_ snapshot on the source since its period started)
-// it runs scripts/replicate, then deletes the oldest replicate_ snapshots on
-// both ends past their keep counts, never a replication base. --job runs
-// one saved schedule now, due or not, even one that is off.
+// that is due (nothing sent to the target since its period started) it
+// runs scripts/replicate, which sends the source's new autosnaps (taking
+// one if there is none) as replicate_ copies. Then it prunes, never a
+// replication base: the target's replicate_ copies (mirror: those whose
+// autosnap the source no longer has; a policy: past its counts), and on
+// the source older replicate_ snapshots, plus, when no snapshot schedule
+// covers it, its autosnaps of this period but the base. --job runs one saved
+// schedule now, due or not, even one that is off.
 // Its own lock, apart from autosnap's, so a long send never holds up the
 // scheduled snapshots; a run still going makes the next one skip.
 define('SNAPSHOT_BROWSER_CLI', 1);
@@ -48,9 +52,10 @@ function result($key, $ok, $msg, $secs) {
   @file_put_contents(STATE, json_encode($state));
 }
 
-// prune deletes the replicate_ (and older repl_) snapshots of $rel on $pool past $keep, keeping
-// replication bases; returns how many went.
-function prune($pools, $pool, $rel, $keep, $label) {
+// prune deletes the snapshots of $rel on $pool that $pick names (given
+// the snapshots, with peers from shares(), and the protected names:
+// replication bases and held ones); returns how many went.
+function prune($pools, $pool, $rel, $pick, $label) {
   global $dry;
   ['fs' => $fs, 'z' => $z] = $pools[$pool];
   $top = "/mnt/$pool";
@@ -60,7 +65,7 @@ function prune($pools, $pool, $rel, $keep, $label) {
   $protect = [];
   foreach ($items[$rel]['snaps'] as $n => $sn) if (!empty($sn['base']) || !empty($sn['holds'])) $protect[$n] = 1;
   $n = 0;
-  foreach (repl_expired($keep, array_keys($items[$rel]['snaps']), $protect) as $snap) {
+  foreach ($pick($items[$rel]['snaps'], $protect) as $snap) {
     say("$label: prune ".label($pool, $rel)." @ $snap");
     if ($dry) { $n++; continue; }
     if (stopping()) throw new RuntimeException('stopping, not finished');
@@ -71,8 +76,17 @@ function prune($pools, $pool, $rel, $keep, $label) {
   return $n;
 }
 
+// covered: an enabled snapshot schedule takes (and prunes) autosnaps of
+// $rel on $pool, itself or recursively.
+function covered($jobs, $pool, $rel) {
+  foreach ($jobs as $j)
+    if ($j['enabled'] && $j['pool'] === $pool && ($j['rel'] === $rel || ($j['recursive'] && ($j['rel'] === '' || strpos($rel, $j['rel'].'/') === 0)))) return true;
+  return false;
+}
+
 $now = time();
-$repls = schedules()['repls'];
+$sch = schedules();
+$repls = $sch['repls'];
 $set = settings();
 $failed = 0; $ran = 0;
 foreach ($repls as $r) {
@@ -99,9 +113,13 @@ foreach ($repls as $r) {
     $items = listing("/mnt/{$r['pool']}", $z, $fs);
     $rel = $r['rel'];
     if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
-    // Due: nothing replicated since this period started.
+    // Due: nothing sent to the target since this period started (the
+    // newest snapshot both have is older).
     if ($only === null) {
-      $last = max(array_map(fn($n) => repl_time($n) ?? 0, array_keys($items[$rel]['snaps'])) ?: [0]);
+      shares($items, $pools, $r['pool'], $fs, "/mnt/{$r['pool']}");
+      $last = 0;
+      foreach ($items[$rel]['snaps'] as $n => $sn)
+        if (in_array($r['target'], $sn['peers'] ?? [], true)) $last = max($last, autosnap_parse($n)[0] ?? repl_time($n) ?? $sn['created']);
       if ($last >= period_start($r['every'], $now)) continue;
       $ran++;
     }
@@ -118,6 +136,7 @@ foreach ($repls as $r) {
     foreach ($targets as $t) {
       if (stopping()) throw new RuntimeException('stopping, not finished');
       $args = $fs == 'zfs' ? [$fs, $z, $t, $pools[$r['target']]['z']] : [$fs, $r['pool'], $t, $r['target']];
+      $args[] = SUFFIX[$r['every']];
       say("$label: replicate ".label($r['pool'], $t));
       if (!$dry) {
         [$rc, $out, $err] = run(array_merge([REPLICATE], $args));
@@ -129,9 +148,32 @@ foreach ($repls as $r) {
         }
         $sent++;
       }
-      // Each end down to its keep count, once this send is through.
-      $pruned += prune($pools, $r['pool'], $t, $r['keep_src'], $label);
-      $pruned += prune($pools, $r['target'], $t, $r['keep_dst'], $label);
+      // Once this send is through. Source: older replicate_ ones (no
+      // longer bases once autosnaps are sent), and when no snapshot
+      // schedule prunes its autosnaps, those of this period but the base.
+      $own = !covered($sch['jobs'], $r['pool'], $t);
+      $pruned += prune($pools, $r['pool'], $t, function($snaps, $protect) use ($r, $own) {
+        $out = [];
+        foreach ($snaps as $n => $sn) if (($a = repl_parse($n)) && $a[1] === null && empty($protect[$n])) $out[] = $n;
+        if ($own) {
+          $mine = array_filter(array_keys($snaps), fn($n) => (autosnap_parse($n)[1] ?? '') === $r['every']);
+          $out = array_merge($out, autosnap_expired(keep_counts([]), $mine, $protect));
+        }
+        return $out;
+      }, $label);
+      // Target: mirror drops copies whose autosnap the source no longer
+      // has; a policy keeps its counts per period.
+      // Neither deletes anything when the policy is gone or no copy is
+      // seen as shared with the source (it could not be read).
+      if ($r['dst'] !== 'mirror' && !isset($sch['policies'][$r['dst']])) { say("$label: policy {$r['dst']} is gone; target not pruned"); continue; }
+      $keep = $r['dst'] === 'mirror' ? null : keep_counts($sch['policies'][$r['dst']]);
+      $pruned += prune($pools, $r['target'], $t, function($snaps, $protect) use ($r, $keep) {
+        $names = array_filter(array_keys($snaps), fn($n) => repl_parse($n) !== null);
+        if ($keep !== null) return repl_expired($keep, $names, $protect, $r['every']);
+        $from = fn($n) => in_array($r['pool'], $snaps[$n]['peers'] ?? [], true);
+        if (!array_filter(array_keys($snaps), $from)) return [];
+        return array_values(array_filter($names, fn($n) => empty($protect[$n]) && !$from($n)));
+      }, $label);
     }
     if ($errors) throw new RuntimeException(implode('; ', array_unique($errors)));
     $msg = $dry ? count($targets).' to send' : "$sent sent, $pruned pruned";

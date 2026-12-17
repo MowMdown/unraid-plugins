@@ -199,8 +199,10 @@ function listing($top, $z, $fs) {
     $name = basename($s);
     // A replicate_ (or older repl_) copy still writable is being received
     // (or never finished: scripts/clean-incomplete takes those away). It
-    // shows once complete.
-    if (preg_match('/^repl(icate)?_/', $name) && !isset($ro[$s])) { $items['']['receiving'] = ($items['']['receiving'] ?? 0) + 1; continue; }
+    // shows once complete. autosnap_ ones are always taken read-only, so a
+    // writable one is a copy being received too (it lands under its source
+    // name, then replicate renames it replicate_).
+    if (preg_match('/^(repl(icate)?|autosnap)_/', $name) && !isset($ro[$s])) { $items['']['receiving'] = ($items['']['receiving'] ?? 0) + 1; continue; }
     // No subvolume of that name here: snapshots received from another pool.
     if (!isset($items[$rel])) $items[$rel] = ['used' => null, 'snaps' => [], 'mnt' => null, 'ro' => false, 'orphan' => true, 'recv' => true];
     // ... and a snapshot what deleting it would free (exclusive), like zfs.
@@ -249,8 +251,9 @@ function shares(&$items, $pools, $pool, $fs, $top) {
   unset($it);
   // btrfs: a copy counts only once fully received (btrfs sets its
   // received_uuid at the very end), and only if it is a copy of this very
-  // snapshot, not one that just has the same name: sent from here, its
-  // received_uuid is our uuid; received here, ours is its uuid.
+  // snapshot, whatever its name (replicate_ on the target, autosnap_ on
+  // the source): sent from here, its received_uuid is our uuid; received
+  // here, ours is its uuid.
   $ids = fn($mnt) => array_reduce(explode("\n", run(['btrfs', 'subvolume', 'list', '-u', '-R', $mnt])[1]), function($a, $l) {
     if (preg_match('/ received_uuid (\S+)\s+uuid (\S+)\s.*path (.+)$/', $l, $m)) $a[preg_replace('#^<FS_TREE>/#', '', $m[3])] = [$m[2], $m[1]];
     return $a;
@@ -258,8 +261,14 @@ function shares(&$items, $pools, $pool, $fs, $top) {
   $mine = $fs == 'btrfs' ? $ids($top) : [];  // path => [uuid, received_uuid]
   foreach ($pools as $q => $p) {
     if ($q == $pool || $p['fs'] != $fs) continue;
-    $other = [];  // rel => set of zfs guids on pool $q
-    $theirs = $fs == 'btrfs' ? $ids("/mnt/$q") : [];
+    $other = [];  // rel => set of zfs guids, or btrfs uuids and received uuids, on pool $q
+    if ($fs == 'btrfs')
+      foreach ($ids("/mnt/$q") as $path => [$u, $ru]) {
+        if (strpos($path, '.snapshots/') !== 0) continue;
+        $rel = dirname(substr($path, strlen('.snapshots/')));
+        $other[$rel]['u'][$u] = 1;
+        if ($ru != '-') $other[$rel]['r'][$ru] = 1;
+      }
     if ($fs == 'zfs') {
       [$rc, $out] = run(['zfs', 'list', '-H', '-p', '-o', 'name,guid', '-t', 'snapshot', '-r', $p['z']]);
       if ($rc != 0) continue;
@@ -274,7 +283,7 @@ function shares(&$items, $pools, $pool, $fs, $top) {
       $base = null;
       foreach ($it['snaps'] as $n => &$sn) {  // oldest first: the last match is the base
         $shared = $fs == 'zfs' ? isset($other[$rel][$sn['guid'] ?? ''])
-          : (($a = $mine[".snapshots/$rel/$n"] ?? null) && ($b = $theirs[".snapshots/$rel/$n"] ?? null) && ($b[1] === $a[0] || $a[1] === $b[0]));
+          : (($a = $mine[".snapshots/$rel/$n"] ?? null) && (isset($other[$rel]['r'][$a[0]]) || ($a[1] != '-' && isset($other[$rel]['u'][$a[1]]))));
         if ($shared) { $sn['peers'][] = $q; $base = $n; }
       }
       unset($sn);
@@ -323,7 +332,7 @@ function away($items, $pools, $pool, $fs) {
       }
     }
     foreach ($found as $rel => $list)
-      foreach ($list as $n => $e) $res[$rel]["$n@$q"] = $e + ['name' => $n, 'pool' => $q, 'dup' => isset($items[$rel]['snaps'][$n])];
+      foreach ($list as $n => $e) $res[$rel]["$n@$q"] = $e + ['name' => $n, 'pool' => $q, 'dup' => isset($items[$rel]['snaps'][$n]) || isset($items[$rel]['snaps'][preg_replace('/^replicate_/', 'autosnap_', $n)])];
   }
   foreach ($res as &$l) uasort($l, fn($a, $b) => $a['created'] <=> $b['created']);
   return $res;
@@ -525,24 +534,27 @@ function keep_counts($k) {
 }
 function label($pool, $rel) { return $rel === '' ? $pool : "$pool/$rel"; }
 // A replication schedule as stored: source pool/rel, target pool, how
-// often, and how many replicate_ snapshots each end keeps (at least 1: the
-// newest is the base the next send starts from).
+// often, and what the target keeps:
+// 'mirror' (the replicate_ copies of what the source still has) or a
+// policy name (replicate_ keep counts per period).
 function repl_job($r) {
+  $dst = (string)($r['dst'] ?? 'mirror');
   return ['pool' => (string)($r['pool'] ?? ''), 'rel' => trim((string)($r['rel'] ?? ''), '/'), 'target' => (string)($r['target'] ?? ''),
     'enabled' => !empty($r['enabled']), 'recursive' => !empty($r['recursive']),
     'every' => in_array($r['every'] ?? '', EVERY, true) ? $r['every'] : 'daily',
-    'keep_src' => max(1, min(10000, (int)($r['keep_src'] ?? 3))), 'keep_dst' => max(1, min(10000, (int)($r['keep_dst'] ?? 14))),
+    'dst' => preg_match('/^[A-Za-z0-9_.-]{1,32}$/', $dst) ? $dst : 'mirror',
     'quiet' => !empty($r['quiet'])];
 }
-// schedules returns ['policies' => name => keep + quiet, 'jobs' => [...],
+// schedules returns ['policies' => name => keep, 'jobs' => [...],
 // 'repls' => [...]]. A job names a policy, or 'custom' with its own keep
-// counts; each job's 'keep' is filled in with the counts that apply, and
-// 'quiet' with its policy's (quiet: skip the pool while its disks sleep).
+// counts; each job's 'keep' is filled in with the counts that apply.
+// quiet (skip the pool while its disks sleep) is the job's own; older
+// saves kept it on the policy, which a job without its own still uses.
 function schedules() {
   $s = @json_decode(@file_get_contents(SCHEDULES), true);
-  $pol = [];
+  $pol = []; $pq = [];
   foreach ((array)($s['policies'] ?? POLICIES) as $n => $k)
-    if (is_array($k) && preg_match('/^[A-Za-z0-9_.-]{1,32}$/', (string)$n) && $n !== 'custom') $pol[(string)$n] = keep_counts($k) + ['quiet' => !empty($k['quiet'])];
+    if (is_array($k) && preg_match('/^[A-Za-z0-9_.-]{1,32}$/', (string)$n) && $n !== 'custom' && $n !== 'mirror') { $pol[(string)$n] = keep_counts($k); $pq[(string)$n] = !empty($k['quiet']); }
   $jobs = [];
   foreach ((array)($s['jobs'] ?? []) as $j) {
     if (!is_array($j)) continue;
@@ -551,7 +563,7 @@ function schedules() {
     $jobs[] = ['pool' => (string)($j['pool'] ?? ''), 'rel' => (string)($j['rel'] ?? ''), 'enabled' => !empty($j['enabled']),
       'recursive' => !empty($j['recursive']), 'policy' => $policy, 'own' => $own,
       'keep' => $policy === 'custom' ? $own : keep_counts($pol[$policy] ?? []),
-      'quiet' => $policy !== 'custom' && !empty($pol[$policy]['quiet'])];
+      'quiet' => array_key_exists('quiet', $j) ? !empty($j['quiet']) : $policy !== 'custom' && !empty($pq[$policy])];
   }
   $repls = [];
   foreach ((array)($s['repls'] ?? []) as $r) if (is_array($r)) $repls[] = repl_job($r);
@@ -561,8 +573,8 @@ function save_schedules($policies, $jobs, $repls) {
   $pol = [];
   foreach ((array)$policies as $n => $k) {
     $n = (string)$n;
-    if (!preg_match('/^[A-Za-z0-9_.-]{1,32}$/', $n) || $n === 'custom') throw new RuntimeException("Bad policy name: $n");
-    $pol[$n] = keep_counts((array)$k) + ['quiet' => !empty($k['quiet'])];
+    if (!preg_match('/^[A-Za-z0-9_.-]{1,32}$/', $n) || $n === 'custom' || $n === 'mirror') throw new RuntimeException("Bad policy name: $n");
+    $pol[$n] = keep_counts((array)$k);
   }
   $good = fn($pool, $rel) => preg_match('/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)?$/', $pool) && ($rel === '' || valid_rel($rel));
   $out = []; $seen = [];
@@ -574,7 +586,7 @@ function save_schedules($policies, $jobs, $repls) {
     $seen["$pool\n$rel"] = 1;
     $policy = (string)($j['policy'] ?? 'custom');
     if ($policy !== 'custom' && !isset($pol[$policy])) throw new RuntimeException("$label uses policy $policy, which does not exist");
-    $o = ['pool' => $pool, 'rel' => $rel, 'enabled' => !empty($j['enabled']), 'recursive' => !empty($j['recursive']), 'policy' => $policy];
+    $o = ['pool' => $pool, 'rel' => $rel, 'enabled' => !empty($j['enabled']), 'recursive' => !empty($j['recursive']), 'quiet' => !empty($j['quiet']), 'policy' => $policy];
     if ($policy === 'custom') $o['keep'] = keep_counts((array)($j['keep'] ?? []));
     $out[] = $o;
   }
@@ -584,6 +596,7 @@ function save_schedules($policies, $jobs, $repls) {
     $label = label($r['pool'], $r['rel']).' to '.$r['target'];
     if ($r['rel'] === '' || !$good($r['pool'], $r['rel']) || !$good($r['target'], '') || $r['target'] === $r['pool']) throw new RuntimeException("Bad replication: $label");
     if (isset($seen[$label])) throw new RuntimeException("$label is there twice");
+    if ($r['dst'] !== 'mirror' && !isset($pol[$r['dst']])) throw new RuntimeException("$label keeps policy {$r['dst']} on the target, which does not exist");
     $seen[$label] = 1;
     $rout[] = $r;
   }
@@ -640,21 +653,32 @@ function stamp_time($s) {
 }
 // stamp is the time part of the names this plugin writes now.
 function stamp() { return date('Ymd-His'); }
-// repl_time is the time in a replicate_<stamp> name, or null. Older
-// replications are repl_<stamp>: those count the same everywhere (bases,
-// incrementals, pruning).
-function repl_time($name) {
-  return preg_match('/^repl(?:icate)?_'.STAMP.'$/', $name, $m) ? stamp_time($m[1]) : null;
+// repl_parse returns [time, period] for a replicate_ name, or null.
+// Copies of autosnaps are replicate_<stamp>_<suffix> (the autosnap's
+// period); older replications are replicate_<stamp> or repl_<stamp>, with
+// period null.
+function repl_parse($name) {
+  if (!preg_match('/^repl(?:icate)?_'.STAMP.'(?:_([a-z]+))?$/', $name, $m)) return null;
+  $t = stamp_time($m[1]);
+  if ($t === null) return null;
+  if (!isset($m[2])) return [$t, null];
+  $a = autosnap_parse('autosnap_'.substr($name, strpos($name, '_') + 1));
+  return $a ? $a : null;
 }
-// repl_expired lists the replicate_ (and repl_) snapshots past the
-// newest $keep, oldest first, leaving out the names in $protect.
-function repl_expired($keep, $names, $protect) {
-  $of = [];
-  foreach ($names as $n) if (($t = repl_time($n)) !== null) $of[$n] = $t;
-  arsort($of);
+function repl_time($name) { return repl_parse($name)[0] ?? null; }
+// repl_expired lists the replicate_ (and repl_) snapshots past each
+// period's count in $keep, oldest first, leaving out the names in
+// $protect. Older ones without a period count as $every's.
+function repl_expired($keep, $names, $protect, $every) {
+  $by = [];
+  foreach ($names as $n) if ($a = repl_parse($n)) $by[$a[1] ?? $every][$n] = $a[0];
   $out = [];
-  $i = 0;
-  foreach ($of as $n => $t) if ($i++ >= $keep && empty($protect[$n])) $out[$n] = $t;
+  foreach (PERIODS as $p) {
+    $of = $by[$p] ?? [];
+    arsort($of);
+    $i = 0;
+    foreach ($of as $n => $t) if ($i++ >= ($keep[$p] ?? 0) && empty($protect[$n])) $out[$n] = $t;
+  }
   asort($out);
   return array_keys($out);
 }

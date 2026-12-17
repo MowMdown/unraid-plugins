@@ -333,8 +333,10 @@ case 'rename':
 case 'delete':
   if (!$isItem || $rel === '') fail('Unknown item');
   if ($fs == 'zfs') {
-    // zfs snapshots belong to the dataset: destroying it would take them too.
-    if ($items[$rel]['snaps']) fail('Delete its snapshots first');
+    // zfs snapshots belong to the dataset: destroying it would take them
+    // too. Child datasets stop it as well.
+    if ($items[$rel]['snaps']) fail("$rel contains snapshots: delete them first");
+    foreach ($items as $k => $it) if (strpos((string)$k, "$rel/") === 0) fail("$rel contains $k: delete or move it first");
     must(['zfs', 'destroy', $ds]);
   } else {
     // btrfs snapshots in .snapshots/<rel> are subvolumes of their own and
@@ -536,6 +538,11 @@ case 'replicate':
   if (($pools[$target]['fs'] ?? '') != $fs || $target == $pool) fail("$target is not a $fs pool");
   // zfs works on dataset names, btrfs on paths under /mnt.
   $args = $fs == 'zfs' ? [$fs, $z, $rel, $pools[$target]['z']] : [$fs, $pool, $rel, $target];
+  // An autosnap it takes is marked with the period of this pair's
+  // replication schedule, daily when there is none.
+  $every = 'daily';
+  foreach (schedules()['repls'] as $r) if ($r['pool'] === $pool && $r['rel'] === $rel && $r['target'] === $target) $every = $r['every'];
+  $args[] = SUFFIX[$every];
   if (!TASK) task(['cmd' => 'replicate', 'pool' => $pool, 'rel' => $rel, 'target' => $target]);
   must(array_merge([REPLICATE], $args), true);
   reply(['msg' => "Replicated $rel to $target"]);
