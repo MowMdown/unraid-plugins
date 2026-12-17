@@ -2,6 +2,10 @@
 # Array started: scheduled runs and replication may go again, after
 # taking away copies left unfinished by a crash or power loss.
 rm -f /var/run/snapshot-browser.stopping
+# Put the cron entry back if the live crontab lost it (another plugin or
+# script can rewrite /etc/cron.d/root without the .cron files).
+cron=/boot/config/plugins/snapshot-browser/snapshot-browser.cron
+[ -f "$cron" ] && ! grep -q 'snapshot-browser/scripts/autosnap' /etc/cron.d/root 2>/dev/null && /usr/local/sbin/update_cron
 mapfile -t mnts < <(awk '$3 == "btrfs" && $2 ~ "^/mnt/[^/]+$|^/mnt/(disks|remotes)/[^/]+$" {print $2}' /proc/mounts | sort -u)
 [ ${#mnts[@]} -gt 0 ] && /usr/local/emhttp/plugins/snapshot-browser/scripts/clean-incomplete "${mnts[@]}"
 exit 0
