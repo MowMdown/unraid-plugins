@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.17">
-<!ENTITY md5       "8dbb5c069637da1cca4281bc5fd8cb02">
+<!ENTITY version   "2026.12.17a">
+<!ENTITY md5       "76cfd4868babf6591b931f03e715ad9f">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,10 @@
 
 <CHANGES>
 ###&version;
+- snapshot-browser: load the Browse additions only on Browse pages
+- snapshot-browser: escape file names and keep restores inside the snapshot
+
+###2026.12.17
 - snapshot-browser: snapshot count without the +N of copies on other pools
 - snapshot-browser: one refresh path on the Browse page
 - The task watcher finds its task by command (unique arguments), then by
