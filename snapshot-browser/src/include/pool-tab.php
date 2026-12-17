@@ -39,7 +39,7 @@ $sbPools = $sbMulti ? [] : [$name];
 .sweet-alert input.sb-name{display:block;width:100%;max-width:440px;margin:8px auto 4px}
 .sweet-alert .sb-snapopts label{display:block;margin:6px 0}
 /* Popups with the snapshot picker: wide enough for long snapshot names. */
-.sweet-alert.sb-pickw{width:min(640px,95vw)!important;left:50%!important;margin-left:calc(-1*min(320px,47.5vw))!important;padding:17px 24px!important}
+.sweet-alert.sb-pickw{width:min(640px,95vw)!important;max-width:95vw!important;left:50%!important;top:50%!important;margin:0!important;transform:translate(-50%,-50%);padding:17px 24px!important}
 .sweet-alert table.sb-pick{margin:0 auto 12px;width:100%}
 .sweet-alert table.sb-pick td{padding:2px 4px;text-align:left;border:0}
 .sweet-alert table.sb-pick td:first-child{width:1%;white-space:nowrap;text-align:right}
@@ -229,12 +229,24 @@ function received(rel){
   Object.keys(data.items[rel].snaps).forEach(function(s){ (data.items[rel].snaps[s].peers || []).forEach(function(q){ p[q] = 1; }); });
   return Object.keys(p).map(function(q){ return q + '/' + rel; }).join(', ');
 }
+// Unraid's loading logo while a request takes over half a second (sleeping
+// disks spinning up), so the page doesn't look stuck. Shared by every tab.
+window.sbSpin = window.sbSpin || (function(){
+  var n = 0, t = null;
+  return function(on){
+    n = Math.max(0, n + (on ? 1 : -1));
+    clearTimeout(t);
+    if (n) t = setTimeout(function(){ $('div.spinner.fixed').show(); }, 500);
+    else $('div.spinner.fixed').hide();
+  };
+})();
 function post(args, done){
   args.pool = pool; args.csrf_token = csrf_token;
+  sbSpin(true);
   $.post(url, args, function(r){
     if (r && r.error) { oops(r.error); return; }
     if (done) done(r);
-  }, 'json').fail(function(x){ oops(x.responseText || 'Request failed'); });
+  }, 'json').fail(function(x){ oops(x.responseText || 'Request failed'); }).always(function(){ sbSpin(false); });
 }
 
 function load(){ post({cmd:'list'}, function(r){ data = r; destr(!!r.destructive); render(); }); }
