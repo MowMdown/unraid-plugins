@@ -118,8 +118,6 @@ function interval(n){
   var m = /^autosnap_.+_([a-z]+)$/.exec(n);
   return m ? PERIOD[LONG[m[1]] || m[1]] || '' : '';
 }
-// Copies on other pools this pool doesn't also have (the count shown).
-function awayN(it){ return Object.keys(it.away || {}).filter(function(k){ return !it.away[k].dup; }).length; }
 // Snapshot picker for Restore: Source (this pool, or one its snapshots
 // were replicated to), Date, then the snapshot, so a long list narrows
 // down. Days come from when each snapshot was made, not its name.
@@ -314,7 +312,7 @@ function render(){
     var from = ghost ? received(rel) : '';
     var check = it.store ? '<td class="sb-cb"></td>' : ghost ? cb('sb-grp', rel, allSel(rel), 'Select all its snapshots') : cb('sb-vol', rel, vsel[rel]);
     rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(root ? note() : '')+'</td><td class="sb-repl">'+(from ? '<span class="sb-dir">\u2190 '+esc(from)+'</span>' : '')+'</td><td></td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : sub)+
-      '</td><td>'+used(it.used)+'</td><td>'+(root ? total() : snaps.length)+(awayN(it) ? ' <small title="Copies replicated to other pools, to restore from">+'+awayN(it)+'</small>' : '')+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
+      '</td><td>'+used(it.used)+'</td><td>'+(root ? total() : snaps.length)+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){
       var key = 'snaps:'+r, cnt = Object.keys(data.items[r].snaps).length;

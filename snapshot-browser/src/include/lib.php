@@ -300,8 +300,7 @@ function shares(&$items, $pools, $pool, $fs, $top) {
 // pool (snapshot-browser:from). btrfs: every snapshot in another pool's
 // .snapshots/<rel> when <rel> is a subvolume here, and received ones even
 // when it is not (to restore a deleted one). Names this pool also has are
-// listed too, with dup set, so a restore can still read the other pool's
-// copy.
+// listed too, so a restore can still read the other pool's copy.
 function away($items, $pools, $pool, $fs) {
   $res = [];
   $when = fn($n, $p) => repl_time($n) ?? (autosnap_parse($n)[0] ?? (int)@filectime($p));
@@ -332,7 +331,7 @@ function away($items, $pools, $pool, $fs) {
       }
     }
     foreach ($found as $rel => $list)
-      foreach ($list as $n => $e) $res[$rel]["$n@$q"] = $e + ['name' => $n, 'pool' => $q, 'dup' => isset($items[$rel]['snaps'][$n]) || isset($items[$rel]['snaps'][preg_replace('/^replicate_/', 'autosnap_', $n)])];
+      foreach ($list as $n => $e) $res[$rel]["$n@$q"] = $e + ['name' => $n, 'pool' => $q];
   }
   foreach ($res as &$l) uasort($l, fn($a, $b) => $a['created'] <=> $b['created']);
   return $res;
