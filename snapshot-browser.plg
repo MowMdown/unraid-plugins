@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.16e">
-<!ENTITY md5       "025131765fc8848db34eea4f9787410f">
+<!ENTITY version   "2026.12.17">
+<!ENTITY md5       "8dbb5c069637da1cca4281bc5fd8cb02">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,18 @@
 
 <CHANGES>
 ###&version;
+- snapshot-browser: snapshot count without the +N of copies on other pools
+- snapshot-browser: one refresh path on the Browse page
+- The task watcher finds its task by command (unique arguments), then by
+- The loading logo is hidden only when we showed it, so Unraid's own
+- Browse page: restores, rollbacks and replications redraw the list as
+- Unraid's loading logo shows while a request waits (sleeping disks);
+- Snapshot picker popups center the way Unraid 7 centers dialogs.
+- Rollback no longer calls a rollback "Fast-forwarded" when its source
+- build.sh: feed grep -q with &lt;&lt;&lt; instead of a pipe (ShellCheck SC2337).
+- snapshot-browser: restore cron entry on array start if the live crontab lost it
+
+###2026.12.16e
 - Replication sends the source's autosnaps as replicate_ copies with the same _h/_d/_w marker (manual snapshots are skipped)
 - Target keeps a Prune policy: Mirror source, or a retention policy
 - Quiet moved from retention policies to each snapshot schedule
