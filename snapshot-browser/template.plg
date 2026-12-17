@@ -32,48 +32,6 @@ echo '# snapshot-browser scheduled snapshots
 */15 * * * * &emhttp;/scripts/autosnap --quiet &gt;/dev/null 2&gt;&amp;1
 */15 * * * * &emhttp;/scripts/autorepl --quiet &gt;/dev/null 2&gt;&amp;1' &gt; /boot/config/plugins/&name;/&name;.cron
 /usr/local/sbin/update_cron
-# With user shares on, a top-level .snapshots on a pool or disk shows up as a
-# share. Give it its own settings: one primary storage and no secondary, so
-# mover never moves it, and no SMB/NFS export. Written once: edits are kept.
-cfg=/boot/config/shares/.snapshots.cfg
-if [ ! -e "$cfg" ]; then
-  mkdir -p /boot/config/shares
-  # Primary: a pool that has a .snapshots, else any mounted pool (a pool
-  # config can exist without a pool, e.g. boot).
-  first="" any=""
-  for p in /boot/config/pools/*.cfg; do
-    [ -e "$p" ] || continue
-    n=${p##*/}; n=${n%.cfg}
-    mountpoint -q "/mnt/$n" || continue
-    [ -n "$any" ] || any=$n
-    if [ -d "/mnt/$n/.snapshots" ]; then first=$n; break; fi
-  done
-  [ -n "$first" ] || first=$any
-  if [ -n "$first" ]; then use=only; else use=no; fi
-  cat &gt; "$cfg" &lt;&lt;EOF
-shareComment="Snapshots (snapshot-browser)"
-shareInclude=""
-shareExclude=""
-shareUseCache="$use"
-shareCachePool="$first"
-shareCachePool2=""
-shareCOW="auto"
-shareAllocator="highwater"
-shareSplitLevel=""
-shareFloor="0"
-shareExport="-"
-shareFruit="no"
-shareCaseSensitive="auto"
-shareSecurity="public"
-shareReadList=""
-shareWriteList=""
-shareVolsizelimit=""
-shareExportNFS="-"
-shareExportNFSFsid="0"
-shareSecurityNFS="public"
-shareHostListNFS=""
-EOF
-fi
 echo "&name; &version; installed"
 </INLINE>
 </FILE>
