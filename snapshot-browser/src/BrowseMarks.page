@@ -1,5 +1,6 @@
 Menu="Buttons:199"
 Link="nav-user"
+Cond="substr(strtok($_SERVER['REQUEST_URI'], '?'), -7) == '/Browse'"
 ---
 <style>
 /* Unraid task window: wrap long lines (paths) instead of scrolling sideways. */
@@ -30,20 +31,19 @@ tr.sb-ghost td{font-style:italic}
 .sb-vtable a{cursor:pointer;margin-right:10px;white-space:nowrap}
 </style>
 <script>
-// File browser additions:
+// File browser additions (the Cond above loads this page only on Browse):
 // - icons for zfs datasets, btrfs subvolumes and snapshots
 // - Action menu: Restore (versions popup), History (files: versions as rows
 //   under the file), View snapshots, Take snapshot and Replicate
 //   (datasets/subvolumes)
 // - deleted files and folders still in a snapshot as gray history rows
 $(function(){
-  if (!/\/Browse$/.test(location.pathname)) return;
   var dir = new URLSearchParams(location.search).get('dir') || '';
   if (!/^\/mnt\//.test(dir) || /^\/mnt\/user0?(\/|$)/.test(dir)) return;
   var pool = '', url = '/plugins/snapshot-browser/include/actions.php';
   var icons = {dataset:['database','ZFS dataset'], subvolume:['database','Btrfs subvolume'], snapshot:['camera','Snapshot'],
     store:['camera','Btrfs snapshots']};
-  function esc(s){ return $('<div>').text(s).html(); }
+  function esc(s){ return $('<div>').text(s).html().replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
   function size(b){ if (b === null) return ''; var u=['B','KB','MB','GB','TB'], i=0; while (b >= 1000 && i < 4) { b /= 1000; i++; } return (i ? b.toFixed(1) : b)+' '+u[i]; }
   // Short date for table rows: 2026-12-13 20:30
   function stamp(t){ var d = new Date(t*1000), z = function(n){ return (n < 10 ? '0' : '')+n; };

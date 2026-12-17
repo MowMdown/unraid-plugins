@@ -82,7 +82,7 @@ Markdown="false"
 $(function(){
   var url = '/plugins/snapshot-browser/include/actions.php';
   var PER = ['frequent','hourly','daily','weekly','monthly','yearly'];
-  var esc = function(t){ return $('<div>').text(t).html(); };
+  var esc = function(t){ return $('<div>').text(t).html().replace(/"/g, '&quot;').replace(/'/g, '&#39;'); };
   var data = null, saved = {}, pols = {}, jobs = [], repls = [];
   var EVERY = {frequent:'every 15 min', hourly:'hourly', daily:'daily', weekly:'weekly'};
   var rkey = function(r){ return label(r)+'>'+r.target; };
