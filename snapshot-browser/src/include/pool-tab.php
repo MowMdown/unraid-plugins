@@ -123,7 +123,7 @@ function interval(n){
 // Snapshot picker for Restore: Source (this pool, or one its snapshots
 // were replicated to), Date, then the snapshot, so a long list narrows
 // down. Days come from when each snapshot was made, not its name.
-// list: [{key, name, pool, created}]; here is this pool.
+// list: [{key, name, pool, created, taken}], newest taken first; here is this pool.
 function stamp(t){ var d = new Date(t*1000), z = function(n){ return (n < 10 ? '0' : '')+n; };
   return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes()); }
 function picker(list, here){
@@ -137,7 +137,7 @@ function picker(list, here){
 // Call once the popup with picker(list) is open.
 function pickerWire(list, here){
   var fill = function(keepDay){
-    var src = $('#sb-src').val(), mine = list.filter(function(x){ return !src || x.pool == src; }).sort(function(a, b){ return b.created - a.created; });
+    var src = $('#sb-src').val(), mine = list.filter(function(x){ return !src || x.pool == src; }).sort(function(a, b){ return b.taken - a.taken; });
     if (!keepDay) {
       var days = [], n = {};
       mine.forEach(function(x){ var d = stamp(x.created).slice(0, 10); if (!n[d]) { n[d] = 0; days.push(d); } n[d]++; });
@@ -486,10 +486,10 @@ $body.on('click', 'a[data-a]', function(){
     break;
   case 'restorevol':
     // Its snapshots here and the copies replicated to other pools.
-    var it = data.items[rel], list = Object.keys(it.snaps).map(function(s){ return {key:s, name:s, pool:pool, created:it.snaps[s].created}; })
+    var it = data.items[rel], list = Object.keys(it.snaps).map(function(s){ return {key:s, name:s, pool:pool, created:it.snaps[s].created, taken:it.snaps[s].taken}; })
       .concat(Object.keys(it.away || {}).map(function(k){ var a = it.away[k];
         var here = Object.keys(it.snaps).filter(function(s){ return (it.snaps[s].as || {})[a.pool] === a.name; })[0];
-        return {key:k, name:a.name, pool:a.pool, created:a.created, here:here}; }));
+        return {key:k, name:a.name, pool:a.pool, created:a.created, taken:a.created, here:here}; }));
     if (!list.length) { oops('No snapshots to restore from'); break; }
     var zfs = data.fs == 'zfs';
     var body = 'Makes a writable '+kind()+' on <b>'+esc(pool)+'</b> from the snapshot below.'+(Object.keys(it.snaps).length ? ' The received snapshots are left as they are, so replication into them keeps working.' : '')+'<br><br>'+picker(list, pool);
