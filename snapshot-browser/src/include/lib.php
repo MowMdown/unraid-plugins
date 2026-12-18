@@ -150,7 +150,7 @@ function listing($top, $z, $fs) {
       [$ds, $snap] = explode('@', $n, 2);
       $rel = $ds == $z ? '' : substr($ds, strlen($z) + 1);
       // zfs snapshots are always read-only.
-      if (isset($items[$rel])) $items[$rel]['snaps'][$snap] = ['used' => (int)$used, 'created' => (int)$created, 'ro' => true, 'guid' => $guid,
+      if (isset($items[$rel])) $items[$rel]['snaps'][$snap] = ['used' => (int)$used, 'created' => (int)$created, 'taken' => (int)$created, 'ro' => true, 'guid' => $guid,
         'path' => $items[$rel]['mnt'] ? $items[$rel]['mnt']."/.zfs/snapshot/$snap" : null];
     }
     // Held snapshots (zfs hold) get holds => [tags]: zfs won't destroy them.
@@ -186,8 +186,10 @@ function listing($top, $z, $fs) {
     // A subvolume shows how much data it holds (referenced) ...
     else $items[$p] = ['used' => $qg[$ids[$p]][0] ?? null, 'snaps' => [], 'mnt' => "$top/$p", 'ro' => isset($ro[$p])];
   }
-  // Creation times (otime, printed in local time); -s lists only real
-  // snapshots, so received ones fall back to the folder's change time.
+  // Creation times (otime, printed in local time), else the folder's
+  // change time. A received copy was created when it arrived, so taken is
+  // when the snapshot it copies was taken (the time in a replicate_ or
+  // autosnap_ name): snapshots are listed in that order.
   $otime = [];
   $tz = trim(must(['date', '+%z']));
   foreach (explode("\n", must(['btrfs', 'subvolume', 'list', '-s', $top])) as $l)
@@ -207,9 +209,10 @@ function listing($top, $z, $fs) {
     // No subvolume of that name here: snapshots received from another pool.
     if (!isset($items[$rel])) $items[$rel] = ['used' => null, 'snaps' => [], 'mnt' => null, 'ro' => false, 'orphan' => true, 'recv' => true];
     // ... and a snapshot what deleting it would free (exclusive), like zfs.
-    $items[$rel]['snaps'][$name] = ['used' => $qg[$ids[$s] ?? 0][1] ?? null, 'ro' => isset($ro[$s]), 'created' => $otime[$s] ?? (int)@filectime("$top/$s"), 'path' => "$top/$s"];
+    $created = $otime[$s] ?? (int)@filectime("$top/$s");
+    $items[$rel]['snaps'][$name] = ['used' => $qg[$ids[$s] ?? 0][1] ?? null, 'ro' => isset($ro[$s]), 'created' => $created, 'taken' => repl_time($name) ?? autosnap_parse($name)[0] ?? $created, 'path' => "$top/$s"];
   }
-  foreach ($items as &$it) uasort($it['snaps'], fn($a, $b) => $a['created'] <=> $b['created']);
+  foreach ($items as &$it) uasort($it['snaps'], fn($a, $b) => $a['taken'] <=> $b['taken']);
   unset($it);
   // A subvolume made from one of its own snapshots (Restore, Rollback)
   // gets at => that snapshot: going to a newer one is a fast forward.
@@ -375,9 +378,9 @@ function pull($items, $pools, $pool, $fs, $top, $rel, $aw) {
     if ($there === null) continue;
     // This pool already has this very snapshot, under another name.
     if ($there === $n) { out("Using $dir/$s, this pool's copy of $n\n"); return $s; }
-    // Times as the other pool has them: copies here are dated when they
-    // were received, so a batch of them looks equally close.
-    $d = abs(($items[$rel]['away']["$there@{$aw['pool']}"]['created'] ?? $sn['created']) - $aw['created']);
+    // When each was taken, as the other pool dates them: copies here were
+    // created when they arrived, so a batch of them would look equally close.
+    $d = abs(($items[$rel]['away']["$there@{$aw['pool']}"]['created'] ?? $sn['taken']) - $aw['created']);
     if ($gap === null || $d < $gap) { $gap = $d; $parent = dirname($aw['path'])."/$there"; }
   }
   out("Receiving $n from {$aw['pool']}".($parent ? ' (changes since '.basename($parent).')' : ' (full copy)')."...\n");

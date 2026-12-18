@@ -224,7 +224,7 @@ if ($cmd == 'marks') {
   $snaps = [];
   foreach ($items as $it) {
     if (!$it['snaps'] || !$it['mnt']) continue;
-    foreach ($it['snaps'] as $n => $sn) if ($sn['path']) $snaps[$it['mnt']][] = ['name' => $n, 'path' => $sn['path'], 'used' => $sn['used'], 'created' => $sn['created']];
+    foreach ($it['snaps'] as $n => $sn) if ($sn['path']) $snaps[$it['mnt']][] = ['name' => $n, 'path' => $sn['path'], 'used' => $sn['used'], 'created' => $sn['created'], 'taken' => $sn['taken']];
   }
   // btrfs copies on other pools of each subvolume here, for History,
   // Restore and Roll back: key ("<snapshot>@<pool>"), name, pool, created,
@@ -232,7 +232,7 @@ if ($cmd == 'marks') {
   shares($items, $pools, $pool, $fs, $top);
   $away = [];
   $here = fn($it, $a) => array_key_first(array_filter($it['snaps'], fn($sn) => ($sn['as'][$a['pool']] ?? null) === $a['name']));
-  $keyed = fn($it) => array_values(array_map(fn($k, $a) => ['key' => (string)$k, 'name' => $a['name'], 'pool' => $a['pool'], 'created' => $a['created'], 'here' => $here($it, $a)], array_keys($it['away'] ?? []), $it['away'] ?? []));
+  $keyed = fn($it) => array_values(array_map(fn($k, $a) => ['key' => (string)$k, 'name' => $a['name'], 'pool' => $a['pool'], 'created' => $a['created'], 'taken' => $a['created'], 'here' => $here($it, $a)], array_keys($it['away'] ?? []), $it['away'] ?? []));
   if ($fs == 'btrfs') foreach ($items as $it) if ($it['mnt'] && !empty($it['away'])) $away[$it['mnt']] = $keyed($it);
   $snapped = array_values(array_unique(array_merge(array_keys($snaps), array_keys($away))));
   // Read-only datasets, subvolumes and snapshots get a lock in the browser.
@@ -252,7 +252,7 @@ if ($cmd == 'marks') {
     $list = [];
     foreach ($it['snaps'] as $n => $sn) {
       foreach ($sn['peers'] ?? [] as $q) $from["$q/$rel"] = 1;
-      $list[] = ['key' => (string)$n, 'name' => $n, 'pool' => $pool, 'created' => $sn['created']];
+      $list[] = ['key' => (string)$n, 'name' => $n, 'pool' => $pool, 'created' => $sn['created'], 'taken' => $sn['taken']];
     }
     $recv[$at] = ['rel' => $rel, 'from' => array_keys($from), 'snaps' => array_merge($list, $keyed($it)), 'gone' => !$it['snaps']];
   }

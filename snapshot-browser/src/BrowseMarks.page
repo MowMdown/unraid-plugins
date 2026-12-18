@@ -72,7 +72,7 @@ $(function(){
   // Snapshot picker for Roll back and Restore: Source (this pool, or one
   // its snapshots were replicated to), Date, then the snapshot, so a long
   // list narrows down. Days come from when each snapshot was made, not
-  // its name. list: [{key, name, pool, created}].
+  // its name. list: [{key, name, pool, created, taken}], newest taken first.
   function day(t){ return stamp(t).slice(0, 10); }
   function pools(list){
     var ps = [];
@@ -91,7 +91,7 @@ $(function(){
   function pickerWire(list){
     var here = pool;
     var fill = function(keepDay){
-      var src = $('#sb-src').val(), mine = list.filter(function(x){ return !src || x.pool == src; }).sort(function(a, b){ return b.created - a.created; });
+      var src = $('#sb-src').val(), mine = list.filter(function(x){ return !src || x.pool == src; }).sort(function(a, b){ return b.taken - a.taken; });
       if (!keepDay) {
         var days = [], n = {};
         mine.forEach(function(x){ var d = day(x.created); if (!n[d]) { n[d] = 0; days.push(d); } n[d]++; });
@@ -417,7 +417,7 @@ $(function(){
     var rollback = function(p, list, fwd){
       var name = p.split('/').pop(), word = fwd ? 'Fast forward' : 'Roll back';
       // Rolling back can also use copies replicated to another pool (btrfs).
-      var all = list.map(function(x){ return {key:x.name, name:x.name, pool:pool, created:x.created}; }).concat(fwd ? [] : (r.away || {})[p] || []);
+      var all = list.map(function(x){ return {key:x.name, name:x.name, pool:pool, created:x.created, taken:x.taken}; }).concat(fwd ? [] : (r.away || {})[p] || []);
       var pick = picker(all);
       var text = (fwd ? 'Everything in <b>'+esc(name)+'</b> moves forward to the snapshot below. Changes made in it since <b>'+esc(r.at[p])+'</b> are lost.'
         : 'Everything in <b>'+esc(name)+'</b> goes back to the snapshot below. Changes made since then are lost.')+'<br><br>'+pick+
