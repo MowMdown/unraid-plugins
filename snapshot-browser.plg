@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.17c">
-<!ENTITY md5       "1cde2e0fea0af049a1085c57d6b9dfaf">
+<!ENTITY version   "2026.12.17d">
+<!ENTITY md5       "6d9515f89ea9a2f56fd569aa7572d902">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,13 @@
 
 <CHANGES>
 ###&version;
+- snapshot-browser: clean-incomplete: plain if for the mount check (SC2015)
+- Replication and restores from another pool keep each snapshot's name on
+- A btrfs copy is marked (.snapshots/&lt;rel&gt;/.&lt;name&gt;.receiving) while it is
+- Restores from another pool hold the receive lock, so cleanup never
+- CA overview lists the main features, scheduled pruning and replication,
+
+###2026.12.17c
 - snapshot-browser: list snapshots in the order they were taken
 
 ###2026.12.17b
