@@ -1,6 +1,6 @@
 Menu="Utilities"
 Type="xmenu"
-Title="Snapshot Manager"
+Title="Snapshot Browser"
 Icon="fa-camera"
 Tag="camera"
 Tabs="true"

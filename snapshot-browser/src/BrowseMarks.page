@@ -359,7 +359,7 @@ $(function(){
           };
           var live = inHist(p) && !/\/\.(zfs|snapshots)(\/|$)/.test(p), k = r.marks[p];
           // A whole live subvolume/dataset has no versions of its own to pick
-          // from: it goes back with Roll back or the Snapshot Manager.
+          // from: it goes back with Roll back or the Snapshot Browser.
           var whole = k == 'dataset' || k == 'subvolume' || (r.rels && p in r.rels);
           if (live && !whole) add('Restore', 'fa-undo', versions);
           if (live && row.attr('type') == 'f') add((p in shown) ? 'Hide history' : 'History', 'fa-clock-o', toggleHistory);
@@ -376,7 +376,7 @@ $(function(){
           }
           if (r.received && r.received[p]) add('Restore', 'fa-download', restoreReceived);
           // A pool or drive's own folder (Unassigned Devices too) opens the
-          // Snapshot Manager there.
+          // Snapshot Browser there.
           var id = p.replace(/^\/mnt\//, '');
           if (r.pools && r.pools.indexOf(id) >= 0 && p == '/mnt/'+id) add('Manage snapshots', 'fa-camera', function(){ location.href = '/Settings/SnapshotManager?pool='+encodeURIComponent(id); });
         }
