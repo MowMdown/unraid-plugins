@@ -227,9 +227,12 @@ if ($cmd == 'marks') {
     foreach ($it['snaps'] as $n => $sn) if ($sn['path']) $snaps[$it['mnt']][] = ['name' => $n, 'path' => $sn['path'], 'used' => $sn['used'], 'created' => $sn['created']];
   }
   // btrfs copies on other pools of each subvolume here, for History,
-  // Restore and Roll back: key ("<snapshot>@<pool>"), name, pool, created.
+  // Restore and Roll back: key ("<snapshot>@<pool>"), name, pool, created,
+  // and here: this pool's name for the same snapshot, when it has one.
+  shares($items, $pools, $pool, $fs, $top);
   $away = [];
-  $keyed = fn($it) => array_values(array_map(fn($k, $a) => ['key' => (string)$k, 'name' => $a['name'], 'pool' => $a['pool'], 'created' => $a['created']], array_keys($it['away'] ?? []), $it['away'] ?? []));
+  $here = fn($it, $a) => array_key_first(array_filter($it['snaps'], fn($sn) => ($sn['as'][$a['pool']] ?? null) === $a['name']));
+  $keyed = fn($it) => array_values(array_map(fn($k, $a) => ['key' => (string)$k, 'name' => $a['name'], 'pool' => $a['pool'], 'created' => $a['created'], 'here' => $here($it, $a)], array_keys($it['away'] ?? []), $it['away'] ?? []));
   if ($fs == 'btrfs') foreach ($items as $it) if ($it['mnt'] && !empty($it['away'])) $away[$it['mnt']] = $keyed($it);
   $snapped = array_values(array_unique(array_merge(array_keys($snaps), array_keys($away))));
   // Read-only datasets, subvolumes and snapshots get a lock in the browser.
@@ -240,7 +243,6 @@ if ($cmd == 'marks') {
   }
   // Received subvolumes/datasets with nothing writable at their place,
   // shown as ghost rows with Restore: where it would be => details.
-  shares($items, $pools, $pool, $fs, $top);
   $recv = [];
   foreach ($items as $rel => $it) {
     if (empty($it['recv']) || (!$it['snaps'] && empty($it['away']))) continue;

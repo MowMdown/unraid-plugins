@@ -229,8 +229,9 @@ function listing($top, $z, $fs) {
 
 // shares marks replicated snapshots. A snapshot that another pool of the
 // same kind holds too (zfs: same guid; btrfs: a fully received copy of it
-// under the same .snapshots/<rel>) gets peers => [pools], and recv => true on the
-// side that received it. For each peer, the newest shared snapshot is the
+// under the same .snapshots/<rel>) gets peers => [pools], btrfs also its
+// name there (as => [pool => name], replicate_ and autosnap_ copies differ),
+// and recv => true on the side that received it. For each peer, the newest shared snapshot is the
 // replication base (base => [pools]): scripts/replicate sends changes from
 // it, picking it the same way.
 function shares(&$items, $pools, $pool, $fs, $top) {
@@ -267,8 +268,8 @@ function shares(&$items, $pools, $pool, $fs, $top) {
       foreach ($ids("/mnt/$q") as $path => [$u, $ru]) {
         if (strpos($path, '.snapshots/') !== 0) continue;
         $rel = dirname(substr($path, strlen('.snapshots/')));
-        $other[$rel]['u'][$u] = 1;
-        if ($ru != '-') $other[$rel]['r'][$ru] = 1;
+        $other[$rel]['u'][$u] = basename($path);
+        if ($ru != '-') $other[$rel]['r'][$ru] = basename($path);
       }
     if ($fs == 'zfs') {
       [$rc, $out] = run(['zfs', 'list', '-H', '-p', '-o', 'name,guid', '-t', 'snapshot', '-r', $p['z']]);
@@ -283,9 +284,12 @@ function shares(&$items, $pools, $pool, $fs, $top) {
       if ($rel === '' || !$it['snaps']) continue;
       $base = null;
       foreach ($it['snaps'] as $n => &$sn) {  // oldest first: the last match is the base
-        $shared = $fs == 'zfs' ? isset($other[$rel][$sn['guid'] ?? ''])
-          : (($a = $mine[".snapshots/$rel/$n"] ?? null) && (isset($other[$rel]['r'][$a[0]]) || ($a[1] != '-' && isset($other[$rel]['u'][$a[1]]))));
-        if ($shared) { $sn['peers'][] = $q; $base = $n; }
+        if ($fs == 'zfs') $as = isset($other[$rel][$sn['guid'] ?? '']) ? $n : null;
+        else {
+          $a = $mine[".snapshots/$rel/$n"] ?? null;
+          $as = $a ? ($other[$rel]['r'][$a[0]] ?? ($a[1] != '-' ? $other[$rel]['u'][$a[1]] ?? null : null)) : null;
+        }
+        if ($as !== null) { $sn['peers'][] = $q; $sn['as'][$q] = $as; $base = $n; }
       }
       unset($sn);
       if ($base !== null) $it['snaps'][$base]['base'][] = $q;
@@ -367,9 +371,14 @@ function pull($items, $pools, $pool, $fs, $top, $rel, $aw) {
   $parent = null;
   $gap = null;
   if (!$dup) foreach ($items[$rel]['snaps'] as $s => $sn) {
-    if (!in_array($aw['pool'], $sn['peers'] ?? [], true)) continue;
-    $d = abs($sn['created'] - $aw['created']);
-    if ($gap === null || $d < $gap) { $gap = $d; $parent = dirname($aw['path'])."/$s"; }
+    $there = $sn['as'][$aw['pool']] ?? null;
+    if ($there === null) continue;
+    // This pool already has this very snapshot, under another name.
+    if ($there === $n) { out("Using $dir/$s, this pool's copy of $n\n"); return $s; }
+    // Times as the other pool has them: copies here are dated when they
+    // were received, so a batch of them looks equally close.
+    $d = abs(($items[$rel]['away']["$there@{$aw['pool']}"]['created'] ?? $sn['created']) - $aw['created']);
+    if ($gap === null || $d < $gap) { $gap = $d; $parent = dirname($aw['path'])."/$there"; }
   }
   out("Receiving $n from {$aw['pool']}".($parent ? ' (changes since '.basename($parent).')' : ' (full copy)')."...\n");
   // receive names the copy after the snapshot: a dup goes into a folder

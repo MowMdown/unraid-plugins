@@ -101,10 +101,11 @@ $(function(){
       $('#sb-opt').html(mine.filter(function(x){ return !d || day(x.created) == d; }).map(function(x){ return '<option value="'+esc(x.key)+'">'+esc(x.name)+' ('+esc(stamp(x.created))+')</option>'; }).join(''));
       note();
     };
-    // A copy on another pool is received back here first: say so.
+    // A copy on another pool is received back here first, unless this
+    // pool already has it under another name: say which.
     var note = function(){
       var x = list.filter(function(x){ return x.key == $('#sb-opt').val(); })[0];
-      $('#sb-awaynote').toggle(!!x && x.pool != here).html(x ? 'This snapshot is on <b>/mnt/'+esc(x.pool)+'</b>: it is copied back to this pool first.' : '');
+      $('#sb-awaynote').toggle(!!x && x.pool != here).html(!x ? '' : x.here ? 'This pool already has this snapshot as <b>'+esc(x.here)+'</b>: that copy is used.' : 'This snapshot is on <b>/mnt/'+esc(x.pool)+'</b>: it is copied back to this pool first.');
     };
     $('#sb-opt').off('change').on('change', note);
     $('#sb-src').off('change').on('change', function(){ fill(false); });
