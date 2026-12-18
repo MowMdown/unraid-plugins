@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.17b">
-<!ENTITY md5       "4dc1d44ed34b4f269b957cc0cdea4033">
+<!ENTITY version   "2026.12.17c">
+<!ENTITY md5       "1cde2e0fea0af049a1085c57d6b9dfaf">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,9 @@
 
 <CHANGES>
 ###&version;
+- snapshot-browser: list snapshots in the order they were taken
+
+###2026.12.17b
 - snapshot-browser: restore and roll back from a copy on another pool by its name there
 
 ###2026.12.17a
