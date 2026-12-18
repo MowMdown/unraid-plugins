@@ -30,32 +30,50 @@ case 'convert':
     warn("Before converting $name", $list, implode(' ', $risk));
   }
   if (!TASK) task(['cmd' => 'convert', 'pool' => $pool, 'rel' => $rel, 'name' => $name]);
+
+  $kind = $fs == 'zfs' ? 'dataset' : 'subvolume';
+  out("Converting $f into a $kind\n");
+  out("Checked: a plain folder, nothing mounted inside, $old is free\n");
   // Free space, in the task: du can take a while on a big folder.
-  if ($fs == 'zfs' && !bclone($ds)) {
-    out("Checking free space...\n");
+  if ($fs == 'btrfs') out("Space: reflink copy, no extra space needed\n");
+  elseif (bclone($ds)) out("Space: block cloning is on, no extra space needed\n");
+  else {
+    out("Space: measuring $f...\n");
     [, $du] = run(['du', '-sxB1', $f]);
     $need = (int)$du; $free = (int)zprop($ds, 'available')[0];
-    if ($need > $free) fail(sprintf('Needs %.1f GB free to copy it, only %.1f GB free', $need / 1e9, $free / 1e9));
+    out(sprintf("Space: needs %.1f GB, %.1f GB free\n", $need / 1e9, $free / 1e9));
+    if ($need > $free) fail('Not enough free space, nothing changed');
   }
 
   $st = stamp();
   if ($fs == 'zfs') {
     $tmpds = "$ds/{$name}_convert_$st";
+    out("Creating dataset $tmpds\n");
     must(['zfs', 'create', $tmpds]);
     $tmp = zprop($tmpds, 'mountpoint')[0];
-    $undo = fn() => run(['zfs', 'destroy', '-r', $tmpds]);
+    $undo = function() use ($tmpds) { out("Undoing: destroying $tmpds\n"); run(['zfs', 'destroy', '-r', $tmpds]); };
   } else {
     $tmp = "$in/.$name.convert-$st";
+    out("Creating subvolume $tmp\n");
     must(['btrfs', 'subvolume', 'create', $tmp]);
-    $undo = fn() => run(['btrfs', 'subvolume', 'delete', $tmp]);
+    $undo = function() use ($tmp) { out("Undoing: deleting $tmp\n"); run(['btrfs', 'subvolume', 'delete', $tmp]); };
   }
-  out("Copying $f into the new ".($fs == 'zfs' ? 'dataset' : 'subvolume')."...\n");
-  [$rc, , $err] = run(['cp', '-a', $fs == 'btrfs' ? '--reflink=always' : '--reflink=auto', "$f/.", "$tmp/"]);
-  if ($rc != 0) { $undo(); fail('Copy failed, nothing changed: '.trim($err)); }
+  out("Copying $f/ to $tmp/\n");
+  $t0 = time();
+  if (stream(['cp', '-av', $fs == 'btrfs' ? '--reflink=always' : '--reflink=auto', "$f/.", "$tmp/"]) != 0) { $undo(); fail('Copy failed, nothing changed'); }
+  [, $cnt] = run(['find', $tmp, '-xdev', '-mindepth', '1', '-printf', '.']);
+  out(sprintf("Copied %d files and folders in %ds\n", strlen($cnt), time() - $t0));
+  out("Setting owner and permissions from $f\n");
   foreach (['chown', 'chmod'] as $c) run([$c, "--reference=$f", $tmp]);
+  out("Renaming $f to $old\n");
   if (!@rename($f, $old)) { $undo(); fail("Cannot rename $f, nothing changed"); }
-  if ($fs == 'zfs') [$rc, , $err] = run(['zfs', 'rename', $tmpds, "$ds/$name"]);
-  else { $rc = @rename($tmp, $f) ? 0 : 1; $err = "cannot rename $tmp"; }
-  if ($rc != 0) { @rename($old, $f); $undo(); fail('Convert failed, nothing changed: '.trim($err)); }
+  if ($fs == 'zfs') {
+    out("Renaming dataset $tmpds to $ds/$name (mounts at $f)\n");
+    [$rc, , $err] = run(['zfs', 'rename', $tmpds, "$ds/$name"]);
+  } else {
+    out("Renaming $tmp to $f\n");
+    $rc = @rename($tmp, $f) ? 0 : 1; $err = "cannot rename $tmp";
+  }
+  if ($rc != 0) { out("Undoing: renaming $old back to $f\n"); @rename($old, $f); $undo(); fail('Convert failed, nothing changed: '.trim($err)); }
   reply(['msg' => "Converted $name. The old folder is kept as ".basename($old).': delete it when you are happy.']);
 }

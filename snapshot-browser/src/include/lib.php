@@ -33,25 +33,29 @@ function run(array $argv) {
   fclose($pipes[1]); fclose($pipes[2]);
   return [proc_close($p), $out, $err];
 }
+// stream runs argv with its output (stdout and stderr) going to the task
+// window, and returns its exit code. Whole lines are sent; a progress update
+// (rsync starts it with \r) is sent ending in \r, which the window redraws
+// in place.
+function stream(array $argv) {
+  $p = proc_open($argv, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
+  if (!is_resource($p)) return 127;
+  $buf = '';
+  while (($c = fread($pipes[1], 8192)) !== false && $c !== '') {
+    $buf .= $c;
+    while (preg_match('/^([^\r\n]*)([\r\n])/', $buf, $m)) {
+      $buf = substr($buf, strlen($m[0]));
+      if ($m[1] !== '') out($m[1].$m[2]);
+    }
+  }
+  if ($buf !== '') out("$buf\n");
+  fclose($pipes[1]);
+  return proc_close($p);
+}
 // must runs argv or fails; $stream sends its output to the task window.
 function must(array $argv, $stream = false) {
   if (TASK && $stream) {
-    // Stream combined output into the task window.
-    $p = proc_open($argv, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
-    if (!is_resource($p)) fail('cannot run '.$argv[0]);
-    // Send whole lines; a progress update (rsync starts it with \r) is sent
-    // ending in \r, which the task window redraws in place.
-    $buf = '';
-    while (($c = fread($pipes[1], 8192)) !== false && $c !== '') {
-      $buf .= $c;
-      while (preg_match('/^([^\r\n]*)([\r\n])/', $buf, $m)) {
-        $buf = substr($buf, strlen($m[0]));
-        if ($m[1] !== '') out($m[1].$m[2]);
-      }
-    }
-    if ($buf !== '') out("$buf\n");
-    fclose($pipes[1]);
-    if (proc_close($p) != 0) fail($argv[0].' failed');
+    if (stream($argv) != 0) fail($argv[0].' failed');
     return '';
   }
   [$rc, $out, $err] = run($argv);
