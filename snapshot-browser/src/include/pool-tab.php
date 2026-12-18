@@ -147,10 +147,11 @@ function pickerWire(list, here){
     $('#sb-opt').html(mine.filter(function(x){ return !d || stamp(x.created).slice(0, 10) == d; }).map(function(x){ return '<option value="'+esc(x.key)+'">'+esc(x.name)+' ('+esc(stamp(x.created))+')</option>'; }).join(''));
     note();
   };
-  // A copy on another pool is received back here first: say so.
+  // A copy on another pool is received back here first, unless this
+  // pool already has it under another name: say which.
   var note = function(){
     var x = list.filter(function(x){ return x.key == $('#sb-opt').val(); })[0];
-    $('#sb-awaynote').toggle(!!x && x.pool != here).html(x ? 'This snapshot is on <b>/mnt/'+esc(x.pool)+'</b>: it is copied back to this pool first.' : '');
+    $('#sb-awaynote').toggle(!!x && x.pool != here).html(!x ? '' : x.here ? 'This pool already has this snapshot as <b>'+esc(x.here)+'</b>: that copy is used.' : 'This snapshot is on <b>/mnt/'+esc(x.pool)+'</b>: it is copied back to this pool first.');
   };
   $('#sb-opt').off('change').on('change', note);
   $('#sb-src').off('change').on('change', function(){ fill(false); });
@@ -486,7 +487,9 @@ $body.on('click', 'a[data-a]', function(){
   case 'restorevol':
     // Its snapshots here and the copies replicated to other pools.
     var it = data.items[rel], list = Object.keys(it.snaps).map(function(s){ return {key:s, name:s, pool:pool, created:it.snaps[s].created}; })
-      .concat(Object.keys(it.away || {}).map(function(k){ var a = it.away[k]; return {key:k, name:a.name, pool:a.pool, created:a.created}; }));
+      .concat(Object.keys(it.away || {}).map(function(k){ var a = it.away[k];
+        var here = Object.keys(it.snaps).filter(function(s){ return (it.snaps[s].as || {})[a.pool] === a.name; })[0];
+        return {key:k, name:a.name, pool:a.pool, created:a.created, here:here}; }));
     if (!list.length) { oops('No snapshots to restore from'); break; }
     var zfs = data.fs == 'zfs';
     var body = 'Makes a writable '+kind()+' on <b>'+esc(pool)+'</b> from the snapshot below.'+(Object.keys(it.snaps).length ? ' The received snapshots are left as they are, so replication into them keeps working.' : '')+'<br><br>'+picker(list, pool);
