@@ -2,13 +2,13 @@
 # replicate <zfs|btrfs> <source pool> <relative name> <target pool> [<suffix>]
 # Sends the source's autosnap_ snapshots that came after the newest one
 # both sides share, oldest first, each as the changes since the one before.
-# On the target each is named replicate_<stamp>_<suffix>, after its
-# autosnap. With no autosnap newer than the shared one, it first takes
+# On the target each keeps its name, as btrfs and zfs receive it. With
+# no autosnap newer than the shared one, it first takes
 # autosnap_<now>_<suffix> (default d). Other snapshots (manual ones) are
 # never sent: the next autosnap's changes cover them.
-#   zfs:   pool/rel@autosnap_X  ->  target/rel@replicate_X (unmounted,
+#   zfs:   pool/rel@autosnap_X  ->  target/rel@autosnap_X (unmounted,
 #          read-only, tagged snapshot-browser:from=pool/rel)
-#   btrfs: pool/.snapshots/rel/autosnap_X  ->  target/.snapshots/rel/replicate_X
+#   btrfs: pool/.snapshots/rel/autosnap_X  ->  target/.snapshots/rel/autosnap_X
 set -uo pipefail
 fs=$1 spool=$2 rel=$3 tpool=$4 sfx=${5:-d}
 [[ $sfx =~ ^[a-z]+$ ]] || { echo "FAILED: bad suffix $sfx"; exit 1; }
@@ -39,8 +39,9 @@ abort() {
     if [ -n "$partial" ]; then
         if [ "$fs" = zfs ]; then
             zfs list -H "$partial" >/dev/null 2>&1 && zfs destroy "$partial"
-        elif [ -e "$partial" ]; then
-            btrfs subvolume delete "$partial" >/dev/null
+        else
+            [ -e "$partial" ] && btrfs subvolume delete "$partial" >/dev/null
+            rm -f "${partial%/*}/.${partial##*/}.receiving"
         fi
     fi
     if [ -n "$made" ]; then
@@ -92,15 +93,14 @@ if [ "$fs" = zfs ]; then
     fi
     prev=$base
     for n in "${after[@]}"; do
-        t="replicate_${n#autosnap_}"
         if [ -z "$prev" ]; then
-            say "Full send of $n as $t"
+            say "Full send of $n"
             partial=$dst
-            send_recv zfs send "$src@$n" -- zfs recv -u -o canmount=noauto -o readonly=on "$dst@$t" || fail "send/recv of $n"
+            send_recv zfs send "$src@$n" -- zfs recv -u -o canmount=noauto -o readonly=on "$dst@$n" || fail "send/recv of $n"
         else
-            say "Sending $n as $t (changes since ${prev#*@})"
-            partial="$dst@$t"
-            send_recv zfs send -i "$prev" "$src@$n" -- zfs recv -u "$dst@$t" || fail "send/recv of $n"
+            say "Sending $n (changes since ${prev#*@})"
+            partial="$dst@$n"
+            send_recv zfs send -i "$prev" "$src@$n" -- zfs recv -u "$dst@$n" || fail "send/recv of $n"
         fi
         partial=""
         [ "$made" = "$src@$n" ] && made=""
@@ -145,15 +145,11 @@ else
             echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} $n"
         done < <(btrfs subvolume list -u -R -r "$1")
     }
-    # What the target holds copies of. A copy still under its autosnap_
-    # name (stopped between receive and rename) gets its replicate_ name.
+    # What the target holds copies of.
     declare -A got=()
-    while read -r ru u n; do
+    while read -r ru u _; do
         [ "$ru" != - ] && got[$ru]=1
         got[$u]=1
-        if [ "$ru" != - ] && [[ $n == autosnap_* ]] && [ ! -e "$tdir/replicate_${n#autosnap_}" ]; then
-            mv "$tdir/$n" "$tdir/replicate_${n#autosnap_}" && say "Renamed $n on $tpool to replicate_${n#autosnap_}"
-        fi
     done < <(snaps "/mnt/$tpool")
     # The newest source snapshot the target has a copy of (sent from
     # here, or received here from there) is the base.
@@ -171,23 +167,26 @@ else
     fi
     prev=$base
     for n in "${after[@]}"; do
-        t="replicate_${n#autosnap_}"
-        [ -e "$tdir/$t" ] && fail "$tdir/$t already exists"
+        [ -e "$tdir/$n" ] && fail "$tdir/$n already exists"
+        # Marked while it is received (scripts/clean-incomplete takes away
+        # a marked copy that never finished, and nothing else).
+        : > "$tdir/.$n.receiving" || fail "cannot mark $tdir/$n as receiving"
         partial="$tdir/$n"
         sent=true
         if [ -n "$prev" ]; then
-            say "Sending $n as $t (changes since $prev)"
+            say "Sending $n (changes since $prev)"
             send_recv btrfs send -p "$sdir/$prev" "$sdir/$n" -- btrfs receive "$tdir" || sent=false
         else
-            say "Full send of $n as $t"
+            say "Full send of $n"
             send_recv btrfs send "$sdir/$n" -- btrfs receive "$tdir" || sent=false
         fi
         if ! $sent; then
             [ -e "$tdir/$n" ] && btrfs subvolume delete "$tdir/$n" >/dev/null
+            rm -f "$tdir/.$n.receiving"
             partial=""
             fail "send/receive of $n"
         fi
-        mv "$tdir/$n" "$tdir/$t" || { partial=""; fail "rename $tdir/$n to $t"; }
+        rm -f "$tdir/.$n.receiving"
         partial=""
         [ "$made" = "$sdir/$n" ] && made=""
         prev=$n

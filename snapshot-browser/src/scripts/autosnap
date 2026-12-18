@@ -107,7 +107,8 @@ foreach ($jobs as $j) {
       }
     }
 
-    // Prune each one, keeping replication bases.
+    // Prune each one, keeping replication bases; received copies are their
+    // replication schedule's to prune.
     if (!$dry && $due) $items = listing($top, $z, $fs);
     shares($items, $pools, $j['pool'], $fs, $top);
     $pruned = 0;
@@ -115,7 +116,8 @@ foreach ($jobs as $j) {
       if (!isset($items[$t])) continue;
       $protect = [];
       foreach ($items[$t]['snaps'] as $n => $sn) if (!empty($sn['base']) || !empty($sn['holds'])) $protect[$n] = 1;
-      foreach (autosnap_expired($j['keep'], array_keys($items[$t]['snaps']), $protect) as $n) {
+      $own = array_keys(array_filter($items[$t]['snaps'], fn($sn) => empty($sn['recv'])));
+      foreach (autosnap_expired($j['keep'], $own, $protect) as $n) {
         say("$label: prune ".($t === $rel ? '' : $show($t).' @ ').$n);
         if ($dry) { $pruned++; continue; }
         if (stopping()) throw new RuntimeException("stopping, not finished ($pruned pruned)");
