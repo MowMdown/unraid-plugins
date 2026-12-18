@@ -11,4 +11,5 @@
   <Category>Backup: Tools:Utilities</Category>
   <MinVer>7.4.0</MinVer>
   <License>MIT</License>
+  <Beta>true</Beta>
 </Plugin>
