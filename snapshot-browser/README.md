@@ -5,7 +5,7 @@ Unraid 7.4.0+ plugin for btrfs and zfs pools. Native Unraid UI, no daemon.
 ## Subvolumes / Datasets tab (Main → pool)
 
 Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
-(`/mnt/disks/...`) use the Snapshot Manager.
+(`/mnt/disks/...`) use the Snapshot Browser.
 
 - Datasets (zfs) or subvolumes (btrfs) as a collapsible tree, with snapshots
 - Add and rename; take and rename snapshots
@@ -33,7 +33,7 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
 - Snapshots received from another pool show as a ghost row with **Restore**,
   which makes a writable subvolume (btrfs) or a clone (zfs) from one of them
 
-## Snapshot Manager (Settings → User Utilities)
+## Snapshot Browser (Settings → User Utilities)
 
 Every btrfs/zfs pool and drive, Unassigned Devices included, in one tree:
 each pool is a collapsible row, with the same actions as the pool tab, and
@@ -77,7 +77,7 @@ Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
 - Datasets, subvolumes and snapshots get their own icons
 - **View snapshots**, **Take snapshot**, **Replicate** (Action menu on a
   dataset/subvolume); **Manage snapshots** on a pool's or drive's own folder
-  opens the Snapshot Manager there; in Destructive mode also **Roll back** and
+  opens the Snapshot Browser there; in Destructive mode also **Roll back** and
   **Fast forward**
 - **Restore** (Action menu on a file or folder): pick a snapshot version, then
   restore a copy next to it or replace the current one

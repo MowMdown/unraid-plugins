@@ -58,7 +58,13 @@ $(function(){
     // Unraid's loading logo while it takes over half a second (sleeping
     // disks spinning up), so the page doesn't look stuck.
     spin(true);
-    $.post(url, args, function(r){ if (r && r.error) oops(r.error); else done(r); }, 'json')
+    // What could go wrong (checks.php warn): say what, and let the user go on.
+    var inUse = function(r){
+      setTimeout(function(){
+        swal({title:esc(r.title), text:r.inuse.map(esc).join('<br>')+'<br><br>'+esc(r.risk), type:'warning', html:true, showCancelButton:true, confirmButtonText:'Continue', cancelButtonText:'Abort', closeOnConfirm:true}, function(ok){ if (ok) post($.extend(args, {force:1}), done); });
+      }, 150);
+    };
+    $.post(url, args, function(r){ if (r && r.error) oops(r.error); else if (r && r.inuse) inUse(r); else done(r); }, 'json')
       .fail(function(x){ oops(x.responseText || 'Request failed'); }).always(function(){ spin(false); });
   }
   // Hides it only if we showed it: Unraid's list redraw uses it too.
@@ -359,7 +365,7 @@ $(function(){
           };
           var live = inHist(p) && !/\/\.(zfs|snapshots)(\/|$)/.test(p), k = r.marks[p];
           // A whole live subvolume/dataset has no versions of its own to pick
-          // from: it goes back with Roll back or the Snapshot Manager.
+          // from: it goes back with Roll back or the Snapshot Browser.
           var whole = k == 'dataset' || k == 'subvolume' || (r.rels && p in r.rels);
           if (live && !whole) add('Restore', 'fa-undo', versions);
           if (live && row.attr('type') == 'f') add((p in shown) ? 'Hide history' : 'History', 'fa-clock-o', toggleHistory);
@@ -373,10 +379,11 @@ $(function(){
             if (ai >= 0 && ai < sl.length - 1) add('Fast forward', 'fa-fast-forward red-text', function(q){ rollback(q, sl.slice(ai + 1), true); });
             var aw = r.destructive ? (r.away || {})[p] || [] : [];
             if ((sl.length || aw.length) && r.rels[p] !== '') add('Roll back', 'fa-backward red-text', function(q){ rollback(q, ai >= 0 ? sl.slice(0, ai + 1) : sl, false); });
+            if (r.destructive && (r.prevs || {})[p]) add('Revert', 'fa-exchange red-text', revert);
           }
           if (r.received && r.received[p]) add('Restore', 'fa-download', restoreReceived);
           // A pool or drive's own folder (Unassigned Devices too) opens the
-          // Snapshot Manager there.
+          // Snapshot Browser there.
           var id = p.replace(/^\/mnt\//, '');
           if (r.pools && r.pools.indexOf(id) >= 0 && p == '/mnt/'+id) add('Manage snapshots', 'fa-camera', function(){ location.href = '/Settings/SnapshotManager?pool='+encodeURIComponent(id); });
         }
@@ -421,8 +428,8 @@ $(function(){
       var pick = picker(all);
       var text = (fwd ? 'Everything in <b>'+esc(name)+'</b> moves forward to the snapshot below. Changes made in it since <b>'+esc(r.at[p])+'</b> are lost.'
         : 'Everything in <b>'+esc(name)+'</b> goes back to the snapshot below. Changes made since then are lost.')+'<br><br>'+pick+
-        (r.fs == 'zfs' ? 'zfs also deletes every snapshot newer than the one you pick.' : 'Its snapshots are kept.')+
-        '<br><br>Stop Docker containers and VMs that use it first.<br><br><b>This cannot be undone.</b>';
+        (r.fs == 'zfs' ? 'What it is now is kept as <b>'+esc(name)+'_prev_…</b> with its newer snapshots. Revert undoes the rollback.'
+          : 'Its snapshots are kept.<br><br><b>This cannot be undone.</b>');
       setTimeout(function(){
         swal({title:word+' '+esc(name)+'?', type:'warning', html:true, customClass:'sb-pickw', showCancelButton:true, confirmButtonText:word, closeOnConfirm:true, text:text}, function(ok){
           if (!ok) return;
@@ -432,6 +439,21 @@ $(function(){
           });
         });
         pickerWire(all);
+      }, 100);
+    };
+    // zfs: revert a dataset to what it was before a rollback (its _prev);
+    // what it is now becomes a _prev, so that can be reverted to as well.
+    var revert = function(p){
+      var name = p.split('/').pop(), list = r.prevs[p].slice().reverse();
+      var pick = list.length > 1 ? '<br><br><select id="sb-prev"'+selStyle+'>'+list.map(function(x){ return '<option value="'+esc(x)+'">'+esc(x.split('/').pop())+'</option>'; }).join('')+'</select>' : '';
+      setTimeout(function(){
+        swal({title:'Revert '+esc(name)+'?', type:'warning', html:true, showCancelButton:true, confirmButtonText:'Revert', closeOnConfirm:true,
+          text:'<b>'+esc(name)+'</b> goes back to how it was before '+(list.length > 1 ? 'the rollback you pick' : 'its rollback')+'. What it is now is kept as <b>'+esc(name)+'_prev_…</b>, so you can revert to that too.'+pick}, function(ok){
+          if (!ok) return;
+          post({cmd:'revert', rel:list.length > 1 ? $('#sb-prev').val() : list[0]}, function(res){
+            setTimeout(function(){ swal({title:'Reverted', text:res.msg, type:'success'}, window.sbReloadPage); }, 150);
+          });
+        });
       }, 100);
     };
     var selStyle = ' style="display:inline-block;width:auto;min-width:240px;margin-top:8px"';

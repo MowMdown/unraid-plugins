@@ -35,7 +35,7 @@ pre#swaltext{white-space:pre-wrap;word-break:break-all}
 .sb-table td.sb-act a[data-a=hold] i{display:inline-block;transform:rotate(45deg)}
 .sb-table td.sb-act a.sb-danger{color:#d44}
 .sb-table td.sb-act a.sb-blocked{color:#888;opacity:.5}
-#sb-root label.sb-destr{margin-left:16px;cursor:pointer}
+#sb-root label.sb-destr,#sb-root label.sb-fold{margin-left:16px;cursor:pointer}
 #sb-root label.sb-destr.on{color:#d44;font-weight:bold}
 .sweet-alert label.sb-force{display:block;margin-top:12px}
 .sweet-alert input.sb-name{display:block;width:100%;max-width:440px;margin:8px auto 4px}
@@ -53,7 +53,8 @@ pre#swaltext{white-space:pre-wrap;word-break:break-all}
 <div style="margin:10px 0">
 <input type="button" class="sb-add" value="Add">
 <input type="button" class="sb-refresh" value="Refresh">
-<label class="sb-destr" title="Shows Delete and Rollback. Rollback replaces the current data with the snapshot's, and on zfs deletes the newer snapshots"><input type="checkbox" class="sb-destructive"> Destructive mode</label>
+<label class="sb-fold" title="Lists the plain folders inside each one, to convert"><input type="checkbox" class="sb-folders"> Show folders</label>
+<label class="sb-destr" title="Shows Delete and Rollback"><input type="checkbox" class="sb-destructive"> Destructive mode</label>
 </div>
 <table class="unraid sb-table">
 <colgroup><col class="c-cb"><col class="c-name"><col class="c-repl"><col class="c-int"><col class="c-fs"><col class="c-type"><col class="c-used"><col class="c-snaps"><col class="c-created"><col class="c-act"></colgroup>
@@ -170,6 +171,21 @@ function ask(title, text, value, done){
 function confirmBox(title, text, done){
   swal({title:title, text:text, type:'warning', html:true, showCancelButton:true, confirmButtonText:'Proceed', closeOnConfirm:true}, function(ok){ if (ok) done(); });
 }
+// inUse shows what could go wrong (checks.php warn) and lets the user go on.
+function inUse(r, go){
+  setTimeout(function(){
+    swal({title:esc(r.title), text:r.inuse.map(esc).join('<br>')+'<br><br>'+esc(r.risk), type:'warning', html:true, showCancelButton:true, confirmButtonText:'Continue', cancelButtonText:'Abort', closeOnConfirm:true}, function(ok){ if (ok) go(); });
+  }, 150);
+}
+// typeName asks the user to type name before something is removed for good.
+function typeName(title, text, name, done){
+  swal({title:title, text:text+'<br><br>Type <b>'+esc(name)+'</b> to confirm.', type:'input', html:true, showCancelButton:true, confirmButtonText:'Delete', closeOnConfirm:false}, function(v){
+    if (v === false) return;
+    if ($.trim(v) !== name) { swal.showInputError('Type '+name+' to confirm'); return false; }
+    swal.close();
+    done();
+  });
+}
 // Destructive mode is one setting for every pool: the switch shows it.
 function destr(on){ $('#sb-root .sb-destructive').prop('checked', on); $('#sb-root label.sb-destr').toggleClass('on', on); }
 function names(list, f){
@@ -193,6 +209,7 @@ var kind = function(){ return data && data.fs == 'zfs' ? 'dataset' : 'subvolume'
 // don't count.
 function noDelete(rel){
   var it = data.items[rel], k = kind(), zfs = data.fs == 'zfs', ns = 0, nk = 0;
+  if (it.prev !== undefined) return '';
   Object.keys(data.items).forEach(function(r){
     var o = data.items[r];
     if (r.indexOf(rel+'/') === 0 && !o.store && (zfs || o.mnt)) nk++;
@@ -247,11 +264,12 @@ function post(args, done){
   sbSpin(true);
   $.post(url, args, function(r){
     if (r && r.error) { oops(r.error); return; }
+    if (r && r.inuse) { inUse(r, function(){ post($.extend(args, {force:1}), done); }); return; }
     if (done) done(r);
   }, 'json').fail(function(x){ oops(x.responseText || 'Request failed'); }).always(function(){ sbSpin(false); });
 }
 
-function load(){ post({cmd:'list'}, function(r){ data = r; destr(!!r.destructive); render(); }); }
+function load(){ post({cmd:'list', folders:$('#sb-root .sb-folders').prop('checked') ? 1 : ''}, function(r){ data = r; destr(!!r.destructive); render(); }); }
 // The Name width is measured with the page font: on a first visit that
 // web font may still be loading, so draw again once it is in (and when
 // any later font finishes loading).
@@ -293,7 +311,8 @@ function render(){
     var it = data.items[rel], root = rel === '';
     // A drive under /mnt/disks (Unassigned Devices) shows by its own name.
     var name = root ? pool.split('/').pop() : parent === '' ? rel : rel.slice(parent.length + 1);
-    var snaps = Object.keys(it.snaps), n = kids[rel].length + (byStore ? 0 : snaps.length);
+    var folders = (data.folders || {})[rel] || [];
+    var snaps = Object.keys(it.snaps), n = kids[rel].length + folders.length + (byStore ? 0 : snaps.length);
     // btrfs: .snapshots lists each subvolume's folder, then its snapshots.
     var held = it.store ? Object.keys(data.items).filter(function(r){ return !data.items[r].store && Object.keys(data.items[r].snaps).length; }).sort() : [];
     if (it.store) { n += held.length; snaps = []; held.forEach(function(r){ snaps = snaps.concat(Object.keys(data.items[r].snaps)); }); }
@@ -301,10 +320,13 @@ function render(){
     // A received copy is only restored (or, zfs, deleted): snapshotting or
     // renaming it would break the next incremental receive.
     if (ghost) acts.push('<a data-a="restorevol" title="Restore"><i class="fa fa-download"></i></a>');
-    if (!it.store && !ghost) acts.push('<a data-a="snapshot" title="Snapshot"><i class="fa fa-camera"></i></a>');
+    // A zfs rollback's _prev: only reverted to or deleted.
+    var prev = it.prev !== undefined;
+    if (prev && data.destructive) acts.push('<a data-a="revert" class="sb-danger" title="Revert '+esc(it.prev)+' to this"><i class="fa fa-exchange"></i></a>');
+    if (!it.store && !ghost && !prev) acts.push('<a data-a="snapshot" title="Snapshot"><i class="fa fa-camera"></i></a>');
     if (root && data.quota == 'off') acts.push('<a data-a="quota" title="Turn on btrfs quotas to see sizes"><i class="fa fa-pie-chart"></i></a>');
-    if (!root && !it.store && !ghost && data.targets.length) acts.push('<a data-a="replicate" title="Replicate"><i class="fa fa-clone"></i></a>');
-    if (!root && !it.store && !ghost) acts.push('<a data-a="rename" title="Rename"><i class="fa fa-pencil"></i></a>');
+    if (!root && !it.store && !ghost && !prev && data.targets.length) acts.push('<a data-a="replicate" title="Replicate"><i class="fa fa-clone"></i></a>');
+    if (!root && !it.store && !ghost && !prev) acts.push('<a data-a="rename" title="Rename"><i class="fa fa-pencil"></i></a>');
     // Delete only in Destructive mode, last so nothing else moves.
     // Grayed while snapshots or others are inside it.
     if (data.destructive && !root && !it.store && !it.orphan) {
@@ -314,7 +336,7 @@ function render(){
     var icon = '<i class="fa fa-database" style="color:#486dba"></i> ';
     var from = ghost ? received(rel) : '';
     var check = it.store ? '<td class="sb-cb"></td>' : ghost ? cb('sb-grp', rel, allSel(rel), 'Select all its snapshots') : cb('sb-vol', rel, vsel[rel]);
-    rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(root ? note() : '')+'</td><td class="sb-repl">'+(from ? '<span class="sb-dir">\u2190 '+esc(from)+'</span>' : '')+'</td><td></td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : sub)+
+    rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(root ? note() : '')+'</td><td class="sb-repl">'+(from ? '<span class="sb-dir">\u2190 '+esc(from)+'</span>' : '')+'</td><td></td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : prev ? '<span title="'+esc(it.prev)+' before a rollback">Previous</span>' : sub)+
       '</td><td>'+used(it.used)+'</td><td>'+(root ? total() : snaps.length)+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){
@@ -326,6 +348,11 @@ function render(){
     });
     if (!byStore) drawSnaps(rel, d + 1);
     kids[rel].sort(function(x, y){ return x.localeCompare(y); }).forEach(function(k){ draw(k, d + 1, rel); });
+    // Show folders: plain ones, to convert into a subvolume/dataset.
+    folders.slice().sort(function(x, y){ return x.localeCompare(y); }).forEach(function(f){
+      rows.push('<tr data-rel="'+esc(rel)+'" data-folder="'+esc(f)+'"><td class="sb-cb"></td><td'+pad(d+1)+'><i class="fa fa-square-o" style="visibility:hidden"></i> <i class="fa fa-folder-o"></i> '+esc(f)+
+        '</td><td class="sb-repl"></td><td></td><td></td><td>Folder</td><td></td><td></td><td></td><td class="sb-act">'+browse(it.mnt+'/'+f)+'<a data-a="convert" title="Convert to a '+kind()+'"><i class="fa fa-database"></i></a></td></tr>');
+    });
   }
   function drawSnaps(rel, d){
     var it = data.items[rel];
@@ -358,7 +385,7 @@ function render(){
       // Delete and Rollback only in Destructive mode, last so the other
       // icons stay put when it turns on.
       if (data.destructive) acts += '<a data-a="deletesnap" class="sb-danger" title="Delete"><i class="fa fa-trash"></i></a>';
-      if (data.destructive && !it.recv && !it.orphan) acts += at >= 0 && order.indexOf(s) > at
+      if (data.destructive && !it.recv && !it.orphan && !it.prev) acts += at >= 0 && order.indexOf(s) > at
         ? '<a data-a="rollback" class="sb-danger" title="Fast forward to this snapshot"><i class="fa fa-fast-forward"></i></a>'
         : '<a data-a="rollback" class="sb-danger" title="Roll back to this snapshot"><i class="fa fa-backward"></i></a>';
       rows.push('<tr data-rel="'+esc(rel)+'" data-snap="'+esc(s)+'">'+cb('sb-sel', rel, sel[skey(rel, s)])+'<td'+pad(d)+'><i class="fa fa-square-o" style="visibility:hidden"></i> <i class="fa fa-camera"></i> '+nm+lock(sn)+
@@ -526,8 +553,23 @@ $body.on('click', 'a[data-a]', function(){
   case 'delete':
     var nd = noDelete(rel);
     if (nd) { swal({title:'Can\'t delete '+esc(label)+' yet', text:nd, type:'info', html:true}); break; }
-    var ns = Object.keys(data.items[rel].snaps).length;
-    confirmBox('Delete '+esc(label)+'?', 'This deletes the '+kind()+' and all its data.'+(data.fs == 'btrfs' && ns ? ' Its '+ns+' snapshot'+(ns == 1 ? ' stays' : 's stay')+' in .snapshots, and Restore can bring it back from '+(ns == 1 ? 'it' : 'them')+'.' : ''), function(){ post({cmd:'delete', rel:rel}, load); });
+    var ns = Object.keys(data.items[rel].snaps).length, pv = data.items[rel].prev;
+    if (pv !== undefined) { typeName('Delete '+esc(label)+'?', 'This keeps the rollback of <b>'+esc(pv)+'</b>: what it was before, and its '+ns+' snapshot'+(ns == 1 ? '' : 's')+', are deleted.', label, function(){ post({cmd:'delete', rel:rel}, load); }); break; }
+    typeName('Delete '+esc(label)+'?', 'This deletes the '+kind()+' and all its data.'+(data.fs == 'btrfs' && ns ? ' Its '+ns+' snapshot'+(ns == 1 ? ' stays' : 's stay')+' in .snapshots, and Restore can bring it back from '+(ns == 1 ? 'it' : 'them')+'.' : ''), label, function(){ post({cmd:'delete', rel:rel}, load); });
+    break;
+  case 'convert':
+    var f = tr.attr('data-folder'), z = data.fs == 'zfs';
+    swal({title:'Convert '+esc(f)+'?', type:'info', html:true, showCancelButton:true, confirmButtonText:'Convert', closeOnConfirm:true,
+      text:'Makes <b>'+esc(f)+'</b> a '+kind()+'. '+(z ? 'Its files are copied in, which needs free space as big as the folder unless the pool has block cloning.' : 'Its files are copied in with reflinks, which take no extra space.')+
+        '<br><br>The folder is kept as <b>'+esc(f)+'_old</b> until you delete it.'}, function(ok){
+      if (ok) post({cmd:'convert', rel:rel, name:f}, function(r){ openPlugin(r.task, 'Convert '+f, '', 'sbReload'+idx); });
+    });
+    break;
+  case 'revert':
+    var pv = data.items[rel].prev;
+    swal({title:'Revert '+esc(pv)+'?', text:'<b>'+esc(pv)+'</b> goes back to how it was before its rollback (<b>'+esc(label)+'</b>). What it is now is kept as <b>'+esc(pv)+'_prev_…</b>, so you can revert to that too.', type:'warning', html:true, showCancelButton:true, confirmButtonText:'Revert', closeOnConfirm:true}, function(ok){
+      if (ok) post({cmd:'revert', rel:rel}, function(r){ load(); setTimeout(function(){ swal({title:'Reverted', text:r.msg, type:'success'}); }, 150); });
+    });
     break;
   case 'renamesnap':
     ask('Rename snapshot', '', snap, function(n){ if (n && n != snap) post({cmd:'renamesnap', rel:rel, snap:snap, name:n}, load); });
@@ -544,14 +586,15 @@ $body.on('click', 'a[data-a]', function(){
     var zfs = data.fs == 'zfs', text = fwd
       ? 'Everything in <b>'+esc(label)+'</b> moves forward to how it was at '+esc(when(it.snaps[snap].created))+'. Changes made in it since it was made from <b>'+esc(it.at)+'</b> are lost.'
       : 'Everything in <b>'+esc(label)+'</b> goes back to how it was at '+esc(when(it.snaps[snap].created))+'. Changes made since then are lost.';
-    if (zfs && newer.length) {
+    if (zfs && rel !== '') text += '<br><br>What it is now is kept as <b>'+esc(label)+'_prev_…</b>'+(newer.length ? ' with its '+newer.length+' newer snapshot'+(newer.length > 1 ? 's' : '') : '')+'. Revert undoes the rollback.';
+    else if (zfs && newer.length) {
       text += '<br><br>zfs also deletes the '+newer.length+' newer snapshot'+(newer.length > 1 ? 's' : '')+':<br>'+names(newer, esc);
       var nb = newer.filter(function(s){ return it.snaps[s].base; });
       if (nb.length) text += '<br><br><b>'+nb.map(esc).join(', ')+'</b> '+(nb.length > 1 ? 'are replication bases' : 'is a replication base')+'. '+baseWarn();
       var nh = newer.filter(function(s){ return it.snaps[s].holds; });
       if (nh.length) { oops('Newer snapshots are held: '+nh.join(', ')+'. Release them first.'); break; }
     } else if (!zfs) text += '<br><br>Its snapshots, newer ones included, are kept.';
-    text += '<br><br>Stop Docker containers and VMs that use it first.<br><br><b>This cannot be undone.</b>';
+    if (!zfs || rel === '') text += '<br><br><b>This cannot be undone.</b>';
     swal({title:(fwd ? 'Fast forward to ' : 'Roll back to ')+esc(snap)+'?', text:text, type:'warning', html:true, showCancelButton:true, confirmButtonText:fwd ? 'Fast forward' : 'Roll back', closeOnConfirm:true}, function(ok){
       if (ok) post({cmd:'rollback', rel:rel, snap:snap}, function(r){ load(); setTimeout(function(){ swal({title:fwd ? 'Fast-forwarded' : 'Rolled back', text:r.msg, type:'success'}); }, 150); });
     });
@@ -669,12 +712,13 @@ $('#sb-root .sb-prune').click(function(){
     $('.sweet-alert h2').text('Prune '+plural(this.checked ? all.length : list.length)+'?');
   });
 });
+$('#sb-root .sb-folders').change(function(){ tabs.forEach(function(t){ t.load(); }); });
 $('#sb-root .sb-destructive').change(function(){
   var on = this.checked;
   if (!on) { save(false); return; }
   this.checked = false;
   swal({title:'Turn on Destructive mode?', type:'warning', html:true, showCancelButton:true, confirmButtonText:'Turn on', closeOnConfirm:true,
-    text:'Shows <b>Delete</b> and <b>Rollback</b>. A rollback replaces the current data with the snapshot\'s, and on zfs deletes every newer snapshot. It cannot be undone.'}, function(ok){ if (ok) save(true); });
+    text:'Shows <b>Delete</b> and <b>Rollback</b>. A rollback replaces the current data with the snapshot\'s. zfs keeps the old data so you can revert, except on a pool\'s root, which also loses newer snapshots.'}, function(ok){ if (ok) save(true); });
   function save(v){
     $.post(url, {cmd:'destructive', on:v ? 1 : '', csrf_token:csrf_token}, function(r){
       if (r && r.error) { oops(r.error); return; }
