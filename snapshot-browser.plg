@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.17a">
-<!ENTITY md5       "76cfd4868babf6591b931f03e715ad9f">
+<!ENTITY version   "2026.12.17b">
+<!ENTITY md5       "4dc1d44ed34b4f269b957cc0cdea4033">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,9 @@
 
 <CHANGES>
 ###&version;
+- snapshot-browser: restore and roll back from a copy on another pool by its name there
+
+###2026.12.17a
 - snapshot-browser: load the Browse additions only on Browse pages
 - snapshot-browser: escape file names and keep restores inside the snapshot
 
