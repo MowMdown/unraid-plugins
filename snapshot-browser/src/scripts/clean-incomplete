@@ -1,24 +1,27 @@
 #!/bin/bash
 # clean-incomplete <btrfs mount>...: deletes copies that never finished
-# receiving (a crash, power loss or kill during replication). btrfs keeps
-# a copy writable while it is received and makes it read-only at the
-# very end, so a writable .snapshots/<rel>/replicate_* (or older repl_*) is
-# one of those, and so is a writable autosnap_* (a copy lands under its
-# source name before it is renamed replicate_; autosnaps are taken read-only).
-# Only runs while no replication is receiving (they hold the lock shared).
+# receiving (a crash, power loss or kill during replication or a restore
+# from another pool). A copy is received under its own name next to a
+# marker, .snapshots/<rel>/.<name>.receiving, removed once it is done;
+# btrfs makes a copy read-only only at the very end. So a marked copy
+# still writable is unfinished; nothing unmarked is ever touched.
+# Only runs while nothing is receiving (receives hold the lock shared).
 exec 9>/var/run/snapshot-browser-recv.lock
 flock -n -x 9 || exit 0
 for mnt in "$@"; do
-    [ "$(stat -f -c %T "$mnt" 2>/dev/null)" = btrfs ] || continue
-    declare -A ro=()
-    while read -r p; do ro[$p]=1; done < <(btrfs subvolume list -r "$mnt" | sed -n 's#^.* path \(<FS_TREE>/\)\{0,1\}##p')
-    while read -r p; do
-        case $p in .snapshots/*/repl_*|.snapshots/repl_*|.snapshots/*/replicate_*|.snapshots/replicate_*|.snapshots/*/autosnap_*|.snapshots/autosnap_*) ;; *) continue ;; esac
-        [ -n "${ro[$p]:-}" ] && continue
-        if btrfs subvolume delete "$mnt/$p" >/dev/null; then
-            logger -t snapshot-browser "deleted $mnt/$p: its replication never finished"
-            echo "Deleted unfinished copy $mnt/$p"
+    [ -d "$mnt/.snapshots" ] && [ "$(stat -f -c %T "$mnt" 2>/dev/null)" = btrfs ] || continue
+    while IFS= read -r -d '' mark; do
+        name=${mark##*/}; name=${name#.}; name=${name%.receiving}
+        copy="${mark%/*}/$name"
+        if [ -d "$copy" ] && [ "$(btrfs property get -ts "$copy" ro 2>/dev/null)" = ro=false ]; then
+            if btrfs subvolume delete "$copy" >/dev/null; then
+                logger -t snapshot-browser "deleted $copy: it never finished receiving"
+                echo "Deleted unfinished copy $copy"
+            else
+                continue
+            fi
         fi
-    done < <(btrfs subvolume list "$mnt" | sed -n 's#^.* path \(<FS_TREE>/\)\{0,1\}##p')
+        rm -f "$mark"
+    done < <(find "$mnt/.snapshots" -type f -name '.*.receiving' -print0 2>/dev/null)
 done
 exit 0

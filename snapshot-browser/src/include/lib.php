@@ -188,8 +188,8 @@ function listing($top, $z, $fs) {
   }
   // Creation times (otime, printed in local time), else the folder's
   // change time. A received copy was created when it arrived, so taken is
-  // when the snapshot it copies was taken (the time in a replicate_ or
-  // autosnap_ name): snapshots are listed in that order.
+  // when the snapshot it copies was taken (the time in an autosnap_ name):
+  // snapshots are listed in that order.
   $otime = [];
   $tz = trim(must(['date', '+%z']));
   foreach (explode("\n", must(['btrfs', 'subvolume', 'list', '-s', $top])) as $l)
@@ -200,17 +200,15 @@ function listing($top, $z, $fs) {
     $rel = dirname(substr($s, strlen('.snapshots/')));
     if ($rel == '.root') $rel = '';
     $name = basename($s);
-    // A replicate_ (or older repl_) copy still writable is being received
-    // (or never finished: scripts/clean-incomplete takes those away). It
-    // shows once complete. autosnap_ ones are always taken read-only, so a
-    // writable one is a copy being received too (it lands under its source
-    // name, then replicate renames it replicate_).
-    if (preg_match('/^(repl(icate)?|autosnap)_/', $name) && !isset($ro[$s])) { $items['']['receiving'] = ($items['']['receiving'] ?? 0) + 1; continue; }
+    // A copy being received (or one that never finished:
+    // scripts/clean-incomplete takes those away) has a marker beside it,
+    // .<name>.receiving; it shows once done.
+    if (file_exists("$top/".dirname($s)."/.$name.receiving")) { $items['']['receiving'] = ($items['']['receiving'] ?? 0) + 1; continue; }
     // No subvolume of that name here: snapshots received from another pool.
     if (!isset($items[$rel])) $items[$rel] = ['used' => null, 'snaps' => [], 'mnt' => null, 'ro' => false, 'orphan' => true, 'recv' => true];
     // ... and a snapshot what deleting it would free (exclusive), like zfs.
     $created = $otime[$s] ?? (int)@filectime("$top/$s");
-    $items[$rel]['snaps'][$name] = ['used' => $qg[$ids[$s] ?? 0][1] ?? null, 'ro' => isset($ro[$s]), 'created' => $created, 'taken' => repl_time($name) ?? autosnap_parse($name)[0] ?? $created, 'path' => "$top/$s"];
+    $items[$rel]['snaps'][$name] = ['used' => $qg[$ids[$s] ?? 0][1] ?? null, 'ro' => isset($ro[$s]), 'created' => $created, 'taken' => autosnap_parse($name)[0] ?? $created, 'path' => "$top/$s"];
   }
   foreach ($items as &$it) uasort($it['snaps'], fn($a, $b) => $a['taken'] <=> $b['taken']);
   unset($it);
@@ -233,7 +231,8 @@ function listing($top, $z, $fs) {
 // shares marks replicated snapshots. A snapshot that another pool of the
 // same kind holds too (zfs: same guid; btrfs: a fully received copy of it
 // under the same .snapshots/<rel>) gets peers => [pools], btrfs also its
-// name there (as => [pool => name], replicate_ and autosnap_ copies differ),
+// name there (as => [pool => name]: the same, except replicate_ copies
+// older versions made),
 // and recv => true on the side that received it. For each peer, the newest shared snapshot is the
 // replication base (base => [pools]): scripts/replicate sends changes from
 // it, picking it the same way.
@@ -256,9 +255,8 @@ function shares(&$items, $pools, $pool, $fs, $top) {
   unset($it);
   // btrfs: a copy counts only once fully received (btrfs sets its
   // received_uuid at the very end), and only if it is a copy of this very
-  // snapshot, whatever its name (replicate_ on the target, autosnap_ on
-  // the source): sent from here, its received_uuid is our uuid; received
-  // here, ours is its uuid.
+  // snapshot, whatever its name: sent from here, its received_uuid is our
+  // uuid; received here, ours is its uuid.
   $ids = fn($mnt) => array_reduce(explode("\n", run(['btrfs', 'subvolume', 'list', '-u', '-R', $mnt])[1]), function($a, $l) {
     if (preg_match('/ received_uuid (\S+)\s+uuid (\S+)\s.*path (.+)$/', $l, $m)) $a[preg_replace('#^<FS_TREE>/#', '', $m[3])] = [$m[2], $m[1]];
     return $a;
@@ -311,7 +309,7 @@ function shares(&$items, $pools, $pool, $fs, $top) {
 // listed too, so a restore can still read the other pool's copy.
 function away($items, $pools, $pool, $fs) {
   $res = [];
-  $when = fn($n, $p) => repl_time($n) ?? (autosnap_parse($n)[0] ?? (int)@filectime($p));
+  $when = fn($n, $p) => autosnap_parse($n)[0] ?? (int)@filectime($p);
   foreach ($pools as $q => $p) {
     if ($q == $pool || $p['fs'] != $fs) continue;
     $found = [];  // rel => [name => entry]
@@ -361,19 +359,16 @@ function pipe(array $a, array $b) {
 // pull receives a btrfs copy from another pool into this pool's
 // .snapshots/<rel>, as changes since a snapshot both pools have when
 // there is one, and returns its name here. It is then a snapshot like
-// the others (and a base for the next replication). A copy of a snapshot
-// this pool also has (dup) comes over whole, so nothing is read from
-// this pool's copy, as <name>_<pool>.
+// the others (and a base for the next replication), under its own name,
+// as btrfs receives it (a received copy can't be moved to another folder,
+// nor take another name here).
 function pull($items, $pools, $pool, $fs, $top, $rel, $aw) {
   shares($items, $pools, $pool, $fs, $top);
   $dir = snapdir($top, $rel);
   $n = $aw['name'];
-  $dup = file_exists("$dir/$n");
-  $as = $dup ? $n.'_'.str_replace('/', '-', $aw['pool']) : $n;
-  if (file_exists("$dir/$as")) fail("$dir/$as already exists");
   $parent = null;
   $gap = null;
-  if (!$dup) foreach ($items[$rel]['snaps'] as $s => $sn) {
+  foreach ($items[$rel]['snaps'] as $s => $sn) {
     $there = $sn['as'][$aw['pool']] ?? null;
     if ($there === null) continue;
     // This pool already has this very snapshot, under another name.
@@ -383,21 +378,24 @@ function pull($items, $pools, $pool, $fs, $top, $rel, $aw) {
     $d = abs(($items[$rel]['away']["$there@{$aw['pool']}"]['created'] ?? $sn['taken']) - $aw['created']);
     if ($gap === null || $d < $gap) { $gap = $d; $parent = dirname($aw['path'])."/$there"; }
   }
+  if (file_exists("$dir/$n")) fail("This pool already has a different snapshot named $n");
   out("Receiving $n from {$aw['pool']}".($parent ? ' (changes since '.basename($parent).')' : ' (full copy)')."...\n");
-  // receive names the copy after the snapshot: a dup goes into a folder
-  // of its own first, then takes its new name.
-  $to = $dup ? "$dir/.pull-".getmypid() : $dir;
-  if ($dup && !@mkdir($to, 0700)) fail("Cannot create $to");
-  [$rc, $err] = pipe(array_merge(['btrfs', 'send', '-q'], $parent ? ['-p', $parent] : [], [$aw['path']]), ['btrfs', 'receive', $to]);
-  if ($rc == 0 && $dup && !@rename("$to/$n", "$dir/$as")) { $rc = 1; $err = "cannot rename it to $as"; }
+  // Marked while it is received: scripts/clean-incomplete takes away a
+  // marked copy that never finished. The receive lock, held shared, keeps
+  // that cleanup off it meanwhile.
+  $lock = fopen('/var/run/snapshot-browser-recv.lock', 'c');
+  if ($lock) flock($lock, LOCK_SH);
+  $mark = "$dir/.$n.receiving";
+  if (@file_put_contents($mark, '') === false) fail("Cannot mark $dir/$n as receiving");
+  [$rc, $err] = pipe(array_merge(['btrfs', 'send', '-q'], $parent ? ['-p', $parent] : [], [$aw['path']]), ['btrfs', 'receive', $dir]);
   if ($rc != 0) {
-    if (file_exists("$to/$n")) run(['btrfs', 'subvolume', 'delete', "$to/$n"]);
-    if ($dup) @rmdir($to);
+    if (file_exists("$dir/$n")) run(['btrfs', 'subvolume', 'delete', "$dir/$n"]);
+    @unlink($mark);
     fail("Could not receive $n from {$aw['pool']}: $err");
   }
-  if ($dup) @rmdir($to);
-  out("Received $dir/$as\n");
-  return $as;
+  @unlink($mark);
+  out("Received $dir/$n\n");
+  return $n;
 }
 // qgroups maps subvolume id => [referenced, exclusive] bytes from
 // `btrfs qgroup show`; empty when quotas are off. This only reads the
@@ -529,8 +527,9 @@ function hidden($rel, $set) {
 // ---- Scheduled snapshots (scripts/autosnap, run by cron every 15 min) ----
 // Each schedule names a subvolume/dataset and how many snapshots of each
 // period to keep. Only snapshots named autosnap_<stamp>_<period> are ever
-// taken or pruned, the names snapmgr and sanoid use, so manual and replicate_
-// snapshots are never touched, and a replication base is never pruned.
+// taken or pruned, the names snapmgr and sanoid use, so manual snapshots
+// are never touched; received copies (replication) are left to their
+// replication schedule, and a replication base is never pruned.
 // Set while the array is stopping (event/stopping), cleared once started.
 const STOPPING = '/var/run/snapshot-browser.stopping';
 const SCHEDULES = '/boot/config/plugins/snapshot-browser/schedules.json';
@@ -554,8 +553,8 @@ function keep_counts($k) {
 function label($pool, $rel) { return $rel === '' ? $pool : "$pool/$rel"; }
 // A replication schedule as stored: source pool/rel, target pool, how
 // often, and what the target keeps:
-// 'mirror' (the replicate_ copies of what the source still has) or a
-// policy name (replicate_ keep counts per period).
+// 'mirror' (the received copies of what the source still has) or a
+// policy name (keep counts per period for the received autosnaps).
 function repl_job($r) {
   $dst = (string)($r['dst'] ?? 'mirror');
   return ['pool' => (string)($r['pool'] ?? ''), 'rel' => trim((string)($r['rel'] ?? ''), '/'), 'target' => (string)($r['target'] ?? ''),
@@ -672,35 +671,6 @@ function stamp_time($s) {
 }
 // stamp is the time part of the names this plugin writes now.
 function stamp() { return date('Ymd-His'); }
-// repl_parse returns [time, period] for a replicate_ name, or null.
-// Copies of autosnaps are replicate_<stamp>_<suffix> (the autosnap's
-// period); older replications are replicate_<stamp> or repl_<stamp>, with
-// period null.
-function repl_parse($name) {
-  if (!preg_match('/^repl(?:icate)?_'.STAMP.'(?:_([a-z]+))?$/', $name, $m)) return null;
-  $t = stamp_time($m[1]);
-  if ($t === null) return null;
-  if (!isset($m[2])) return [$t, null];
-  $a = autosnap_parse('autosnap_'.substr($name, strpos($name, '_') + 1));
-  return $a ? $a : null;
-}
-function repl_time($name) { return repl_parse($name)[0] ?? null; }
-// repl_expired lists the replicate_ (and repl_) snapshots past each
-// period's count in $keep, oldest first, leaving out the names in
-// $protect. Older ones without a period count as $every's.
-function repl_expired($keep, $names, $protect, $every) {
-  $by = [];
-  foreach ($names as $n) if ($a = repl_parse($n)) $by[$a[1] ?? $every][$n] = $a[0];
-  $out = [];
-  foreach (PERIODS as $p) {
-    $of = $by[$p] ?? [];
-    arsort($of);
-    $i = 0;
-    foreach ($of as $n => $t) if ($i++ >= ($keep[$p] ?? 0) && empty($protect[$n])) $out[$n] = $t;
-  }
-  asort($out);
-  return array_keys($out);
-}
 // autosnap_parse returns [time, period] for an autosnap name, or null.
 // New ones are autosnap_YYYYMMDD-HHMMSS_<suffix> (SUFFIX: h, d...);
 // older ones (and snapmgr/sanoid's, colons on zfs) spell the period

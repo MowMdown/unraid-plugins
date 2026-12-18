@@ -4,11 +4,11 @@
 // Run by cron every 15 minutes (--quiet): for each replication schedule
 // that is due (nothing sent to the target since its period started) it
 // runs scripts/replicate, which sends the source's new autosnaps (taking
-// one if there is none) as replicate_ copies. Then it prunes, never a
-// replication base: the target's replicate_ copies (mirror: those whose
-// autosnap the source no longer has; a policy: past its counts), and on
-// the source older replicate_ snapshots, plus, when no snapshot schedule
-// covers it, its autosnaps of this period but the base. --job runs one saved
+// one if there is none), received under the same names. Then it prunes,
+// never a replication base: the target's received autosnaps (mirror: those
+// the source no longer has; a policy: past its counts), and when no
+// snapshot schedule covers the source, its autosnaps of this period but
+// the base. --job runs one saved
 // schedule now, due or not, even one that is off.
 // Its own lock, apart from autosnap's, so a long send never holds up the
 // scheduled snapshots; a run still going makes the next one skip.
@@ -119,7 +119,7 @@ foreach ($repls as $r) {
       shares($items, $pools, $r['pool'], $fs, "/mnt/{$r['pool']}");
       $last = 0;
       foreach ($items[$rel]['snaps'] as $n => $sn)
-        if (in_array($r['target'], $sn['peers'] ?? [], true)) $last = max($last, autosnap_parse($n)[0] ?? repl_time($n) ?? $sn['created']);
+        if (in_array($r['target'], $sn['peers'] ?? [], true)) $last = max($last, autosnap_parse($n)[0] ?? $sn['created']);
       if ($last >= period_start($r['every'], $now)) continue;
       $ran++;
     }
@@ -148,19 +148,13 @@ foreach ($repls as $r) {
         }
         $sent++;
       }
-      // Once this send is through. Source: older replicate_ ones (no
-      // longer bases once autosnaps are sent), and when no snapshot
-      // schedule prunes its autosnaps, those of this period but the base.
-      $own = !covered($sch['jobs'], $r['pool'], $t);
-      $pruned += prune($pools, $r['pool'], $t, function($snaps, $protect) use ($r, $own) {
-        $out = [];
-        foreach ($snaps as $n => $sn) if (($a = repl_parse($n)) && $a[1] === null && empty($protect[$n])) $out[] = $n;
-        if ($own) {
-          $mine = array_filter(array_keys($snaps), fn($n) => (autosnap_parse($n)[1] ?? '') === $r['every']);
-          $out = array_merge($out, autosnap_expired(keep_counts([]), $mine, $protect));
-        }
-        return $out;
-      }, $label);
+      // Once this send is through. Source: when no snapshot schedule prunes
+      // its autosnaps, those of this period but the base.
+      if (!covered($sch['jobs'], $r['pool'], $t))
+        $pruned += prune($pools, $r['pool'], $t, function($snaps, $protect) use ($r) {
+          $mine = array_filter(array_keys($snaps), fn($n) => empty($snaps[$n]['recv']) && (autosnap_parse($n)[1] ?? '') === $r['every']);
+          return autosnap_expired(keep_counts([]), $mine, $protect);
+        }, $label);
       // Target: mirror drops copies whose autosnap the source no longer
       // has; a policy keeps its counts per period.
       // Neither deletes anything when the policy is gone or no copy is
@@ -168,8 +162,8 @@ foreach ($repls as $r) {
       if ($r['dst'] !== 'mirror' && !isset($sch['policies'][$r['dst']])) { say("$label: policy {$r['dst']} is gone; target not pruned"); continue; }
       $keep = $r['dst'] === 'mirror' ? null : keep_counts($sch['policies'][$r['dst']]);
       $pruned += prune($pools, $r['target'], $t, function($snaps, $protect) use ($r, $keep) {
-        $names = array_filter(array_keys($snaps), fn($n) => repl_parse($n) !== null);
-        if ($keep !== null) return repl_expired($keep, $names, $protect, $r['every']);
+        $names = array_filter(array_keys($snaps), fn($n) => !empty($snaps[$n]['recv']) && autosnap_parse($n) !== null);
+        if ($keep !== null) return autosnap_expired($keep, $names, $protect);
         $from = fn($n) => in_array($r['pool'], $snaps[$n]['peers'] ?? [], true);
         if (!array_filter(array_keys($snaps), $from)) return [];
         return array_values(array_filter($names, fn($n) => empty($protect[$n]) && !$from($n)));

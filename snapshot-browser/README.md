@@ -19,8 +19,9 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   its snapshots (Restore, Rollback) gets **Fast forward** on newer ones, e.g.
   newer replications received since the restore. Changes since are lost.
 - Replicate to another pool of the same type, incrementally after the first run:
-  - zfs: `pool/name@replicate_<time>` → `target/name` (read-only, not mounted)
-  - btrfs: `pool/.snapshots/name/replicate_<time>` → `target/.snapshots/name/`
+  - zfs: `pool/name@autosnap_<time>` → `target/name@autosnap_<time>` (read-only, not mounted)
+  - btrfs: `pool/.snapshots/name/autosnap_<time>` → `target/.snapshots/name/autosnap_<time>`
+  - copies keep their names, as btrfs and zfs receive them
 - Snapshots (take, or Snapshot for the selection) can include nested
   subvolumes / child datasets; received copies are never snapshotted
 - Snapshots are grouped by day; each day expands on its own. Scheduled ones
@@ -58,9 +59,11 @@ it), and takes what is due once it is awake.
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily or weekly, optionally
 recursive. A second cron check (`scripts/autorepl`, its own lock, so a long
-send never holds up snapshots) runs each one once its period has begun, then
-keeps the newest N replications (`replicate_` snapshots; older `repl_` ones count too) on the source and M on the
-target; the shared replication base is never deleted on either end, nor is a
+send never holds up snapshots) runs each one once its period has begun and
+sends the source's new autosnaps, under the same names. The target's **Prune
+policy** keeps the copies the source still has (Mirror source) or its own
+counts per period; a snapshot schedule on the target never prunes received
+copies. The shared replication base is never deleted on either end, nor is a
 held snapshot. **Quiet** replications wait while either end's hard drives
 sleep, then send everything since the last one. Each section has its own
 Apply and Reset. Log (its own tab):
@@ -94,10 +97,12 @@ Stopping the array never waits on this plugin for more than 20 seconds: no new
 scheduled or replication runs start, running ones stop (autosnap between
 steps; replication kills its send/receive and deletes the half-received copy),
 and anything still going after 20 seconds is killed. Removing the plugin does
-the same. A btrfs copy that is still being received is writable and has no
-received UUID, so it is hidden from the tree and never used as a replication
-base; one left behind by a crash or power loss is deleted before the next
-replication and at array start.
+the same. While a btrfs copy is received (replication, or a restore or
+rollback from another pool), a marker `.<name>.receiving` sits beside it in
+`/mnt/<pool>/.snapshots/<subvolume>/`, removed once it is done; until then it
+is hidden from the tree and never used as a replication base. A marked copy
+left unfinished by a crash or power loss (still writable) is deleted before
+the next replication and at array start; nothing unmarked is touched.
 
 btrfs snapshots live in `/mnt/<pool>/.snapshots/<subvolume>/<name>`, the same
 layout snapmgr uses. Snapshots of the top level go in
