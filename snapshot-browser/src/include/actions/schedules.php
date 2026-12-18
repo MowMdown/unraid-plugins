@@ -38,7 +38,7 @@ if ($cmd == 'runschedule') {
   $job = (string)($_POST['job'] ?? '');
   if (!preg_match('#^[A-Za-z0-9_.-]+(/[A-Za-z0-9_. -]+)*$#', $job)) fail('Bad schedule');
   if (file_exists(STOPPING)) fail('The array is stopping');
-  $argv = [__DIR__.'/../scripts/autosnap', '--job', $job];
+  $argv = [dirname(__DIR__, 2).'/scripts/autosnap', '--job', $job];
   if (!empty($_POST['dry'])) $argv[] = '--dry-run';
   [$rc, $out, $err] = run($argv);
   reply(['ok' => $rc == 0, 'out' => trim($out."\n".$err)]);
@@ -49,7 +49,7 @@ if ($cmd == 'runrepl') {
   $job = (string)($_POST['job'] ?? '');
   if (!preg_match('#^[A-Za-z0-9_.-]+(/[A-Za-z0-9_. -]+)*>[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$#', $job)) fail('Bad replication');
   if (file_exists(STOPPING)) fail('The array is stopping');
-  $script = __DIR__.'/../scripts/autorepl';
+  $script = dirname(__DIR__, 2).'/scripts/autorepl';
   if (!empty($_POST['dry'])) {
     [$rc, $out, $err] = run([$script, '--job', $job, '--dry-run']);
     reply(['ok' => $rc == 0, 'out' => trim($out."\n".$err)]);
