@@ -9,7 +9,7 @@
 exec 9>/var/run/snapshot-browser-recv.lock
 flock -n -x 9 || exit 0
 for mnt in "$@"; do
-    [ -d "$mnt/.snapshots" ] && [ "$(stat -f -c %T "$mnt" 2>/dev/null)" = btrfs ] || continue
+    if [ ! -d "$mnt/.snapshots" ] || [ "$(stat -f -c %T "$mnt" 2>/dev/null)" != btrfs ]; then continue; fi
     while IFS= read -r -d '' mark; do
         name=${mark##*/}; name=${name#.}; name=${name%.receiving}
         copy="${mark%/*}/$name"
