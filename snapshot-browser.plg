@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.17d">
-<!ENTITY md5       "6d9515f89ea9a2f56fd569aa7572d902">
+<!ENTITY version   "2026.12.18">
+<!ENTITY md5       "ab7dc4a6448d3764335f29aa9076d2d7">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,17 @@
 
 <CHANGES>
 ###&version;
+- snapshot-browser: Revert (was Swap back), also in the file browser's Action menu
+- snapshot-browser: step-by-step Convert output in the task window
+- snapshot-browser: fix Run now script paths after the actions split
+- zfs rollback keeps newer snapshots: the old data stays as &lt;name&gt;_prev_&lt;stamp&gt;, with Swap back and Delete
+- Convert plain folders into subvolumes/datasets (Show folders toggle), old folder kept as &lt;name&gt;_old
+- Warn before rollback/convert when containers, VMs or open files use it, or hardlinks would break
+- Type the name to delete a subvolume or dataset
+- Backend split by job into include/actions/*.php
+- snapshot-browser: call the Settings page Snapshot Browser
+
+###2026.12.17d
 - snapshot-browser: clean-incomplete: plain if for the mount check (SC2015)
 - Replication and restores from another pool keep each snapshot's name on
 - A btrfs copy is marked (.snapshots/&lt;rel&gt;/.&lt;name&gt;.receiving) while it is
