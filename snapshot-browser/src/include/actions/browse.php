@@ -170,5 +170,8 @@ if ($cmd == 'marks') {
   // is the snapshot a btrfs subvolume was made from (newer = fast forward).
   $at = [];
   foreach ($items as $it) if ($it['mnt'] && isset($it['at'])) $at[$it['mnt']] = $it['at'];
-  reply(['destructive' => settings()['destructive'], 'at' => (object)$at, 'pool' => $pool, 'pools' => array_keys($pools), 'fs' => $fs, 'rels' => (object)$rels, 'targets' => $targets, 'received' => (object)$recv, 'marks' => (object)($marks + $kinds), 'snapped' => $snapped, 'snaps' => (object)$snaps, 'away' => (object)$away, 'ro' => $ro]);
+  // zfs rollbacks' _prev datasets, by the live dataset they revert.
+  $prevs = [];
+  foreach ($items as $k => $it) if (isset($it['prev']) && !empty($items[$it['prev']]['mnt'])) $prevs[$items[$it['prev']]['mnt']][] = (string)$k;
+  reply(['destructive' => settings()['destructive'], 'at' => (object)$at, 'prevs' => (object)$prevs, 'pool' => $pool, 'pools' => array_keys($pools), 'fs' => $fs, 'rels' => (object)$rels, 'targets' => $targets, 'received' => (object)$recv, 'marks' => (object)($marks + $kinds), 'snapped' => $snapped, 'snaps' => (object)$snaps, 'away' => (object)$away, 'ro' => $ro]);
 }

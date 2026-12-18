@@ -320,9 +320,9 @@ function render(){
     // A received copy is only restored (or, zfs, deleted): snapshotting or
     // renaming it would break the next incremental receive.
     if (ghost) acts.push('<a data-a="restorevol" title="Restore"><i class="fa fa-download"></i></a>');
-    // A zfs rollback's _prev: only swapped back or deleted.
+    // A zfs rollback's _prev: only reverted to or deleted.
     var prev = it.prev !== undefined;
-    if (prev && data.destructive) acts.push('<a data-a="swapback" class="sb-danger" title="Swap back: make this '+esc(it.prev)+' again"><i class="fa fa-exchange"></i></a>');
+    if (prev && data.destructive) acts.push('<a data-a="revert" class="sb-danger" title="Revert '+esc(it.prev)+' to this"><i class="fa fa-exchange"></i></a>');
     if (!it.store && !ghost && !prev) acts.push('<a data-a="snapshot" title="Snapshot"><i class="fa fa-camera"></i></a>');
     if (root && data.quota == 'off') acts.push('<a data-a="quota" title="Turn on btrfs quotas to see sizes"><i class="fa fa-pie-chart"></i></a>');
     if (!root && !it.store && !ghost && !prev && data.targets.length) acts.push('<a data-a="replicate" title="Replicate"><i class="fa fa-clone"></i></a>');
@@ -565,10 +565,10 @@ $body.on('click', 'a[data-a]', function(){
       if (ok) post({cmd:'convert', rel:rel, name:f}, function(r){ openPlugin(r.task, 'Convert '+f, '', 'sbReload'+idx); });
     });
     break;
-  case 'swapback':
+  case 'revert':
     var pv = data.items[rel].prev;
-    swal({title:'Swap back '+esc(pv)+'?', text:'<b>'+esc(label)+'</b> becomes <b>'+esc(pv)+'</b> again. What '+esc(pv)+' is now is kept as <b>'+esc(pv)+'_prev_…</b>, so you can swap again.', type:'warning', html:true, showCancelButton:true, confirmButtonText:'Swap back', closeOnConfirm:true}, function(ok){
-      if (ok) post({cmd:'swapback', rel:rel}, function(r){ load(); setTimeout(function(){ swal({title:'Swapped back', text:r.msg, type:'success'}); }, 150); });
+    swal({title:'Revert '+esc(pv)+'?', text:'<b>'+esc(pv)+'</b> goes back to how it was before its rollback (<b>'+esc(label)+'</b>). What it is now is kept as <b>'+esc(pv)+'_prev_…</b>, so you can revert to that too.', type:'warning', html:true, showCancelButton:true, confirmButtonText:'Revert', closeOnConfirm:true}, function(ok){
+      if (ok) post({cmd:'revert', rel:rel}, function(r){ load(); setTimeout(function(){ swal({title:'Reverted', text:r.msg, type:'success'}); }, 150); });
     });
     break;
   case 'renamesnap':
@@ -586,7 +586,7 @@ $body.on('click', 'a[data-a]', function(){
     var zfs = data.fs == 'zfs', text = fwd
       ? 'Everything in <b>'+esc(label)+'</b> moves forward to how it was at '+esc(when(it.snaps[snap].created))+'. Changes made in it since it was made from <b>'+esc(it.at)+'</b> are lost.'
       : 'Everything in <b>'+esc(label)+'</b> goes back to how it was at '+esc(when(it.snaps[snap].created))+'. Changes made since then are lost.';
-    if (zfs && rel !== '') text += '<br><br>What it is now is kept as <b>'+esc(label)+'_prev_…</b>'+(newer.length ? ' with its '+newer.length+' newer snapshot'+(newer.length > 1 ? 's' : '') : '')+'. Swap back undoes the rollback.';
+    if (zfs && rel !== '') text += '<br><br>What it is now is kept as <b>'+esc(label)+'_prev_…</b>'+(newer.length ? ' with its '+newer.length+' newer snapshot'+(newer.length > 1 ? 's' : '') : '')+'. Revert undoes the rollback.';
     else if (zfs && newer.length) {
       text += '<br><br>zfs also deletes the '+newer.length+' newer snapshot'+(newer.length > 1 ? 's' : '')+':<br>'+names(newer, esc);
       var nb = newer.filter(function(s){ return it.snaps[s].base; });
@@ -718,7 +718,7 @@ $('#sb-root .sb-destructive').change(function(){
   if (!on) { save(false); return; }
   this.checked = false;
   swal({title:'Turn on Destructive mode?', type:'warning', html:true, showCancelButton:true, confirmButtonText:'Turn on', closeOnConfirm:true,
-    text:'Shows <b>Delete</b> and <b>Rollback</b>. A rollback replaces the current data with the snapshot\'s. zfs keeps the old data to swap back, except on a pool\'s root, which also loses newer snapshots.'}, function(ok){ if (ok) save(true); });
+    text:'Shows <b>Delete</b> and <b>Rollback</b>. A rollback replaces the current data with the snapshot\'s. zfs keeps the old data so you can revert, except on a pool\'s root, which also loses newer snapshots.'}, function(ok){ if (ok) save(true); });
   function save(v){
     $.post(url, {cmd:'destructive', on:v ? 1 : '', csrf_token:csrf_token}, function(r){
       if (r && r.error) { oops(r.error); return; }

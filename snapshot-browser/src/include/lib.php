@@ -146,7 +146,7 @@ function listing($top, $z, $fs) {
       // read-only and not mounted. The tab shows it as a ghost to restore.
       if ($rel !== '' && ($from != '-' || ($ro == 'on' && $mounted != 'yes'))) $items[$rel]['recv'] = true;
       // What a zfs rollback swapped out (actions/rollback.php): prev is the
-      // dataset it was, to swap back into.
+      // dataset it was, to revert.
       if ($prev != '-') { $items[$rel]['prev'] = $prev; unset($items[$rel]['recv']); }
     }
     $held = [];

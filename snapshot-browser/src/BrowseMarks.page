@@ -379,6 +379,7 @@ $(function(){
             if (ai >= 0 && ai < sl.length - 1) add('Fast forward', 'fa-fast-forward red-text', function(q){ rollback(q, sl.slice(ai + 1), true); });
             var aw = r.destructive ? (r.away || {})[p] || [] : [];
             if ((sl.length || aw.length) && r.rels[p] !== '') add('Roll back', 'fa-backward red-text', function(q){ rollback(q, ai >= 0 ? sl.slice(0, ai + 1) : sl, false); });
+            if (r.destructive && (r.prevs || {})[p]) add('Revert', 'fa-exchange red-text', revert);
           }
           if (r.received && r.received[p]) add('Restore', 'fa-download', restoreReceived);
           // A pool or drive's own folder (Unassigned Devices too) opens the
@@ -427,7 +428,7 @@ $(function(){
       var pick = picker(all);
       var text = (fwd ? 'Everything in <b>'+esc(name)+'</b> moves forward to the snapshot below. Changes made in it since <b>'+esc(r.at[p])+'</b> are lost.'
         : 'Everything in <b>'+esc(name)+'</b> goes back to the snapshot below. Changes made since then are lost.')+'<br><br>'+pick+
-        (r.fs == 'zfs' ? 'What it is now is kept as <b>'+esc(name)+'_prev_…</b> with its newer snapshots. Swap back, on the pool\'s Datasets tab, undoes it.'
+        (r.fs == 'zfs' ? 'What it is now is kept as <b>'+esc(name)+'_prev_…</b> with its newer snapshots. Revert undoes the rollback.'
           : 'Its snapshots are kept.<br><br><b>This cannot be undone.</b>');
       setTimeout(function(){
         swal({title:word+' '+esc(name)+'?', type:'warning', html:true, customClass:'sb-pickw', showCancelButton:true, confirmButtonText:word, closeOnConfirm:true, text:text}, function(ok){
@@ -438,6 +439,21 @@ $(function(){
           });
         });
         pickerWire(all);
+      }, 100);
+    };
+    // zfs: revert a dataset to what it was before a rollback (its _prev);
+    // what it is now becomes a _prev, so that can be reverted to as well.
+    var revert = function(p){
+      var name = p.split('/').pop(), list = r.prevs[p].slice().reverse();
+      var pick = list.length > 1 ? '<br><br><select id="sb-prev"'+selStyle+'>'+list.map(function(x){ return '<option value="'+esc(x)+'">'+esc(x.split('/').pop())+'</option>'; }).join('')+'</select>' : '';
+      setTimeout(function(){
+        swal({title:'Revert '+esc(name)+'?', type:'warning', html:true, showCancelButton:true, confirmButtonText:'Revert', closeOnConfirm:true,
+          text:'<b>'+esc(name)+'</b> goes back to how it was before '+(list.length > 1 ? 'the rollback you pick' : 'its rollback')+'. What it is now is kept as <b>'+esc(name)+'_prev_…</b>, so you can revert to that too.'+pick}, function(ok){
+          if (!ok) return;
+          post({cmd:'revert', rel:list.length > 1 ? $('#sb-prev').val() : list[0]}, function(res){
+            setTimeout(function(){ swal({title:'Reverted', text:res.msg, type:'success'}, window.sbReloadPage); }, 150);
+          });
+        });
       }, 100);
     };
     var selStyle = ' style="display:inline-block;width:auto;min-width:240px;margin-top:8px"';

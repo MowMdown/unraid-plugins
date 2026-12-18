@@ -90,7 +90,7 @@ function held($items, $n) {
 $aw = $items[$rel]['away'][$snap] ?? null;
 $group = ['create' => 'subvol', 'rename' => 'subvol', 'delete' => 'subvol', 'quota' => 'subvol',
   'snapshot' => 'snapshot', 'snapshots' => 'snapshot', 'renamesnap' => 'snapshot', 'hold' => 'snapshot', 'release' => 'snapshot', 'deletesnap' => 'snapshot', 'deletesnaps' => 'snapshot',
-  'restorevol' => 'restore', 'rollback' => 'rollback', 'swapback' => 'rollback', 'replicate' => 'replicate', 'convert' => 'convert'][$cmd] ?? null;
+  'restorevol' => 'restore', 'rollback' => 'rollback', 'revert' => 'rollback', 'replicate' => 'replicate', 'convert' => 'convert'][$cmd] ?? null;
 if (!$group) fail('Unknown command');
 require __DIR__."/actions/$group.php";
 reply(['ok' => true]);
