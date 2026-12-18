@@ -131,9 +131,9 @@ function valid_snap($s) { return (bool)preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.:+-
 function listing($top, $z, $fs) {
   $items = [];
   if ($fs == 'zfs') {
-    foreach (explode("\n", trim(must(['zfs', 'list', '-H', '-p', '-o', 'name,used,mountpoint,readonly,mounted,snapshot-browser:from', '-t', 'filesystem', '-r', $z]))) as $l) {
+    foreach (explode("\n", trim(must(['zfs', 'list', '-H', '-p', '-o', 'name,used,mountpoint,readonly,mounted,snapshot-browser:from,snapshot-browser:prev', '-t', 'filesystem', '-r', $z]))) as $l) {
       if ($l === '') continue;
-      [$n, $used, $mnt, $ro, $mounted, $from] = explode("\t", $l) + ['', '', '', '', '', '-'];
+      [$n, $used, $mnt, $ro, $mounted, $from, $prev] = explode("\t", $l) + ['', '', '', '', '', '-', '-'];
       $rel = $n == $z ? '' : substr($n, strlen($z) + 1);
       // A received dataset is often not mounted (replicate uses recv -u):
       // it and its snapshots are listed, with nothing to browse.
@@ -141,6 +141,9 @@ function listing($top, $z, $fs) {
       // Received by replicate: tagged with its source, or (older copies)
       // read-only and not mounted. The tab shows it as a ghost to restore.
       if ($rel !== '' && ($from != '-' || ($ro == 'on' && $mounted != 'yes'))) $items[$rel]['recv'] = true;
+      // What a zfs rollback swapped out (actions/rollback.php): prev is the
+      // dataset it was, to swap back into.
+      if ($prev != '-') { $items[$rel]['prev'] = $prev; unset($items[$rel]['recv']); }
     }
     $held = [];
     foreach (explode("\n", trim(must(['zfs', 'list', '-H', '-p', '-o', 'name,used,creation,guid,userrefs', '-s', 'createtxg', '-t', 'snapshot', '-r', $z]))) as $l) {
@@ -497,6 +500,11 @@ function settings() {
 function save_settings($set) {
   @mkdir(dirname(SETTINGS), 0755, true);
   return @file_put_contents(SETTINGS, json_encode($set, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n") !== false;
+}
+// zprop reads one property of $ds: [value, source].
+function zprop($ds, $p) {
+  [$rc, $out] = run(['zfs', 'get', '-H', '-p', '-o', 'value,source', $p, $ds]);
+  return $rc == 0 ? explode("\t", trim($out)) + ['', ''] : ['', ''];
 }
 // The tag the Hold action puts on a zfs snapshot.
 const HOLD_TAG = 'snapshot-browser';
