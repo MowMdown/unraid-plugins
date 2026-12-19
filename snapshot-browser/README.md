@@ -1,6 +1,6 @@
 # snapshot-browser
 
-Unraid 7.4.0+ plugin for btrfs and zfs pools. Native Unraid UI, no daemon.
+Unraid 7.0.0+ plugin for btrfs and zfs pools. Native Unraid UI, no daemon.
 
 ## Subvolumes / Datasets tab (Main → pool)
 
