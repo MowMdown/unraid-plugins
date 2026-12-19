@@ -565,7 +565,7 @@ $body.on('click', 'a[data-a]', function(){
     var f = tr.attr('data-folder'), z = data.fs == 'zfs';
     swal({title:'Convert '+esc(f)+'?', type:'info', html:true, showCancelButton:true, confirmButtonText:'Convert', closeOnConfirm:true,
       text:'Makes <b>'+esc(f)+'</b> a '+kind()+'. '+(z ? 'Its files are copied in, which needs free space as big as the folder unless the pool has block cloning.' : 'Its files are copied in with reflinks, which take no extra space.')+
-        '<br><br>The folder is kept as <b>'+esc(f)+'_old</b> until you delete it.'}, function(ok){
+        '<br><br>The folder is kept as <b>.'+esc(f)+'_old</b> until you delete it.'}, function(ok){
       if (ok) post({cmd:'convert', rel:rel, name:f}, function(r){ openPlugin(r.task, 'Convert '+f, '', 'sbReload'+idx); });
     });
     break;
