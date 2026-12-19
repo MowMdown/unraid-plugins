@@ -316,7 +316,11 @@ function render(){
     // btrfs: .snapshots lists each subvolume's folder, then its snapshots.
     var held = it.store ? Object.keys(data.items).filter(function(r){ return !data.items[r].store && Object.keys(data.items[r].snaps).length; }).sort() : [];
     if (it.store) { n += held.length; snaps = []; held.forEach(function(r){ snaps = snaps.concat(Object.keys(data.items[r].snaps)); }); }
-    var ghost = !!it.recv, acts = [browse(it.mnt || (it.orphan ? data.store+'/'+rel : null))];
+    // An orphan opens its folder in .snapshots, only there when it has
+    // snapshots on this pool (not just copies on another, e.g. after the
+    // pool was erased): those it is restored from.
+    var local = it.orphan && data.store && Object.keys(it.snaps).length;
+    var ghost = !!it.recv, acts = [browse(it.mnt || (local ? data.store+'/'+rel : null))];
     // A received copy is only restored (or, zfs, deleted): snapshotting or
     // renaming it would break the next incremental receive.
     if (ghost) acts.push('<a data-a="restorevol" title="Restore"><i class="fa fa-download"></i></a>');
