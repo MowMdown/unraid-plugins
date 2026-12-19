@@ -263,7 +263,9 @@ $(function(){
       });
       // After a file's History rows too.
       while (after.length && after.next().is('[data-for]')) after = after.next();
-      if (after.length ? row.prev()[0] !== after[0] : row.index() !== 0) { if (after.length) after.after(row); else tb.prepend(row); }
+      // A new row isn't in tb yet (jQuery leaves it in a fragment, where
+      // index() is 0 too): one that goes first must still be put there.
+      if (after.length ? row.prev()[0] !== after[0] : row.parent()[0] !== tb[0] || row.index() !== 0) { if (after.length) after.after(row); else tb.prepend(row); }
     };
     var goneRows = null;
     // Deleted entries: gray rows among the others, Restore before the name.

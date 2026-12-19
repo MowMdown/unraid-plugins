@@ -36,8 +36,9 @@ function run(array $argv) {
 // stream runs argv with its output (stdout and stderr) going to the task
 // window, and returns its exit code. Whole lines are sent; a progress update
 // (rsync starts it with \r) is sent ending in \r, which the window redraws
-// in place.
-function stream(array $argv) {
+// in place. $each, if given, gets each line (with its ending) and returns
+// what to send instead, or null to send nothing.
+function stream(array $argv, $each = null) {
   $p = proc_open($argv, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
   if (!is_resource($p)) return 127;
   $buf = '';
@@ -45,10 +46,12 @@ function stream(array $argv) {
     $buf .= $c;
     while (preg_match('/^([^\r\n]*)([\r\n])/', $buf, $m)) {
       $buf = substr($buf, strlen($m[0]));
-      if ($m[1] !== '') out($m[1].$m[2]);
+      if ($m[1] === '') continue;
+      $s = $each ? $each($m[1].$m[2]) : $m[1].$m[2];
+      if ($s !== null && $s !== '') out($s);
     }
   }
-  if ($buf !== '') out("$buf\n");
+  if ($buf !== '') { $s = $each ? $each("$buf\n") : "$buf\n"; if ($s !== null && $s !== '') out($s); }
   fclose($pipes[1]);
   return proc_close($p);
 }

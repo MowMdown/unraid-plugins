@@ -3,8 +3,9 @@
 // Included by actions.php, which has checked the pool and listed it ($items).
 // btrfs: a new subvolume, filled with cp --reflink (no extra space). zfs: a
 // new dataset, filled with cp (free space as big as the folder, unless the
-// pool has block cloning). Then the folder becomes <name>_old, kept until
-// the user deletes it, and the new one takes its name. Runs as a task.
+// pool has block cloning). Then the folder becomes .<name>_old, kept until
+// the user deletes it (the dot: Unraid makes no share of a top-level dot
+// folder), and the new one takes its name. Runs as a task.
 switch ($cmd) {
 case 'convert':
   if (!$isItem || !empty($items[$rel]['recv']) || !$items[$rel]['mnt']) fail('Unknown '.($fs == 'zfs' ? 'dataset' : 'subvolume'));
@@ -16,7 +17,7 @@ case 'convert':
   $kid = $rel === '' ? $name : "$rel/$name";
   if (is_link($f) || !is_dir($f) || isset($items[$kid]) || isset(child_kinds($in)[$f])) fail("$f is not a plain folder");
   if ($fs == 'zfs' && !preg_match('/^[A-Za-z0-9_.: -]+$/', $name)) fail('zfs names take only letters, digits and _ . : - or space: rename the folder first');
-  $old = "{$f}_old";
+  $old = "$in/.{$name}_old";
   if (file_exists($old)) fail("$old already exists: delete or rename it first");
   if ($n = nested($f, $fs, $fs == 'zfs' ? $ds : null)) fail("$f holds other mounts, subvolumes or datasets (".implode(', ', array_slice($n, 0, 5))."): move them out first.");
   // Hard checks done; the rest the user may go past.
@@ -58,9 +59,34 @@ case 'convert':
     must(['btrfs', 'subvolume', 'create', $tmp]);
     $undo = function() use ($tmp) { out("Undoing: deleting $tmp\n"); run(['btrfs', 'subvolume', 'delete', $tmp]); };
   }
-  out("Copying $f/ to $tmp/\n");
+  out("Counting files in $f...\n");
+  [, $dots] = run(['find', $f, '-xdev', '-mindepth', '1', '-printf', '.']);
+  $total = max(1, strlen($dots)); unset($dots);
+  out("Copying $total files and folders from $f/ to $tmp/\n");
+  // cp -v prints a line per file: count them into one progress bar, redrawn
+  // in place at most twice a second, instead of sending every name to the
+  // task window (thousands of messages stall the page). Anything else cp
+  // prints (errors) is passed through.
+  $bar = function($n) use ($total) {
+    $n = min($n, $total); $p = intdiv($n * 100, $total); $w = 40; $fill = intdiv($p * $w, 100);
+    return sprintf("[%s%s] %3d%%  %d/%d", str_repeat('#', $fill), str_repeat('.', $w - $fill), $p, $n, $total);
+  };
+  $done = 0; $last = 0.0;
+  $each = function($line) use (&$done, &$last, $bar) {
+    // cp quotes names as '...', "..." (name has a ') or $'...' (both, or
+    // control characters), so go by its error prefix instead of the quotes.
+    if (strncmp($line, 'cp: ', 4) !== 0 && strpos($line, ' -> ') !== false) {
+      $done++; $now = microtime(true);
+      if ($now - $last < 0.5) return null;
+      $last = $now;
+      return $bar($done)."\r";
+    }
+    return $line;
+  };
   $t0 = time();
-  if (stream(['cp', '-av', $fs == 'btrfs' ? '--reflink=always' : '--reflink=auto', "$f/.", "$tmp/"]) != 0) { $undo(); fail('Copy failed, nothing changed'); }
+  $rc = stream(['env', 'LC_ALL=C', 'cp', '-av', $fs == 'btrfs' ? '--reflink=always' : '--reflink=auto', "$f/.", "$tmp/"], $each);
+  if ($rc != 0) { out("\n"); $undo(); fail('Copy failed, nothing changed'); }
+  out($bar($total)."\n");
   [, $cnt] = run(['find', $tmp, '-xdev', '-mindepth', '1', '-printf', '.']);
   out(sprintf("Copied %d files and folders in %ds\n", strlen($cnt), time() - $t0));
   out("Setting owner and permissions from $f\n");

@@ -5,7 +5,7 @@ Applications, or plugins from **Plugins → Install Plugin** with the URL below.
 
 | Plugin | What it does | Install URL |
 |---|---|---|
-| [snapshot-browser](snapshot-browser/) | Subvolumes/Datasets tab for btrfs and zfs pools, snapshot history and restore in the file browser (Unraid 7.4.0+) | `https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg` |
+| [snapshot-browser](snapshot-browser/) | Subvolumes/Datasets tab for btrfs and zfs pools, snapshot history and restore in the file browser (Unraid 7.0.0+) | `https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg` |
 
 | Docker template | What it does | Image |
 |---|---|---|
