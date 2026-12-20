@@ -1,0 +1,7 @@
+Menu="Utilities"
+Type="xmenu"
+Title="UGREEN NAS"
+Icon="ugreen-nas.png"
+Tag="lightbulb-o"
+Tabs="true"
+---

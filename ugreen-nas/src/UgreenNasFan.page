@@ -1,0 +1,131 @@
+Menu="UgreenNas:1"
+Title="Fan"
+Tag="tachometer"
+Markdown="false"
+---
+<style>
+.ug table.unraid{width:auto;min-width:0;margin:0 0 4px}
+.ug table.unraid td{white-space:nowrap;vertical-align:middle;text-align:left}
+.ug table.unraid>thead>tr>td,.ug table.unraid>tbody>tr>td{padding-left:12px;padding-right:12px}
+.ug input.n{width:5em;min-width:0;margin:0}
+.ug select{width:auto;min-width:10em;margin:0}
+.ug .ug-sec{margin:0 0 28px}
+.ug .ug-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 0;margin:10px 0 0}
+.ug .ug-row input[type=button]{margin:0 8px 0 0}
+.ug .ug-row .ug-lbl{min-width:12em;font-weight:bold}
+.ug .ug-row .ug-unit{margin-left:6px;opacity:.7}
+.ug .ug-dim{opacity:.7;font-style:italic}
+.ug .ug-stat td:first-child{font-weight:bold}
+.ug .ug-warn{color:#e68a00}
+.ug .ug-cools label{margin:0 10px 0 0;white-space:nowrap}
+.ug .ug-cools input{margin:0 3px 0 0;vertical-align:middle}
+</style>
+<div class="ug">
+
+<div class="title"><span class="left"><i class="fa fa-thermometer-half title"></i>Temperatures</span></div>
+<div class="ug-sec">
+<table class="unraid ug-stat"><tbody>
+<tr><td>CPU</td><td id="ug-cpu">…</td></tr>
+<tr><td>Hottest HDD</td><td id="ug-hdd">…</td></tr>
+<tr><td>Hottest SSD</td><td id="ug-ssd">…</td></tr>
+<tr><td>Chip</td><td id="ug-chip">…</td></tr>
+</tbody></table>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-sliders title"></i>Fan control</span></div>
+<blockquote class="inline_help">
+<p><b>BIOS</b> leaves the fans to the BIOS.</p>
+<p><b>Curve</b> runs each fan the plugin controls by the temperatures of what it cools, whichever needs the most.</p>
+<p><b>Fixed</b> holds one speed.</p>
+<p><b>Plugin controls</b>: checked fans are run by the plugin in Curve or Fixed mode. Unchecked fans stay with the BIOS in every mode. Stopping the plugin, or switching to BIOS, hands every fan back to the BIOS.</p>
+<p><b>Cools</b> (Curve only): the bays, CPU and SSDs whose temperatures set that fan's speed.</p>
+<p><b>Test</b> runs a fan at full speed until you press Stop (10 minutes at most), so you can tell which fan is which.</p>
+<p>A bay's disk is the one shown on the LEDs tab.</p>
+</blockquote>
+<div class="ug-sec" data-sec="fan" data-reload="1">
+<div class="ug-row"><span class="ug-lbl">Mode</span><select data-k="FAN_MODE"><option value="bios">BIOS</option><option value="auto">Curve</option><option value="fixed">Fixed</option></select></div>
+<div class="ug-row">
+<table class="unraid" id="ug-fans"><thead><tr><td>Fan</td><td>Speed</td><td>Run by</td><td>Plugin controls</td><td data-show="FAN_MODE=auto">Cools</td><td>Test</td></tr></thead>
+<tbody data-k="FAN_HEADERS" data-list="1"><tr><td colspan="6" class="ug-dim">Looking for fans…</td></tr></tbody></table>
+</div>
+<div class="ug-row" data-show="FAN_MODE=fixed"><span class="ug-lbl">Fixed speed</span><input class="n" type="number" min="25" max="100" data-k="FAN_FIXED_PCT"><span class="ug-unit">%</span></div>
+<div data-show="FAN_MODE=auto">
+<div class="ug-row"><span class="ug-lbl">Lowest speed</span><input class="n" type="number" min="25" max="100" data-k="FAN_MIN_PCT"><span class="ug-unit">%</span></div>
+<div class="ug-row"><span class="ug-lbl">Check every</span><input class="n" type="number" min="2" max="60" data-k="FAN_INTERVAL"><span class="ug-unit">seconds</span></div>
+<div class="ug-row">
+<table class="unraid"><thead><tr><td>Temperature</td><td>Lowest speed up to</td><td>Full speed from</td></tr></thead><tbody>
+<tr><td>Hottest HDD <span class="ug-dim">(sleeping disks are not woken)</span></td><td><input class="n" type="number" min="20" max="80" data-k="FAN_DISK_LOW"> °C</td><td><input class="n" type="number" min="20" max="80" data-k="FAN_DISK_HIGH"> °C</td></tr>
+<tr><td>Hottest SSD / NVMe</td><td><input class="n" type="number" min="20" max="100" data-k="FAN_SSD_LOW"> °C</td><td><input class="n" type="number" min="20" max="100" data-k="FAN_SSD_HIGH"> °C</td></tr>
+<tr><td>CPU</td><td><input class="n" type="number" min="20" max="105" data-k="FAN_CPU_LOW"> °C</td><td><input class="n" type="number" min="20" max="105" data-k="FAN_CPU_HIGH"> °C</td></tr>
+</tbody></table>
+</div>
+</div>
+<div class="ug-row"><input type="button" class="ug-save" value="Apply" disabled><input type="button" class="ug-undo" value="Reset" disabled></div>
+</div>
+
+</div>
+<script src="/plugins/ugreen-nas/include/ui.js"></script>
+<script>
+$(function () {
+  var esc = UG.esc;
+  var temp = function (v) { return v === undefined ? '<span class="ug-dim">asleep or none</span>' : v + ' °C'; };
+  var status = function (s) {
+    if (!s.chip) {
+      $('#ug-chip').html('<span class="ug-warn"><i class="fa fa-exclamation-triangle"></i> ' + esc(s.text || 'No fan chip found') + '</span>');
+      return;
+    }
+    $('#ug-chip').text(s.chip);
+    $('#ug-cpu').html(temp(s.cpu));
+    $('#ug-hdd').html(temp(s.hdds));
+    $('#ug-ssd').html(temp(s.ssds));
+    (s.fans || []).forEach(function (f) {
+      $('#ug-fan' + f.n + '-rpm').text(f.rpm + ' rpm at ' + f.duty + ' %');
+      $('#ug-fan' + f.n + '-ctrl').html(f.ctrl == 'auto' ? 'BIOS' : 'Plugin' + (s.fan_daemon || s.test == f.n ? '' : ' <span class="ug-warn">(not running)</span>'));
+    });
+    $('.ug-test').each(function () {
+      var on = s.test == $(this).data('fan');
+      $(this).val(on ? 'Stop' : 'Test').toggleClass('ug-on', on);
+    });
+  };
+  $(document).on('click', '.ug-test', function () {
+    var $b = $(this).prop('disabled', true);
+    UG.post({ cmd: 'test', fan: $b.hasClass('ug-on') ? 'stop' : $b.data('fan') }, function (r) {
+      $b.prop('disabled', false);
+      status(r.status);
+    });
+  });
+  UG.init({ status: status, ready: function (r, cfg) {
+    var s = r.status || {}, $b = $('#ug-fans tbody').empty();
+    var spinning = (s.fans || []).filter(function (f) { return f.rpm > 0; }).map(function (f) { return f.n; });
+    var fans = (s.fans || []).map(function (f) { return f.n; });
+    // empty FAN_HEADERS = every spinning fan
+    var ours = cfg.FAN_HEADERS ? cfg.FAN_HEADERS.split(' ').map(Number) : spinning;
+    ours.forEach(function (n) { if (fans.indexOf(n) < 0) fans.push(n); });
+    fans.sort();
+    cfg.FAN_HEADERS = fans.filter(function (n) { return ours.indexOf(n) >= 0; }).join(' ');
+    if (!fans.length) {
+      $b.append('<tr><td colspan="6" class="ug-dim">' + (s.chip ? 'No spinning fan found.' : 'No fan chip found.') + '</td></tr>');
+      return;
+    }
+    // what a fan can cool: each bay the LED service knows (else all HDDs), CPU, SSDs
+    var opts = (r.bays || []).map(function (b) { return ['bay' + b.bay, 'Bay ' + b.bay]; });
+    if (!opts.length) opts = [['bays', 'HDDs']];
+    opts.push(['cpu', 'CPU'], ['ssd', 'SSDs']);
+    var keys = opts.map(function (o) { return o[0]; });
+    fans.forEach(function (n) {
+      var k = 'FAN' + n + '_COOLS';
+      // not saved yet: everything; saved: in the order of the boxes
+      var v = cfg[k] === undefined ? keys : cfg[k].split(' ');
+      cfg[k] = keys.filter(function (x) { return v.indexOf(x) >= 0 || (x.indexOf('bay') == 0 && v.indexOf('bays') >= 0); }).join(' ');
+      $b.append('<tr><td>Fan ' + n + (n == 3 ? '' : ' <span class="ug-dim">(untested)</span>') + '</td>' +
+        '<td id="ug-fan' + n + '-rpm">-</td><td id="ug-fan' + n + '-ctrl">-</td>' +
+        '<td><input type="checkbox" value="' + n + '"></td>' +
+        '<td data-show="FAN_MODE=auto"><span class="ug-cools" data-k="' + k + '" data-list="1">' +
+        opts.map(function (o) { return '<label><input type="checkbox" value="' + o[0] + '">' + esc(o[1]) + '</label>'; }).join('') +
+        '</span></td>' +
+        '<td><input type="button" class="ug-test" data-fan="' + n + '" value="Test"></td></tr>');
+    });
+    status(s);
+  } });
+});
+</script>

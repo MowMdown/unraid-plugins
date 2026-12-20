@@ -1,0 +1,540 @@
+#!/bin/bash
+# function for removing lockfile
+exit-ugreen-leds() {
+  if [[ -f "/var/run/ugreen-leds.lock" ]]; then
+    rm -f "/var/run/ugreen-leds.lock"
+  fi
+  kill "$netdev_check_pid" 2>/dev/null
+}
+
+# trap exit and remove lockfile
+trap 'exit-ugreen-leds' EXIT
+
+# check if script is already running
+if [[ -f "/var/run/ugreen-leds.lock" ]]; then
+  echo "ugreen-leds: already running!"
+  logger "ugreen-leds: Error: ugreen-leds already running!"
+  exit 1
+fi
+touch /var/run/ugreen-leds.lock
+
+# use variables from config file (unRAID specific)
+# shellcheck source=/dev/null
+source /boot/config/plugins/ugreen-nas/settings.cfg
+
+# hctl, $> lsblk -S -x hctl -o hctl,serial,name
+# NOTE: It is reported that the order below should be adjusted for each model.
+#     Please check the disk mapping section in https://github.com/miskcoo/ugreen_dx4600_leds_controller/blob/master/README.md.
+hctl_map=("0:0:0:0" "1:0:0:0" "2:0:0:0" "3:0:0:0" "4:0:0:0" "5:0:0:0" "6:0:0:0" "7:0:0:0")
+# ata number, $> ls /sys/block | egrep ata\d
+ata_map=("ata1" "ata2" "ata3" "ata4" "ata5" "ata6" "ata7" "ata8")
+# bays of the model, set below
+BAYS=4
+
+# get default unRAID network interface
+INTERFACE="$(grep "IFNAME\[0\]" /boot/config/network.cfg | cut -d '=' -f2 | sed 's/\"//g' | head -1 | tr -d '[:space:]')"
+if [ -z "${INTERFACE}" ]; then
+  INTERFACES="$(printf '%s\n' /sys/class/net/* | sed 's#.*/##' | grep -E '^(eth|bond|br)[0-9]+')"
+  if [[ $INTERFACES =~ ^bond ]]; then
+    INTERFACE="$(echo "$INTERFACES" | grep "bond" | head -1 | tr -d '[:space:]')"
+  elif [[ $INTERFACES =~ ^br ]]; then
+    INTERFACE="$(echo "$INTERFACES" | grep "br" | head -1 | tr -d '[:space:]')"
+  elif [[ $INTERFACES =~ ^eth ]]; then
+    INTERFACE="$(echo "$INTERFACES" | grep "eth" | head -1 | tr -d '[:space:]')"
+  fi
+fi
+
+# define functions
+# LEDs are driven from userspace over /dev/i2c (stock i2c-dev module),
+# protocol after miskcoo/ugreen_leds_controller: no kernel driver needed.
+default_modules() {
+  /sbin/modprobe i2c-dev
+  sleep 1
+  for d in /sys/class/i2c-dev/i2c-*; do
+    if grep -q "^SMBus I801 adapter" "$d"/device/name 2>/dev/null; then
+      I2C_BUS=${d##*-}
+      break
+    fi
+  done
+  if [ -z "${I2C_BUS}" ]; then
+    logger "ugreen-leds: Error: SMBus I801 adapter not found!"
+    exit 1
+  fi
+}
+
+LED_LOCK="/var/run/ugreen-leds.i2c"
+
+led_id() {
+  case $1 in
+    power) echo 0 ;;
+    netdev) echo 1 ;;
+    disk[1-8]) echo $(( ${1#disk} + 1 )) ;;
+  esac
+}
+
+# led_cmd <led> <command> [p0 p1 p2 p3], retried like the kernel driver
+led_cmd() {
+  local id cmd=$2 p0=${3:-0} p1=${4:-0} p2=${5:-0} p3=${6:-0} sum i
+  id=$(led_id "$1")
+  sum=$(( 0xa0 + 0x01 + cmd + p0 + p1 + p2 + p3 ))
+  for i in 1 2 3 4 5; do
+    {
+      flock 8
+      sleep 0.002
+      i2cset -y "${I2C_BUS}" 0x3a "$id" "$id" 0xa0 0x01 0 0 "$cmd" "$p0" "$p1" "$p2" "$p3" $(( sum >> 8 & 255 )) $(( sum & 255 )) i 2>/dev/null &&
+        sleep 0.002 && [ "$(i2cget -y "${I2C_BUS}" 0x3a 0x80 2>/dev/null)" == "0x01" ]
+    } 8>${LED_LOCK} && return 0
+    sleep 0.03
+  done
+  logger "ugreen-leds: Error: LED $1 does not answer (command $cmd)"
+  return 1
+}
+
+led_on() { led_cmd "$1" 3 1; }
+led_off() { led_cmd "$1" 3 0; }
+led_color() { local r g b; read -r r g b <<< "$2"; led_cmd "$1" 2 "$r" "$g" "$b"; }   # led_color <led> "R G B"
+led_brightness() { led_cmd "$1" 1 "$2"; }
+led_exists() {                          # reads the LED state, checks its checksum
+  local b sum i
+  # a read just after a write can come back all zeros: try a few times
+  for _ in 1 2 3 4 5; do
+    read -ra b < <( { flock 8; sleep 0.05; i2cget -y "${I2C_BUS}" 0x3a $(( 0x81 + $(led_id "$1") )) i 11 2>/dev/null; } 8>"${LED_LOCK}" )
+    (( ${#b[@]} == 11 )) || continue
+    sum=0
+    for i in {0..8}; do sum=$(( sum + b[i] )); done
+    (( sum != 0 && sum == (b[9] << 8 | b[10]) )) && return 0
+  done
+  return 1
+}
+led_blink() {                           # led_blink <led> <on ms> <off ms>
+  local cycle=$(( $2 + $3 ))
+  led_cmd "$1" 4 $(( cycle >> 8 )) $(( cycle & 255 )) $(( $2 >> 8 )) $(( $2 & 255 ))
+}
+led_breathe() {                         # led_breathe <led> <on ms> <off ms>
+  local cycle=$(( $2 + $3 ))
+  led_cmd "$1" 5 $(( cycle >> 8 )) $(( cycle & 255 )) $(( $2 >> 8 )) $(( $2 & 255 ))
+}
+
+dxp480t_static() {
+  /sbin/modprobe i2c-dev
+  sleep 1
+  I2C_DEV=$(i2cdetect -l | grep "SMBus I801 adapter" | grep -Po "i2c-\d+" | cut -d '-' -f2)
+
+  ## Set status led to static white
+  i2cset -y "${I2C_DEV}" 0x26 0xa0 1 b # red off
+  i2cset -y "${I2C_DEV}" 0x26 0xa0 2 b # white off
+  i2cset -y "${I2C_DEV}" 0x26 0xb1 2 b # white on
+  i2cset -y "${I2C_DEV}" 0x26 0x51 0 b # Slow Flash off
+  i2cset -y "${I2C_DEV}" 0x26 0x50 0 b # Permanently on
+}
+
+product_name=$(dmidecode --string system-product-name)
+case "${product_name}" in
+  DXP6800*)   # tested on DXP6800 Pro
+    logger "ugreen-leds: Info: Found UGREEN DXP6800 series"
+    hctl_map=("2:0:0:0" "3:0:0:0" "4:0:0:0" "5:0:0:0" "0:0:0:0" "1:0:0:0")
+    ata_map=("ata3" "ata4" "ata5" "ata6" "ata1" "ata2")
+    BAYS=6
+    default_modules
+    ;;
+  DX4600*)   # tested on DX4600 Pro
+    logger "ugreen-leds: Info: Found UGREEN DX4600 series"
+    default_modules
+    ;;
+  DX4700*)
+    logger "ugreen-leds: Info: Found UGREEN DX4700 series"
+    default_modules
+    ;;
+  DXP2800*)  # tested: the left bay (bay 1) is on ata2
+    logger "ugreen-leds: Info: UGREEN DXP2800 series"
+    hctl_map=("1:0:0:0" "0:0:0:0")
+    ata_map=("ata2" "ata1")
+    BAYS=2
+    default_modules
+    ;;
+  DXP4800*)
+    logger "ugreen-leds: Info: UGREEN DXP4800 series"
+    default_modules
+    ;;
+  DXP8800*)  # tested on DXP8800 Plus
+    logger "ugreen-leds: Info: UGREEN DXP8800 series"
+    BAYS=8
+    default_modules
+    # using the default mapping
+    ;;
+  DXP480T*)  # tested on DXP480T Plus
+    logger "ugreen-leds: Info: UGREEN DXP480T series"
+    dxp480t_static
+    # set led to static white and exit
+    exit 0
+    ;;
+  *)
+    if [[ "${MAPPING_METHOD}" == "hctl" || "${MAPPING_METHOD}" == "ata" ]]; then
+      logger "ugreen-leds: Error: no supported UGREEN NAS found!"
+    fi
+    exit 1
+    ;;
+esac
+led_map=()
+for (( n = 1; n <= BAYS; n++ )); do led_map+=("disk$n"); done
+declare -A devices
+
+function disk_enumerating_string() {
+  if [[ $MAPPING_METHOD == ata ]]; then
+    # each block device's sysfs path names its ata port: "sdb ata1"
+    local d
+    for d in /sys/block/*; do
+      [[ $(readlink "$d") =~ /(ata[0-9]+)/ ]] && echo "${d##*/} ${BASH_REMATCH[1]}"
+    done
+  elif [[ $MAPPING_METHOD == hctl ]]; then
+    lsblk -S -o name,"${MAPPING_METHOD}",tran | grep sata
+  else
+    logger "ugreen-leds: Error: Unsupported mapping method: ${MAPPING_METHOD}"
+    exit 1
+  fi
+}
+
+function set_netdev_color() {
+  case $(cat /sys/class/net/"${1}"/speed) in
+    100) color="${COLOR_NETDEV_LINK_100}";;
+    1000) color="${COLOR_NETDEV_LINK_1000}";;
+    2500) color="${COLOR_NETDEV_LINK_2500}";;
+    10000) color="${COLOR_NETDEV_LINK_10000}";;
+  esac
+  if [ -z "${color}" ]; then
+    color="${COLOR_NETDEV_NORMAL}"
+  fi
+  led_color netdev "$color"
+}
+
+logger "ugreen-leds: Info: Enumerating disks based on $MAPPING_METHOD..."
+declare -A dev_map
+while read -r val key _; do
+  [[ -n $key ]] || continue
+  dev_map[${key}]=${val}
+  logger "ugreen-leds: Info: mapping $MAPPING_METHOD ${key} to ${dev_map[${key}]}"
+done <<< "$(disk_enumerating_string)"
+
+# initialize LEDs
+if [[ $MAPPING_METHOD == hctl ]]; then bay_ids=("${hctl_map[@]}"); else bay_ids=("${ata_map[@]}"); fi
+for i in "${!led_map[@]}"; do
+  led=${led_map[i]}
+  if led_exists "$led"; then
+    led_color "$led" "$COLOR_DISK_HEALTH"
+    led_brightness "$led" 255
+    led_on "$led"
+    # find corresponding device
+    if [[ -v "dev_map[${bay_ids[i]}]" ]]; then
+      dev=${dev_map[${bay_ids[i]}]}
+
+      if [[ -f /sys/class/block/${dev}/stat ]]; then
+        devices[$led]=${dev}
+      else
+        # turn off the led if no disk installed on this slot
+        led_off "$led"
+      fi
+    else
+      # turn off the led if no disk installed on this slot
+      led_off "$led"
+    fi
+  fi
+done
+
+# disks assigned on the settings page: BAY<n>_DISK = Unraid disk id, "none"
+# for no disk, empty for the detected one. Ids map to devices via disks.ini/devs.ini.
+declare -A auto_dev id_dev
+for led in "${!devices[@]}"; do auto_dev[$led]=${devices[$led]}; done
+while read -r id dev; do
+  [[ -n $id && -n $dev ]] && id_dev[$id]=$dev
+done < <(awk -F'"' '/^\[/ { if (id != "" && dev != "") print id, dev; id = dev = "" }
+  /^id=/ { id = $2 } /^device=/ { dev = $2 }
+  END { if (id != "" && dev != "") print id, dev }' /var/local/emhttp/disks.ini /var/local/emhttp/devs.ini 2>/dev/null)
+for led in "${led_map[@]}"; do
+  k="BAY${led#disk}_DISK"
+  [[ -z ${!k} ]] && continue
+  dev=""
+  [[ ${!k} != none ]] && dev=${id_dev[${!k}]}
+  # the disk leaves any bay it was detected in
+  for other in "${!devices[@]}"; do
+    [[ -n $dev && ${devices[$other]} == "$dev" ]] && unset "devices[$other]"
+  done
+  if [[ -n $dev && -f /sys/class/block/${dev}/stat ]]; then
+    devices[$led]=$dev
+    logger "ugreen-leds: Info: bay ${led#disk} assigned to $dev"
+  else
+    unset "devices[$led]"
+  fi
+done
+for led in "${led_map[@]}"; do [[ -v "devices[$led]" ]] || led_off "$led"; done
+
+# bays the web page lists: "<led> <device> <detected device>", - for none
+for led in "${led_map[@]}"; do echo "$led ${devices[$led]:--} ${auto_dev[$led]:--}"; done > /var/run/ugreen-leds.bays
+
+# initial network LED color
+set_netdev_color "${INTERFACE}"
+led_brightness netdev 255
+
+# check gw connection
+if [ "$CHECK_GATEWAY_CONNECTIVITY" == "true" ]; then
+(
+  while true; do
+    gw=$(ip route | awk '/default/ { print $3 }' | head -1)
+    if ping -q -c 1 -W 1 "$gw" >/dev/null; then
+      set_netdev_color "${INTERFACE}"
+    else
+      led_color netdev "$COLOR_NETDEV_GATEWAY_UNREACHABLE"
+    fi
+    sleep "${CHECK_NETDEV_INTERVAL}"s
+  done
+) &
+netdev_check_pid=$!
+fi
+
+# disk LED color from Unraid's disk state (disks.ini / devs.ini):
+#   error or missing disk -> steady COLOR_DISK_UNAVAIL, overrides everything
+#   per bay: BAY<n>_COLOR_BY temp | fullness | static (default temp)
+#            BAY<n>_STANDBY breathe | dim | off when spun down (default breathe)
+#            BAY<n>_ENABLED true | false; LED_BRIGHTNESS is one brightness for all LEDs
+#   activity -> blink
+declare -A d_down d_err d_full d_last_temp
+read_disk_state() {
+  d_down=(); d_err=(); d_full=()
+  local dev temp down err full
+  while IFS='|' read -r dev temp down err full; do
+    [[ -z $dev ]] && continue
+    d_down[$dev]=$down; d_err[$dev]=$err; d_full[$dev]=$full
+    [[ $temp =~ ^[0-9]+$ ]] && d_last_temp[$dev]=$temp
+  done < <(awk -F'"' '
+    function flush() {
+      if (dev != "") {
+        rows[++n] = dev; nm[n] = name; tp[n] = temp; dn[n] = down
+        er[n] = (status ~ /DSBL|INVALID|WRONG|MISSING/) || (errs + 0 > 0) || (fs ~ /^Unmountable/)
+        if (size + 0 > 0) pct[name] = int(used * 100 / size)
+      }
+      dev = name = temp = down = status = errs = size = used = fs = ""
+    }
+    /^\[/ { flush(); name = $0; gsub(/[\[\]"]/, "", name) }
+    /^device=/ { dev = $2 }
+    /^name=/ { name = $2 }
+    /^temp=/ { temp = $2 }
+    /^spundown=/ { down = $2 }
+    /^status=/ { status = $2 }
+    /^numErrors=/ { errs = $2 }
+    /^fsSize=/ { size = $2 }
+    /^fsUsed=/ { used = $2 }
+    /^fsStatus=/ { fs = $2 }
+    END {
+      flush()
+      for (i = 1; i <= n; i++) {
+        # pool members share the pool fullness (backup2 -> backup)
+        p = nm[i]; f = pct[p]
+        if (f == "") { sub(/[0-9]+$/, "", p); f = pct[p] }
+        print rows[i] "|" tp[i] "|" dn[i] "|" er[i] "|" f
+      }
+    }
+  ' /var/local/emhttp/disks.ini /var/local/emhttp/devs.ini 2>/dev/null)
+}
+
+# level 0/1/2 of a value against warn and critical limits
+level() {
+  [[ $1 =~ ^[0-9]+$ ]] || { echo 0; return; }
+  if (( $1 >= $3 )); then echo 2; elif (( $1 >= $2 )); then echo 1; else echo 0; fi
+}
+# level_color <level> <temp|full>: temperature and fullness have their own colors
+level_color() {
+  local p=COLOR_DISK
+  [[ $2 == full ]] && p=COLOR_FULL
+  case $1 in
+    2) p=${p}_CRIT ;;
+    1) p=${p}_WARN ;;
+    *) p=${p}_OK ;;
+  esac
+  echo "${!p}"
+}
+
+# disk_look <dev> <color by> -> "R G B|mode" with mode on, standby or error
+disk_look() {
+  local dev=$1 by=$2 lt lf color
+  if [[ ! -f /sys/class/block/${dev}/stat || ${d_err[$dev]} == 1 ]]; then
+    echo "$COLOR_DISK_UNAVAIL|error"; return
+  fi
+  lt=$(level "${d_last_temp[$dev]}" "$DISK_TEMP_WARN" "$DISK_TEMP_HOT")
+  lf=$(level "${d_full[$dev]}" "$DISK_FULL_WARN" "$DISK_FULL_CRIT")
+  case $by in
+    temp)
+      color=$(level_color "$lt" temp)
+      (( lf == 2 && lt < 2 )) && color="$COLOR_FULL_CRIT" ;;
+    fullness)
+      color=$(level_color "$lf" full)
+      (( lt == 2 )) && color="$COLOR_DISK_CRIT" ;;
+    *)
+      color="$COLOR_DISK_HEALTH" ;;
+  esac
+  if [[ ${d_down[$dev]} == 1 ]]; then echo "$color|standby"; else echo "$color|on"; fi
+}
+
+# power LED: overall array/pool state
+#   error (disabled, invalid, missing, unmountable or disk errors) -> steady COLOR_POWER_ERROR
+#   parity check / rebuild running -> breathing COLOR_POWER_SYNC
+#   array stopped -> steady COLOR_POWER_STOPPED, else steady COLOR_POWER_OK
+power_look() {
+  local md_state resync bad dev
+  md_state=$(grep -s '^mdState=' /var/local/emhttp/var.ini | cut -d'"' -f2)
+  resync=$(grep -s '^mdResync=' /var/local/emhttp/var.ini | cut -d'"' -f2)
+  bad=$(awk -F'"' '/^mdNum(Disabled|Invalid|Missing)=/ { n += $2 } END { print n + 0 }' /var/local/emhttp/var.ini 2>/dev/null)
+  for dev in "${!d_err[@]}"; do [[ ${d_err[$dev]} == 1 ]] && bad=$(( ${bad:-0} + 1 )); done
+  # each state has its own color and mode (on, blink or breathe)
+  if (( ${bad:-0} > 0 )); then echo "$COLOR_POWER_ERROR|${POWER_MODE_ERROR:-on}"
+  elif (( ${resync:-0} > 0 )); then echo "$COLOR_POWER_SYNC|${POWER_MODE_SYNC:-breathe}"
+  elif [[ $md_state != STARTED ]]; then echo "$COLOR_POWER_STOPPED|${POWER_MODE_STOPPED:-on}"
+  else echo "$COLOR_POWER_OK|${POWER_MODE_OK:-on}"; fi
+}
+
+# monitor disk and network activity: blink while busy, steady when idle
+declare -A diskio_data_rw led_state led_rgb led_bri
+net_stat() {
+  if [[ "$(cat /sys/class/net/"${INTERFACE}"/operstate 2>/dev/null)" != "up" ]]; then
+    echo down
+  else
+    cat /sys/class/net/"${INTERFACE}"/statistics/{rx,tx}_bytes 2>/dev/null | tr '\n' ' '
+  fi
+}
+set_state() {
+  [[ "${led_state[$1]}" == "$2" ]] && return
+  case $2 in
+    blink) led_blink "$1" 100 100 ;;
+    breathe) led_breathe "$1" 2000 2000 ;;
+    on) led_on "$1" ;;
+    off) led_off "$1" ;;
+  esac && led_state[$1]=$2
+}
+set_rgb() {
+  [[ "${led_rgb[$1]}" == "$2" ]] && return
+  led_color "$1" "$2" && led_rgb[$1]=$2
+}
+set_bri() {
+  [[ "${led_bri[$1]}" == "$2" ]] && return
+  led_brightness "$1" "$2" && led_bri[$1]=$2
+}
+for led in "${!devices[@]}"; do led_bri[$led]=255; led_rgb[$led]=$COLOR_DISK_HEALTH; done
+
+# night mode: between NIGHT_START and NIGHT_END (HH:MM, may wrap past
+# midnight) all LEDs dim to NIGHT_BRIGHTNESS_PCT percent
+is_night() {
+  [[ $NIGHT_MODE == true ]] || return 1
+  local now start end
+  now=$(date +%H%M); start=${NIGHT_START/:/}; end=${NIGHT_END/:/}
+  if (( 10#$start <= 10#$end )); then
+    (( 10#$now >= 10#$start && 10#$now < 10#$end ))
+  else
+    (( 10#$now >= 10#$start || 10#$now < 10#$end ))
+  fi
+}
+set_brightness_levels() {
+  PCT=100
+  is_night && PCT=$NIGHT_BRIGHTNESS_PCT
+  B_DIM=$(( BRIGHTNESS_DISK_DIM * PCT / 100 ))
+  B_ALL=$(( ${LED_BRIGHTNESS:-255} * PCT / 100 ))
+}
+# bay_opt <led> <KEY> <var> <default>: BAY<n>_<KEY> if set, else the default
+bay_opt() { local k="BAY${1#disk}_$2"; printf -v "$3" '%s' "${!k:-$4}"; }
+b_on="" b_by="" b_sb=""
+
+# Find: the settings page writes "<led> <until epoch>" to FIND_FILE; that LED
+# fades through the rainbow once (red, orange, yellow, green, blue, white),
+# half a second each, then shows its normal state again. The other LEDs wait
+# the few seconds it takes.
+FIND_FILE=/var/run/ugreen-leds.find
+RAINBOW=("255 0 0" "255 128 0" "255 255 0" "0 255 0" "0 0 255" "255 255 255")
+FIND_HOLD=500000    # microseconds per color
+FIND_STEPS=5        # shades per fade
+wait_until() {      # wait_until <epoch microseconds>
+  local d=$(( $1 - ${EPOCHREALTIME/./} ))
+  (( d > 0 )) && sleep "$(printf '%d.%06d' $(( d / 1000000 )) $(( d % 1000000 )))"
+}
+find_run() {
+  local led=$1 prev="0 0 0" c s t0 pr pg pb nr ng nb
+  led_color "$led" "$prev"
+  led_brightness "$led" 255
+  led_on "$led"
+  for c in "${RAINBOW[@]}"; do
+    read -r pr pg pb <<< "$prev"
+    read -r nr ng nb <<< "$c"
+    t0=${EPOCHREALTIME/./}
+    for (( s = 1; s <= FIND_STEPS; s++ )); do
+      led_color "$led" "$(( pr + (nr - pr) * s / FIND_STEPS )) $(( pg + (ng - pg) * s / FIND_STEPS )) $(( pb + (nb - pb) * s / FIND_STEPS ))"
+      wait_until $(( t0 + FIND_HOLD * s / FIND_STEPS ))
+    done
+    prev=$c
+  done
+}
+find_check() {
+  local led until
+  [[ -f $FIND_FILE ]] || return
+  read -r led until < $FIND_FILE
+  rm -f $FIND_FILE
+  [[ $led == disk[1-8] ]] && (( EPOCHSECONDS < ${until:-0} )) || return
+  find_run "$led"
+  # forget what was sent so the normal state is written again
+  unset "led_state[$led]" "led_rgb[$led]" "led_bri[$led]"
+  [[ -v "devices[$led]" ]] || led_off "$led"
+}
+
+next_state_read=0
+while true; do
+  find_check
+  if (( SECONDS >= next_state_read )); then
+    read_disk_state
+    set_brightness_levels
+    set_bri netdev $B_ALL
+    look=$(power_look)
+    set_bri power $B_ALL
+    set_rgb power "${look%|*}"
+    set_state power "${look#*|}"
+    next_state_read=$(( SECONDS + CHECK_DISK_ONLINE_INTERVAL ))
+  fi
+  for led in "${!devices[@]}"; do
+    dev=${devices[$led]}
+    # if $dev does not exist, diskio_new_rw="", which will be safe
+    diskio_new_rw="$(cat /sys/block/"${dev}"/stat 2>/dev/null)"
+    bay_opt "$led" ENABLED b_on true
+    if [[ $b_on == false ]]; then
+      set_state "$led" off
+      diskio_data_rw[$led]=$diskio_new_rw
+      continue
+    fi
+    bay_opt "$led" COLOR_BY b_by temp
+    bay_opt "$led" STANDBY b_sb breathe
+    B_DISK=$B_ALL
+    look=$(disk_look "$dev" "$b_by")
+    set_rgb "$led" "${look%|*}"
+    case ${look#*|} in
+      error)
+        set_bri "$led" "$B_DISK"; set_state "$led" on ;;
+      standby)
+        case $b_sb in
+          off) set_state "$led" off ;;
+          dim) set_bri "$led" "$B_DIM"; set_state "$led" on ;;
+          *) set_bri "$led" "$B_DISK"; set_state "$led" breathe ;;
+        esac ;;
+      *)
+        set_bri "$led" "$B_DISK"
+        if [ "${diskio_data_rw[$led]}" != "${diskio_new_rw}" ]; then
+          set_state "$led" blink
+        else
+          set_state "$led" on
+        fi ;;
+    esac
+    diskio_data_rw[$led]=$diskio_new_rw
+  done
+  net_new="$(net_stat)"
+  if [[ "$net_new" == "down" ]]; then
+    set_state netdev off
+  elif [[ "$net_new" != "$net_old" ]]; then
+    set_state netdev blink
+  else
+    set_state netdev on
+  fi
+  net_old=$net_new
+  sleep "${LED_REFRESH_INTERVAL}"s
+done

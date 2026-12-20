@@ -1,0 +1,323 @@
+#!/bin/bash
+# UGREEN fan control without kernel drivers: talks to the ITE IT8613E
+# through /dev/port. Do not load the it87 module at the same time.
+# Register map after ugreen-nas-control (MIT) and UGREEN's ug_it86x driver.
+#
+# Usage: ugreen-fan                       run the fan daemon (FAN_MODE from settings.cfg)
+#        ugreen-fan status                print chip, fan and temperatures (read only)
+#        ugreen-fan mode bios|auto|fixed  switch between BIOS control and ours, saved
+#        ugreen-fan test <1-5>|stop      that fan at full speed until stopped (10 min at most)
+# Each fan follows what it cools: FAN<n>_COOLS="bay1 bay2 cpu ssd".
+
+CFG=/boot/config/plugins/ugreen-nas/settings.cfg
+LOCK=/var/run/ugreen-fan.lock
+PORT_LOCK=/var/run/ugreen-fan.port   # one index/data access at a time (daemon, status, web page)
+TEST_FILE=/var/run/ugreen-fan.test
+TEST_SECS=600         # safety stop for a test left running
+BAYS_FILE=/var/run/ugreen-leds.bays  # written by ugreen-leds
+SELF=/usr/local/emhttp/plugins/ugreen-nas/scripts/ugreen-fan
+
+FAN_MODE="bios"
+FAN_HEADERS=""       # fans to control, e.g. "2 3"; empty = every spinning fan
+FAN_MIN_PCT="30"
+FAN_FIXED_PCT="50"
+FAN_DISK_LOW="35"
+FAN_DISK_HIGH="50"
+FAN_SSD_LOW="45"
+FAN_SSD_HIGH="65"
+FAN_CPU_LOW="50"
+FAN_CPU_HIGH="85"
+FAN_INTERVAL="10"
+# shellcheck source=/dev/null
+[[ -f $CFG ]] && source "$CFG"
+
+log() { logger "ugreen-fan: $*"; }
+
+# --- port I/O through /dev/port ---
+inb() { dd if=/dev/port bs=1 skip="$1" count=1 2>/dev/null | od -An -tu1 | tr -d ' \n'; }
+outb() { printf '%b' "\\x$(printf %02x "$2")" | dd of=/dev/port bs=1 seek="$1" count=1 conv=notrunc 2>/dev/null; }
+
+SIO_IDX=$((0x2e)); SIO_DAT=$((0x2f))
+sio_rd() { outb $SIO_IDX "$1"; inb $SIO_DAT; }
+
+detect() {
+  local id active b vendor
+  # only on UGREEN hardware: nothing is written to any port before this check
+  vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)
+  if [[ $vendor != UGREEN ]]; then
+    echo "not a UGREEN NAS (vendor: ${vendor:-unknown})"; return 1
+  fi
+  # enter MB PnP mode, select logical device 4 (environment controller)
+  b=$( {
+    flock 7
+    for k in 0x87 0x01 0x55 0x55; do outb $SIO_IDX $((k)); done
+    echo $(( $(sio_rd 0x20) << 8 | $(sio_rd 0x21) ))
+    outb $SIO_IDX 0x07; outb $SIO_DAT 0x04
+    sio_rd 0x30; echo
+    echo $(( $(sio_rd 0x60) << 8 | $(sio_rd 0x61) ))
+    outb $SIO_IDX 0x02; outb $SIO_DAT 0x02   # leave config mode
+  } 7>$PORT_LOCK )
+  read -r -d '' id active BASE <<< "$b"
+  if (( id != 0x8613 )); then
+    echo "no IT8613E found (chip id 0x$(printf %04x "$id"))"; return 1
+  fi
+  if (( (active & 1) == 0 || BASE == 0 || BASE == 0xffff )); then
+    echo "IT8613E monitor disabled in BIOS"; return 1
+  fi
+  if (( $(rd 0x58) != 0x90 )); then
+    echo "IT8613E at 0x$(printf %04x "$BASE") does not answer"; return 1
+  fi
+}
+
+rd() { { flock 7; outb $((BASE + 5)) $(($1)); inb $((BASE + 6)); } 7>$PORT_LOCK; }
+wr() { { flock 7; outb $((BASE + 5)) $(($1)); outb $((BASE + 6)) $(($2)); } 7>$PORT_LOCK; }
+
+# Fan headers of the IT8613E (register layout of the it87 driver): tach low,
+# tach high, duty, control (bit 7 = automatic). Only header 3 is tested (DXP2800).
+HEADERS_ALL=(1 2 3 4 5)
+set_header() {
+  case $1 in
+    1) T_LO=0x0d T_HI=0x18 DUTY=0x63 CTRL=0x15 ;;
+    2) T_LO=0x0e T_HI=0x19 DUTY=0x6b CTRL=0x16 ;;
+    3) T_LO=0x0f T_HI=0x1a DUTY=0x73 CTRL=0x17 ;;
+    4) T_LO=0x80 T_HI=0x81 DUTY=0x7b CTRL=0x7f ;;
+    5) T_LO=0x82 T_HI=0x83 DUTY=0xa3 CTRL=0xa7 ;;
+    *) echo "unsupported fan header $1"; return 1 ;;
+  esac
+}
+
+rpm() {
+  local c
+  c=$(( $(rd "$T_HI") << 8 | $(rd "$T_LO") ))
+  (( c == 0 || c == 0xffff || c == 0x0fff )) && { echo 0; return; }
+  echo $(( 1350000 / (2 * c) ))
+}
+
+# headers with a spinning fan
+detected() {
+  local n
+  for n in "${HEADERS_ALL[@]}"; do set_header "$n"; (( $(rpm) > 0 )) && echo "$n"; done
+}
+
+cpu_temp() {
+  local h
+  for h in /sys/class/hwmon/hwmon*; do
+    [[ "$(cat "$h"/name 2>/dev/null)" == coretemp ]] || continue
+    echo $(( $(cat "$h"/temp1_input) / 1000 )); return
+  done
+}
+
+# Unraid's disks: "device rotational temp" for each awake disk with a
+# temperature; spun-down disks report "*" and are never woken up
+disk_temps() {
+  awk -F'"' '
+    function out() { if (dev != "" && t ~ /^[0-9]+$/) print dev, rot, t; dev = ""; rot = ""; t = "" }
+    /^\[/ { out() }
+    /^device=/ { dev = $2 }
+    /^rotational=/ { rot = $2 }
+    /^temp=/ { t = $2 }
+    END { out() }
+  ' /var/local/emhttp/disks.ini /var/local/emhttp/devs.ini 2>/dev/null
+}
+
+# hottest disk, disk_temp 1 = HDD, disk_temp 0 = SSD/NVMe
+disk_temp() { disk_temps | awk -v want="$1" '$2 == want && $3 > max { max = $3 } END { if (max) print max }'; }
+
+# linear curve: value low high -> percent (FAN_MIN_PCT..100)
+curve() {
+  local t=$1 lo=$2 hi=$3
+  [[ -z $t ]] && { echo 0; return; }
+  (( t <= lo )) && { echo "$FAN_MIN_PCT"; return; }
+  (( t >= hi )) && { echo 100; return; }
+  echo $(( FAN_MIN_PCT + (100 - FAN_MIN_PCT) * (t - lo) / (hi - lo) ))
+}
+
+set_pct() {
+  local pct=$1 ctrl
+  (( pct < 25 )) && pct=25   # case fans stall near 20 %
+  (( pct > 100 )) && pct=100
+  ctrl=$(rd "$CTRL")
+  (( ctrl & 0x80 )) && wr "$CTRL" $(( ctrl & 0x7f ))
+  wr "$DUTY" $(( pct * 255 / 100 ))
+}
+
+# fans we control: FAN_HEADERS, or every spinning fan when empty
+controlled() { if [[ -n $FAN_HEADERS ]]; then tr ' ' '\n' <<< "$FAN_HEADERS"; else detected; fi; }
+
+status() {
+  local n ctrl duty r ours
+  detect || exit 1
+  ours=" $(controlled | tr '\n' ' ') "
+  echo "chip:  IT8613E at 0x$(printf %04x "$BASE")"
+  for n in "${HEADERS_ALL[@]}"; do
+    set_header "$n"
+    r=$(rpm)
+    (( r > 0 )) || [[ $ours == *" $n "* ]] || continue
+    ctrl=$(rd "$CTRL"); duty=$(rd "$DUTY")
+    echo "fan$n:  $r rpm, duty $((duty * 100 / 255))% ($( ((ctrl & 0x80)) && echo auto || echo manual))"
+  done
+  echo "cpu:   $(cpu_temp) C"
+  echo "hdds:  $(disk_temp 1) C (hottest awake)"
+  echo "ssds:  $(disk_temp 0) C (hottest)"
+  echo "mode:  $FAN_MODE"
+  echo "test:  $(testing)"
+}
+
+# stop a running daemon; its exit trap hands the fans back to the BIOS
+stop_daemon() {
+  local pid
+  pid=$(cat $LOCK 2>/dev/null)
+  [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null || return 0
+  kill "$pid"
+  for _ in {1..30}; do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.5; done
+  echo "ugreen-fan: daemon $pid did not stop"; return 1
+}
+
+set_mode() {
+  case $1 in
+    bios|auto|fixed) ;;
+    *) echo "usage: ugreen-fan mode bios|auto|fixed"; exit 1 ;;
+  esac
+  if grep -q '^FAN_MODE=' $CFG 2>/dev/null; then
+    sed -i "s/^FAN_MODE=.*/FAN_MODE=\"$1\"/" $CFG
+  else
+    echo "FAN_MODE=\"$1\"" >> $CFG
+  fi
+  # end a running test first, so its fan is back to how it was
+  if [[ -f $TEST_FILE ]]; then rm -f $TEST_FILE; sleep 2; fi
+  stop_daemon || exit 1
+  [[ $1 != bios ]] && echo "$SELF" | at now -M 2>/dev/null
+  echo "fan mode: $1"
+}
+
+# Test: one fan at full speed until "test stop" (or TEST_SECS), so it can be
+# told apart. The daemon does it for a fan it controls (and slows its other
+# fans meanwhile); any other fan is held here, then handed back as it was.
+test_fan() {
+  local n=$1 pid f until o_ctrl o_duty
+  pid=$(cat $LOCK 2>/dev/null)
+  [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null || pid=""
+  if [[ $n == stop ]]; then
+    rm -f $TEST_FILE
+    [[ -n $pid ]] && kill -USR1 "$pid"
+    return 0
+  fi
+  [[ " ${HEADERS_ALL[*]} " == *" $n "* ]] || { echo "usage: ugreen-fan test 1-5|stop"; exit 1; }
+  detect || exit 1
+  echo "$n $(( EPOCHSECONDS + TEST_SECS ))" > $TEST_FILE
+  if [[ -n $pid ]] && controlled | grep -qx "$n"; then
+    kill -USR1 "$pid"
+    return 0
+  fi
+  # one holder per fan; it ends when the file names another fan or is gone
+  exec 6>"$TEST_FILE.$n"
+  flock -n 6 || return 0
+  set_header "$n"
+  o_ctrl=$(rd "$CTRL"); o_duty=$(rd "$DUTY")
+  trap 'wr "$DUTY" "$o_duty"; wr "$CTRL" "$o_ctrl"; rm -f "$TEST_FILE.$n"' EXIT
+  set_pct 100
+  while read -r f until 2>/dev/null < $TEST_FILE && [[ $f == "$n" ]] && (( EPOCHSECONDS < until )); do sleep 1; done
+  [[ $f == "$n" ]] && rm -f $TEST_FILE
+}
+
+# fan under test, if any
+testing() { local f until; read -r f until 2>/dev/null < $TEST_FILE && (( EPOCHSECONDS < until )) && echo "$f"; }
+
+case $1 in
+  status) status; exit ;;
+  mode) set_mode "$2"; exit ;;
+  test) test_fan "$2"; exit ;;
+esac
+
+# --- daemon ---
+if [[ $FAN_MODE == bios ]]; then
+  log "Info: FAN_MODE=bios, leaving the fans to the BIOS"
+  exit 0
+fi
+if lsmod | grep -q '^it87 '; then
+  log "Error: it87 module is loaded, unload it first"; exit 1
+fi
+exec 9>$LOCK
+flock -n 9 || { echo "ugreen-fan: already running!"; exit 1; }
+echo $$ >&9
+
+detect >/dev/null || { log "Error: $(detect)"; exit 1; }
+mapfile -t FANS < <(controlled)
+(( ${#FANS[@]} )) || { log "Error: no fan to control (none spinning, FAN_HEADERS empty)"; exit 1; }
+for n in "${FANS[@]}"; do set_header "$n" || exit 1; done
+
+declare -A ORIG_CTRL ORIG_DUTY CUR
+for n in "${FANS[@]}"; do
+  set_header "$n"; ORIG_CTRL[$n]=$(rd "$CTRL"); ORIG_DUTY[$n]=$(rd "$DUTY"); CUR[$n]=100
+done
+restore() {
+  for n in "${FANS[@]}"; do
+    set_header "$n"; wr "$DUTY" "${ORIG_DUTY[$n]}"; wr "$CTRL" "${ORIG_CTRL[$n]}"
+  done
+  log "Info: fans handed back to the BIOS"
+  rm -f $LOCK
+}
+trap restore EXIT
+trap 'exit 0' TERM INT HUP
+trap ':' USR1   # test started or stopped: wakes the sleep below
+
+# what fan n cools: FAN<n>_COOLS ("bay1 bay2 cpu ssd"); unset = everything
+cools() {
+  local k="FAN${1}_COOLS"
+  if [[ -v $k ]]; then echo "${!k}"; else echo "bays cpu ssd"; fi
+}
+
+# percent for fan n from the temperatures of what it cools
+fan_want() {
+  local n=$1 w=0 p c t bay dev
+  for c in $(cools "$n"); do
+    case $c in
+      cpu) t=$cpu; p=$(curve "$t" "$FAN_CPU_LOW" "$FAN_CPU_HIGH"); [[ -z $t ]] && p=100 ;;   # no CPU temperature: full speed
+      ssd) p=$(curve "$ssd" "$FAN_SSD_LOW" "$FAN_SSD_HIGH") ;;
+      bays) p=$(curve "$hdd_max" "$FAN_DISK_LOW" "$FAN_DISK_HIGH") ;;
+      bay[1-8])
+        bay=${c#bay}
+        # no bay map (LED service not running): the hottest HDD of all
+        t=$hdd_max
+        if (( ${#bay_dev[@]} )); then dev=${bay_dev[$bay]:-}; t=""; [[ -n $dev ]] && t=${hdd[$dev]:-}; fi
+        p=$(curve "$t" "$FAN_DISK_LOW" "$FAN_DISK_HIGH") ;;
+      *) p=0 ;;
+    esac
+    (( p > w )) && w=$p
+  done
+  (( w > 0 )) || w=$FAN_MIN_PCT
+  echo "$w"
+}
+
+log "Info: IT8613E at 0x$(printf %04x "$BASE"), fans ${FANS[*]}, mode $FAN_MODE"
+while true; do
+  # fan test from the settings page
+  id_fan=$(testing)
+
+  # temperatures once per round
+  cpu=$(cpu_temp) ssd="" hdd_max=""
+  declare -A hdd=() bay_dev=()
+  while read -r dev rot t; do
+    if [[ $rot == 1 ]]; then hdd[$dev]=$t; (( t > ${hdd_max:-0} )) && hdd_max=$t
+    elif (( t > ${ssd:-0} )); then ssd=$t; fi
+  done < <(disk_temps)
+  # bays from the LED service: "disk<n> <device|-> <detected|->"
+  while read -r led dev _; do
+    [[ $led == disk[1-8] ]] && bay_dev[${led#disk}]=${dev#-}
+  done < <(cat $BAYS_FILE 2>/dev/null)
+
+  for n in "${FANS[@]}"; do
+    if [[ -n $id_fan ]]; then
+      want=$FAN_MIN_PCT; [[ $n == "$id_fan" ]] && want=100
+      CUR[$n]=$want
+    else
+      if [[ $FAN_MODE == fixed ]]; then want=$FAN_FIXED_PCT; else want=$(fan_want "$n"); fi
+      # speed up at once, slow down 5 % per step
+      if (( want < CUR[$n] - 5 )); then CUR[$n]=$(( CUR[$n] - 5 )); else CUR[$n]=$want; fi
+    fi
+    set_header "$n"; set_pct "${CUR[$n]}"
+  done
+  if [[ -n $id_fan ]]; then nap=1; else nap=$FAN_INTERVAL; fi
+  sleep "$nap" & wait $!
+  kill $! 2>/dev/null
+done
