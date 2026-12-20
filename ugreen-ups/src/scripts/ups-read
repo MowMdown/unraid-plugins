@@ -1,0 +1,42 @@
+#!/usr/bin/perl
+# Reads the UGREEN US3000 over hidraw (HID feature reports) and prints
+# key=value lines. Only reads; never writes to the UPS.
+# Report map (from its HID descriptor): 0x01 status bits (bit 0 AC present,
+# bit 5 good; then overload, shutdown imminent), 0x06 charge % and runtime
+# in seconds (32 bit; 65535 = no estimate, which is all it gives on mains), 0x07 byte 5
+# load %, 0x08 low-battery limit %. Its charging/discharging bits are left
+# out on purpose: the US3000 reports them wrong.
+use strict;
+use warnings;
+
+my $dev = shift or die "usage: ups-read /dev/hidrawN\n";
+open(my $f, '+<', $dev) or die "cannot open $dev: $!\n";
+
+# HIDIOCGFEATURE(len): the first byte of the buffer is the report id
+sub feature {
+    my ($id) = @_;
+    my $len = 64;
+    my $buf = chr($id) . ("\0" x ($len - 1));
+    my $req = (3 << 30) | ($len << 16) | (ord('H') << 8) | 0x07;
+    my $n = ioctl($f, $req, $buf);
+    return () unless defined $n;
+    $n = 0 if $n eq '0 but true';
+    return () if $n < 2;
+    return unpack('C*', substr($buf, 1, $n - 1));
+}
+
+my @status = feature(0x01);
+my @charge = feature(0x06);
+die "no answer from the UPS\n" unless @status >= 3 && @charge;
+my @load = feature(0x07);
+my @limit = feature(0x08);
+
+printf "ac=%d\n", $status[0] & 1;
+printf "good=%d\n", ($status[0] >> 5) & 1;
+printf "overload=%d\n", $status[1] ? 1 : 0;
+printf "imminent=%d\n", $status[2] ? 1 : 0;
+printf "charge=%d\n", $charge[0];
+my $runtime = @charge >= 5 ? $charge[1] | $charge[2] << 8 | $charge[3] << 16 | $charge[4] << 24 : 65535;
+printf "runtime=%s\n", $runtime > 0 && $runtime < 65535 ? $runtime : '';
+printf "load=%s\n", @load > 5 ? $load[5] : '';
+printf "limit=%s\n", @limit ? $limit[0] : '';

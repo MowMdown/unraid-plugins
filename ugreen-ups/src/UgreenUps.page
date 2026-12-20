@@ -1,0 +1,165 @@
+Menu="Utilities"
+Title="UGREEN UPS"
+Icon="ugreen-ups.png"
+Tag="battery-three-quarters"
+Markdown="false"
+---
+<style>
+.uu table.unraid{width:auto;min-width:0;margin:0 0 4px}
+.uu table.unraid td{white-space:nowrap;vertical-align:middle;text-align:left}
+.uu table.unraid>thead>tr>td,.uu table.unraid>tbody>tr>td{padding-left:12px;padding-right:12px}
+.uu .uu-stat td:first-child{font-weight:bold}
+.uu input.n{width:5em;min-width:0;margin:0}
+.uu .uu-sec{margin:0 0 28px}
+.uu .uu-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 0;margin:10px 0 0}
+.uu .uu-row input[type=button]{margin:0 8px 0 0}
+.uu .uu-row .uu-lbl{min-width:14em;font-weight:bold}
+.uu .uu-row .uu-unit{margin-left:6px;opacity:.7}
+.uu .uu-dim{opacity:.7;font-style:italic}
+.uu .uu-warn{color:#e68a00}
+.uu .uu-ok{color:#4caf50}
+</style>
+<div class="uu">
+
+<div class="title"><span class="left"><i class="fa fa-battery-three-quarters title"></i>Status</span></div>
+<div class="uu-sec">
+<table class="unraid uu-stat"><tbody>
+<tr><td>Power</td><td id="uu-power">…</td></tr>
+<tr><td>Charge</td><td id="uu-charge">…</td></tr>
+<tr id="uu-rt-row" style="display:none"><td>Runtime left</td><td id="uu-runtime">…</td></tr>
+<tr><td>Load</td><td id="uu-load">…</td></tr>
+<tr><td>Battery</td><td id="uu-good">…</td></tr>
+</tbody></table>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-power-off title"></i>Shutdown</span></div>
+<blockquote class="inline_help">
+<p>On battery, Unraid shuts down cleanly when either limit is reached, or when the UPS says it is about to turn off. Set a limit to 0 to turn it off.</p>
+<p>The UPS must not be used by NUT or apcupsd at the same time: turn their UPS service off.</p>
+</blockquote>
+<div class="uu-sec" id="uu-set">
+<div class="uu-row"><span class="uu-lbl">Shut down on battery</span><input type="checkbox" data-k="UPS_SHUTDOWN"></div>
+<div class="uu-row"><span class="uu-lbl">After</span><input class="n" type="number" min="0" max="120" data-k="UPS_SHUTDOWN_MIN"><span class="uu-unit">minutes on battery</span></div>
+<div class="uu-row"><span class="uu-lbl">Or at</span><input class="n" type="number" min="0" max="90" data-k="UPS_SHUTDOWN_PCT"><span class="uu-unit">% charge</span></div>
+<div class="uu-row"><span class="uu-lbl">Notifications</span><input type="checkbox" data-k="UPS_NOTIFY"></div>
+<div class="uu-row"><span class="uu-lbl">Check every</span><input class="n" type="number" min="2" max="60" data-k="UPS_INTERVAL"><span class="uu-unit">seconds</span></div>
+<div class="uu-row"><input type="button" class="uu-save" value="Apply" disabled><input type="button" class="uu-undo" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-link title"></i>NUT client</span></div>
+<blockquote class="inline_help">
+<p>Also shut this server down for a UPS on another machine, for example one whose NUT plugin runs in server mode. This server logs in there as a secondary, so that machine waits for it before powering off.</p>
+<p>It shuts down when that server calls a forced shutdown (FSD) or its UPS reports low battery (LB), or after the minutes set here on battery (0 leaves it to that server). "Shut down on battery" above must be on.</p>
+<p>Use a secondary (slave) user of that server; for Unraid's NUT plugin it is <i>slaveuser</i> by default.</p>
+</blockquote>
+<div class="uu-sec" id="uu-remote">
+<div class="uu-row"><span class="uu-lbl">NUT client</span><input type="checkbox" data-k="UPS_REMOTE"></div>
+<div class="uu-remote-opt">
+<div class="uu-row"><span class="uu-lbl">Server</span><input type="text" data-k="UPS_REMOTE_HOST" style="width:14em" placeholder="IP or host name"><span class="uu-unit">port</span>&nbsp;<input class="n" type="number" min="1" max="65535" data-k="UPS_REMOTE_PORT"></div>
+<div class="uu-row"><span class="uu-lbl">UPS name</span><input type="text" data-k="UPS_REMOTE_NAME" style="width:12em"></div>
+<div class="uu-row"><span class="uu-lbl">Username</span><input type="text" data-k="UPS_REMOTE_USER" style="width:12em"></div>
+<div class="uu-row"><span class="uu-lbl">Password</span><input type="password" data-k="UPS_REMOTE_PASS" style="width:12em" autocomplete="new-password"></div>
+<div class="uu-row"><span class="uu-lbl">Shut down after</span><input class="n" type="number" min="0" max="120" data-k="UPS_REMOTE_MIN"><span class="uu-unit">minutes on battery (0 = on its low battery only)</span></div>
+<div class="uu-row"><span class="uu-lbl">Remote UPS</span><span id="uu-remote-status" class="uu-dim">-</span></div>
+</div>
+<div class="uu-row"><input type="button" class="uu-save" value="Apply" disabled><input type="button" class="uu-undo" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-share-alt title"></i>NUT server</span></div>
+<blockquote class="inline_help">
+<p>Lets other machines watch this UPS as a NUT server (Home Assistant, Proxmox, Synology, other Unraid servers, upsmon). Set them up as NUT clients of this server, with the UPS name, username and password below.</p>
+<p>Clients see on mains (OL), on battery (OB), low battery (LB) at the shutdown charge above, and FSD when this server shuts down. It waits up to 15 seconds for them to disconnect first.</p>
+<p>Allowed hosts: IP addresses or ranges like 192.168.0.0/24, separated by spaces. Empty lets any host connect.</p>
+</blockquote>
+<div class="uu-sec" id="uu-nut">
+<div class="uu-row"><span class="uu-lbl">NUT server</span><input type="checkbox" data-k="UPS_NUT"></div>
+<div class="uu-nut-opt">
+<div class="uu-row"><span class="uu-lbl">Port</span><input class="n" type="number" min="1" max="65535" data-k="UPS_NUT_PORT"></div>
+<div class="uu-row"><span class="uu-lbl">UPS name</span><input type="text" data-k="UPS_NUT_NAME" style="width:12em"></div>
+<div class="uu-row"><span class="uu-lbl">Username</span><input type="text" data-k="UPS_NUT_USER" style="width:12em"></div>
+<div class="uu-row"><span class="uu-lbl">Password</span><input type="password" data-k="UPS_NUT_PASS" style="width:12em" autocomplete="new-password"></div>
+<div class="uu-row"><span class="uu-lbl">Allowed hosts</span><input type="text" data-k="UPS_NUT_ALLOW" style="width:24em" placeholder="any host"></div>
+<div class="uu-row"><span class="uu-lbl">Connected clients</span><span id="uu-nut-clients" class="uu-dim">none</span></div>
+</div>
+<div class="uu-row"><input type="button" class="uu-save" value="Apply" disabled><input type="button" class="uu-undo" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-list title"></i>Events</span></div>
+<div class="uu-sec">
+<table class="unraid"><tbody id="uu-events"><tr><td class="uu-dim">…</td></tr></tbody></table>
+</div>
+
+</div>
+<script>
+$(function () {
+  var url = '/plugins/ugreen-ups/include/actions.php', cfg = {};
+  var esc = function (t) { return $('<span>').text(t == null ? '' : String(t)).html(); };
+  var post = function (args, done) {
+    $.post(url, $.extend({ csrf_token: csrf_token }, args), function (r) {
+      if (r.error) { swal({ title: 'Not saved', text: r.error, type: 'error' }); dirty(); return; }
+      done(r);
+    }, 'json');
+  };
+  var val = function (el) { return el.type == 'checkbox' ? (el.checked ? 'true' : 'false') : $.trim(el.value); };
+  // each section (#uu-set, #uu-remote, #uu-nut) has its own Apply and Reset
+  var SECS = '#uu-set,#uu-remote,#uu-nut';
+  var fill = function ($sec) {
+    ($sec || $(SECS)).find('[data-k]').each(function () {
+      var v = cfg[$(this).data('k')];
+      if (this.type == 'checkbox') this.checked = v == 'true'; else this.value = v === undefined ? '' : v;
+    });
+    dirty();
+    nutOpt();
+  };
+  var dirty = function () {
+    $(SECS).each(function () {
+      var d = false;
+      $(this).find('[data-k]').each(function () { if (val(this) !== (cfg[$(this).data('k')] || '')) d = true; });
+      $(this).find('.uu-save,.uu-undo').prop('disabled', !d);
+    });
+  };
+  var nutOpt = function () {
+    $('.uu-nut-opt').toggle($('[data-k=UPS_NUT]').prop('checked'));
+    $('.uu-remote-opt').toggle($('[data-k=UPS_REMOTE]').prop('checked'));
+  };
+  var dur = function (s) { var m = Math.floor(s / 60); return m ? m + ' min ' + (s % 60) + ' s' : s + ' s'; };
+  var show = function (r) {
+    var s = r.state || {};
+    if (!s.running) $('#uu-power').html('<span class="uu-warn">Service not running</span>');
+    else if (s.status == 'online') $('#uu-power').html('<span class="uu-ok">On mains</span>');
+    else if (s.status == 'battery') $('#uu-power').html('<span class="uu-warn"><i class="fa fa-bolt"></i> On battery for ' + dur(Math.max(0, s.updated - s.battery_since)) + '</span>');
+    else if (s.status == 'shutdown') $('#uu-power').html('<span class="uu-warn">Shutting down: ' + esc(s.message) + '</span>');
+    else $('#uu-power').html('<span class="uu-warn">' + esc(s.message || 'No reading yet') + '</span>');
+    var have = s.charge !== undefined && s.charge !== '';
+    $('#uu-charge').text(have ? s.charge + ' %' + (s.limit ? ' (UPS low limit ' + s.limit + ' %)' : '') : '-');
+    var rt = s.power == 'battery' && +s.runtime > 0;
+    $('#uu-rt-row').toggle(rt);
+    $('#uu-runtime').text(rt ? '~' + dur(+s.runtime) : '');
+    $('#uu-load').text(have && s.load !== '' ? s.load + ' %' + (s.overload == '1' ? ' (overload)' : '') : '-');
+    $('#uu-good').html(!have ? '-' : s.good == '1' ? 'Good' : '<span class="uu-warn">Needs attention</span>');
+    var rm = r.remote || {};
+    if (!rm.updated && rm.ok === undefined) $('#uu-remote-status').attr('class', 'uu-dim').text('not connected');
+    else if (rm.ok != '1') $('#uu-remote-status').attr('class', 'uu-warn').text(rm.error || 'no reading');
+    else {
+      var ob = (' ' + rm.status + ' ').indexOf(' OB ') >= 0;
+      $('#uu-remote-status').attr('class', ob ? 'uu-warn' : 'uu-ok')
+        .text((rm.model ? rm.model + ': ' : '') + (ob ? 'on battery' : 'on mains') + ' (' + rm.status + ')' + (rm.charge ? ', ' + rm.charge + ' %' : '') + (ob && +rm.runtime > 0 ? ', ~' + dur(+rm.runtime) + ' left' : ''));
+    }
+    var nut = r.nut || [];
+    $('#uu-nut-clients').toggleClass('uu-dim', !nut.length).text(nut.length ? nut.join(', ') : 'none');
+    var ev = r.events || [];
+    $('#uu-events').html(ev.length ? ev.map(function (e) { return '<tr><td>' + esc(e) + '</td></tr>'; }).join('') : '<tr><td class="uu-dim">No power events yet</td></tr>');
+  };
+  $(document).on('input change', '#uu-set [data-k],#uu-remote [data-k],#uu-nut [data-k]', function () { dirty(); nutOpt(); });
+  $('.uu-undo').click(function () { fill($(this).closest(SECS)); });
+  $('.uu-save').click(function () {
+    var vals = {}, $sec = $(this).closest(SECS);
+    $sec.find('[data-k]').each(function () { vals[$(this).data('k')] = val(this); });
+    $sec.find('.uu-save,.uu-undo').prop('disabled', true);
+    post({ cmd: 'save', vals: vals }, function (r) { cfg = r.settings; fill($sec); setTimeout(refresh, 2500); });
+  });
+  var refresh = function () { if (!document.hidden) post({ cmd: 'state' }, show); };
+  post({ cmd: 'get' }, function (r) { cfg = r.settings; fill(); show(r); });
+  setInterval(refresh, 5000);
+});
+</script>

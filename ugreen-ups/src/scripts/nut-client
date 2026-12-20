@@ -1,0 +1,70 @@
+#!/usr/bin/perl
+# Follows a UPS on another NUT server for ugreen-ups: stays logged in as a
+# secondary (so the primary waits for this server before it powers off) and
+# writes what it reads to /var/run/ugreen-ups.remote every few seconds.
+# Only reads; it sends no commands to the UPS. Started and stopped by the
+# ugreen-ups daemon. Settings from the environment: REMOTE_HOST, REMOTE_PORT,
+# REMOTE_NAME, REMOTE_USER, REMOTE_PASS, REMOTE_INTERVAL.
+use strict;
+use warnings;
+use IO::Socket::INET;
+
+my $OUT  = '/var/run/ugreen-ups.remote';
+my $host = $ENV{REMOTE_HOST} or die "no REMOTE_HOST\n";
+my $port = $ENV{REMOTE_PORT} || 3493;
+my $name = $ENV{REMOTE_NAME} || 'ups';
+my $user = $ENV{REMOTE_USER} // '';
+my $pass = $ENV{REMOTE_PASS} // '';
+my $every = $ENV{REMOTE_INTERVAL} || 5;
+
+sub logmsg { system('logger', '--', "ugreen-ups: remote: @_"); }
+sub out {
+    my (%v) = @_;
+    $v{updated} = time;
+    open(my $f, '>', "$OUT.tmp") or return;
+    print $f "$_=" . ($v{$_} // '') . "\n" for sort keys %v;
+    close $f;
+    rename "$OUT.tmp", $OUT;
+}
+$SIG{TERM} = $SIG{INT} = sub { unlink $OUT; exit 0; };
+
+my $said = '';
+sub problem { my $m = shift; out(ok => 0, error => $m); logmsg($m) if $m ne $said; $said = $m; }
+
+while (1) {
+    my $s = IO::Socket::INET->new(PeerAddr => $host, PeerPort => $port, Proto => 'tcp', Timeout => 10);
+    unless ($s) { problem("cannot reach $host:$port"); sleep 15; next; }
+    $s->autoflush(1);
+    my $ask = sub {
+        print $s "$_[0]\n";
+        my $l = <$s>;
+        die "connection lost\n" unless defined $l;
+        $l =~ s/\r?\n$//;
+        return $l;
+    };
+    my $err = eval {
+        my $r;
+        if ($user ne '') {
+            $r = $ask->("USERNAME $user"); die "$r\n" unless $r eq 'OK';
+            $r = $ask->("PASSWORD $pass"); die "$r\n" unless $r eq 'OK';
+            $r = $ask->("LOGIN $name");
+            die($r =~ /ACCESS-DENIED/ ? "login refused (username or password)\n" : "$r\n") unless $r eq 'OK';
+        }
+        logmsg("following $name\@$host:$port") if $said ne 'ok';
+        $said = 'ok';
+        while (1) {
+            my %v = (ok => 1, error => '');
+            for my $var ('ups.status', 'battery.charge', 'battery.runtime', 'ups.model') {
+                $r = $ask->("GET VAR $name $var");
+                if ($r =~ /^VAR \S+ \S+ "(.*)"$/) { my $val = $1; (my $k = $var) =~ s/^(?:ups|battery)\.//; $v{$k} = $val; }
+                elsif ($var eq 'ups.status') { die(($r =~ /UNKNOWN-UPS/ ? "no UPS named $name on $host" : $r) . "\n"); }
+            }
+            out(%v);
+            sleep $every;
+        }
+    };
+    close $s;
+    chomp(my $m = $@ || 'connection lost');
+    problem($m);
+    sleep($m =~ /refused|no UPS named/ ? 60 : 15);
+}

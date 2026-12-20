@@ -6,7 +6,7 @@
 // Unraid renders all tabs in one page: both tabs load this file and call
 // init, so it is set up once and init only adds the status callback.
 var UG = window.UG || (function () {
-  var url = '/plugins/ugreen-nas/include/actions.php', cfg = {}, statusCb = null, readyCbs = [], started = false;
+  var url = '/plugins/ugreen-led-fan-ctl/include/actions.php', cfg = {}, statusCb = null, readyCbs = [], started = false;
 
   function post(args, done) {
     $.post(url, $.extend({ csrf_token: csrf_token }, args), function (r) {

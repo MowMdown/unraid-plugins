@@ -1,26 +1,26 @@
-# ugreen-nas: lint pull requests that touch it; on a merge to main,
+# ugreen-ups: lint pull requests that touch it; on a merge to main,
 # release it if its folder changed.
-name: ugreen-nas
+name: ugreen-ups
 
 on:
   pull_request:
     paths:
-      - ugreen-nas/**
+      - ugreen-ups/**
       - build.sh
       - lint.sh
-      - ca/ugreen-nas.xml
+      - ca/ugreen-ups.xml
       - ca_profile.xml
       - .github/workflows/plugin.yml
-      - .github/workflows/ugreen-nas.yml
+      - .github/workflows/ugreen-ups.yml
   push:
     branches: [main]
     paths:
-      - ugreen-nas/**
+      - ugreen-ups/**
       - build.sh
       - lint.sh
       - .github/workflows/plugin.yml
-      - .github/workflows/ugreen-nas.yml
-  workflow_dispatch:   # Actions tab > ugreen-nas > Run workflow: release now, even with no changes
+      - .github/workflows/ugreen-ups.yml
+  workflow_dispatch:   # Actions tab > ugreen-ups > Run workflow: release now, even with no changes
 
 permissions:
   contents: read
@@ -31,4 +31,4 @@ jobs:
     permissions:
       contents: write  # the release job pushes the .plg commit and tag
     with:
-      plugin: ugreen-nas
+      plugin: ugreen-ups

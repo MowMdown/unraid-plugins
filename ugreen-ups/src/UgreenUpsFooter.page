@@ -1,0 +1,39 @@
+Menu="Buttons:198"
+Link="nav-user"
+---
+<?
+// On every page: a battery in Unraid's footer, just left of the copyright.
+?>
+<style>
+#uu-foot{margin-right:12px;cursor:pointer;white-space:nowrap}
+#uu-foot.uu-mains{color:#4caf50}
+#uu-foot.uu-battery{color:#e68a00}
+#uu-foot.uu-low{color:#f44336}
+#uu-foot.uu-none{opacity:.6}
+</style>
+<script>
+$(function () {
+  var $c = $('#copyright > span').filter(function () { return /webGui/.test($(this).text()); }).first();
+  if (!$c.length || $('#uu-foot').length) return;
+  var $f = $('<span id="uu-foot" class="strong uu-none"></span>').insertBefore($c);
+  $f.on('click', function () { location.href = '/Settings/UgreenUps'; });
+  var text = { battery: 'On battery', charging: 'Charging', charged: 'Charged', mains: 'On mains' };
+  var update = function () {
+    if (document.hidden) return;
+    $.post('/plugins/ugreen-ups/include/actions.php', { csrf_token: csrf_token, cmd: 'footer' }, function (r) {
+      var s = r.state || {}, c = parseInt(s.charge, 10);
+      if (!s.running || isNaN(c)) {
+        $f.attr('class', 'strong uu-none').attr('title', 'UGREEN UPS: ' + (s.message || 'no reading')).html('<i class="fa fa-battery-empty"></i> UPS');
+        return;
+      }
+      var icon = c >= 90 ? 'full' : c >= 65 ? 'three-quarters' : c >= 40 ? 'half' : c >= 15 ? 'quarter' : 'empty';
+      var low = s.power == 'battery' && c <= (parseInt(r.limit, 10) || 0);
+      $f.attr('class', 'strong ' + (low ? 'uu-low' : s.power == 'battery' ? 'uu-battery' : 'uu-mains'))
+        .attr('title', 'UGREEN UPS: ' + (text[s.power] || s.status) + ', ' + c + ' %' + (s.power == 'battery' && +s.runtime > 0 ? ', ~' + Math.round(s.runtime / 60) + ' min left' : '') + (s.load !== '' ? ', load ' + s.load + ' %' : ''))
+        .html('<i class="fa fa-battery-' + icon + '"></i> ' + c + ' %' + (s.power == 'charging' ? ' <i class="fa fa-bolt"></i>' : '') + (s.power == 'battery' ? ' <i class="fa fa-plug" style="opacity:.5"></i>' : ''));
+    }, 'json');
+  };
+  update();
+  setInterval(update, 15000);
+});
+</script>

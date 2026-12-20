@@ -1,11 +1,11 @@
 <?xml version="1.0" standalone="yes"?>
 <!DOCTYPE PLUGIN [
-<!ENTITY name      "ugreen-nas">
+<!ENTITY name      "ugreen-led-fan-ctl">
 <!ENTITY author    "mowmdown">
 <!ENTITY version   "##version##">
 <!ENTITY md5       "##md5##">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
-<!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-nas.plg">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-led-fan-ctl.plg">
 <!ENTITY plugin    "/boot/config/plugins/&name;">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
 ]>
@@ -22,10 +22,13 @@ vendor=$(cat /sys/class/dmi/id/sys_vendor 2&gt;/dev/null)
 if [ "$vendor" != UGREEN ]; then
   echo "&name; needs a UGREEN NAS (this system: ${vendor:-unknown})"; exit 1
 fi
-# The old UGREEN LED Driver plugin drives the same LEDs and fan.
-if [ -f /boot/config/plugins/ugreenleds-driver.plg ]; then
-  echo "Remove the UGREEN LED Driver plugin (ugreenleds-driver) first; its settings are carried over."; exit 1
-fi
+# Older plugins drive the same LEDs and fans: ugreen-nas (this plugin's old
+# name) and the UGREEN LED Driver. Their settings are carried over.
+for old in ugreen-nas ugreenleds-driver; do
+  if [ -f /boot/config/plugins/$old.plg ]; then
+    echo "Remove the $old plugin first; its settings are carried over."; exit 1
+  fi
+done
 exit 0
 </INLINE>
 </FILE>
@@ -49,10 +52,12 @@ find &plugin; -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete
 # i2cget and i2cset for the LEDs
 command -v i2cset &gt;/dev/null || installpkg &emhttp;/deps/i2c-tools-*.txz &gt;/dev/null
 
-# Settings: carried over from the old plugin once, then any missing default added
-if [ ! -f &plugin;/settings.cfg ] &amp;&amp; [ -f /boot/config/plugins/ugreenleds-driver/settings.cfg ]; then
-  cp /boot/config/plugins/ugreenleds-driver/settings.cfg &plugin;/settings.cfg
-fi
+# Settings: carried over from an old plugin once, then any missing default added
+for old in ugreen-nas ugreenleds-driver; do
+  if [ ! -f &plugin;/settings.cfg ] &amp;&amp; [ -f /boot/config/plugins/$old/settings.cfg ]; then
+    cp /boot/config/plugins/$old/settings.cfg &plugin;/settings.cfg
+  fi
+done
 touch &plugin;/settings.cfg
 # One fan (FAN_HEADER) became a list of fans (FAN_HEADERS)
 grep -q '^FAN_HEADERS=' &plugin;/settings.cfg || sed -i 's/^FAN_HEADER=/FAN_HEADERS=/' &plugin;/settings.cfg

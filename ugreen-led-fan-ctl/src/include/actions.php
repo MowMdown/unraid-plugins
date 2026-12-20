@@ -1,9 +1,9 @@
 <?php
-// Backend for the UGREEN NAS settings page. POST cmd=get|status|save; replies JSON.
+// Backend for the UGREEN FAN-LED CTL settings page. POST cmd=get|status|save; replies JSON.
 // settings.cfg keeps KEY="value" lines; only the keys below can be written.
 header('Content-Type: application/json');
 
-const CFG = '/boot/config/plugins/ugreen-nas/settings.cfg';
+const CFG = '/boot/config/plugins/ugreen-led-fan-ctl/settings.cfg';
 
 function reply($a) { echo json_encode($a); exit; }
 function fail($msg) { reply(['error' => $msg]); }
@@ -99,12 +99,12 @@ function valid($rule, $v) {
 }
 
 function running($script) {
-  exec('pgrep -f '.escapeshellarg("^/bin/bash /usr/local/emhttp/plugins/ugreen-nas/scripts/$script\$"), $out, $rc);
+  exec('pgrep -f '.escapeshellarg("^/bin/bash /usr/local/emhttp/plugins/ugreen-led-fan-ctl/scripts/$script\$"), $out, $rc);
   return $rc == 0;
 }
 
 function status() {
-  exec('timeout 10 /usr/local/emhttp/plugins/ugreen-nas/scripts/ugreen-fan status 2>&1', $out, $rc);
+  exec('timeout 10 /usr/local/emhttp/plugins/ugreen-led-fan-ctl/scripts/ugreen-fan status 2>&1', $out, $rc);
   $s = ['ok' => $rc == 0, 'text' => implode("\n", $out)];
   $txt = $s['text'];
   if (preg_match('/^chip:\s+(.+)$/m', $txt, $m)) $s['chip'] = $m[1];
@@ -159,7 +159,7 @@ if ($cmd == 'test') {
   // a fan at full speed until stopped; runs in the background
   $fan = $_POST['fan'] ?? '';
   if (!preg_match('/^([1-5]|stop)$/', $fan)) fail('Unknown fan');
-  exec('/usr/local/emhttp/plugins/ugreen-nas/scripts/ugreen-fan test '.$fan.' >/dev/null 2>&1 &');
+  exec('/usr/local/emhttp/plugins/ugreen-led-fan-ctl/scripts/ugreen-fan test '.$fan.' >/dev/null 2>&1 &');
   usleep(500000);
   reply(['status' => status()]);
 }
@@ -181,8 +181,8 @@ if ($cmd == 'save') {
       fail("$what: the first limit must be below the second");
   }
   if (!write_cfg($set)) fail('Cannot save settings');
-  if ($sec == 'fan') exec('timeout 30 /usr/local/emhttp/plugins/ugreen-nas/scripts/ugreen-fan mode '.escapeshellarg($all['FAN_MODE'] ?? 'bios').' 2>&1', $out);
-  else exec('/usr/local/emhttp/plugins/ugreen-nas/scripts/restart-leds 2>&1', $out);
+  if ($sec == 'fan') exec('timeout 30 /usr/local/emhttp/plugins/ugreen-led-fan-ctl/scripts/ugreen-fan mode '.escapeshellarg($all['FAN_MODE'] ?? 'bios').' 2>&1', $out);
+  else exec('/usr/local/emhttp/plugins/ugreen-led-fan-ctl/scripts/restart-leds 2>&1', $out);
   reply(['ok' => true, 'settings' => read_cfg()]);
 }
 fail('Unknown command');

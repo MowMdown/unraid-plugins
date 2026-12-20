@@ -1,7 +1,7 @@
 Menu="Utilities"
 Type="xmenu"
-Title="UGREEN NAS"
-Icon="ugreen-nas.png"
+Title="UGREEN FAN-LED CTL"
+Icon="ugreen-led-fan-ctl.png"
 Tag="lightbulb-o"
 Tabs="true"
 ---

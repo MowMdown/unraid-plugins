@@ -9,13 +9,13 @@
 #        ugreen-fan test <1-5>|stop      that fan at full speed until stopped (10 min at most)
 # Each fan follows what it cools: FAN<n>_COOLS="bay1 bay2 cpu ssd".
 
-CFG=/boot/config/plugins/ugreen-nas/settings.cfg
+CFG=/boot/config/plugins/ugreen-led-fan-ctl/settings.cfg
 LOCK=/var/run/ugreen-fan.lock
 PORT_LOCK=/var/run/ugreen-fan.port   # one index/data access at a time (daemon, status, web page)
 TEST_FILE=/var/run/ugreen-fan.test
 TEST_SECS=600         # safety stop for a test left running
 BAYS_FILE=/var/run/ugreen-leds.bays  # written by ugreen-leds
-SELF=/usr/local/emhttp/plugins/ugreen-nas/scripts/ugreen-fan
+SELF=/usr/local/emhttp/plugins/ugreen-led-fan-ctl/scripts/ugreen-fan
 
 FAN_MODE="bios"
 FAN_HEADERS=""       # fans to control, e.g. "2 3"; empty = every spinning fan

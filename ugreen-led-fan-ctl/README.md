@@ -1,7 +1,7 @@
-# ugreen-nas
+# ugreen-led-fan-ctl
 
 LED and fan control for UGREEN NAS on Unraid, without kernel drivers.
-Settings → User Utilities → UGREEN NAS.
+Settings → User Utilities → UGREEN FAN-LED CTL.
 
 - **LEDs** over the stock `i2c-dev` module: disk LEDs by temperature,
   fullness or one color, with errors in red and sleeping disks breathing,

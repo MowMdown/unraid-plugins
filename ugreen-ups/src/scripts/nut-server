@@ -1,0 +1,182 @@
+#!/usr/bin/perl
+# A small NUT network server (upsd protocol, port 3493) for ugreen-ups, so NUT
+# clients (upsmon, Home Assistant, Proxmox, Synology, ...) can watch the UPS.
+# It serves what the ugreen-ups daemon reads (its state file); it never talks
+# to the UPS itself, and the status comes from the reliable signals only.
+# Started and stopped by the ugreen-ups daemon. Settings come from the
+# environment: NUT_PORT, NUT_NAME, NUT_USER, NUT_PASS, NUT_ALLOW.
+use strict;
+use warnings;
+use IO::Socket::INET;
+use IO::Select;
+
+my $STATE   = '/var/run/ugreen-ups.state';
+my $CLIENTS = '/var/run/ugreen-ups.nutclients';   # "ip user" per logged-in client
+my $port  = $ENV{NUT_PORT} || 3493;
+my $name  = $ENV{NUT_NAME} || 'ups';
+my $user  = $ENV{NUT_USER} // '';
+my $pass  = $ENV{NUT_PASS} // '';
+my @allow = grep { length } split /[\s,]+/, $ENV{NUT_ALLOW} // '';
+
+sub logmsg { system('logger', '--', "ugreen-ups: nut: @_"); }
+
+# allowed hosts: empty = everyone; else IPs or IPv4 CIDRs (10.0.0.0/24)
+sub ip2n { my @o = split /\./, shift; return @o == 4 ? ($o[0] << 24) + ($o[1] << 16) + ($o[2] << 8) + $o[3] : undef; }
+sub allowed {
+    my $ip = shift;
+    return 1 unless @allow;
+    for my $a (@allow) {
+        if ($a =~ m{^([\d.]+)/(\d+)$}) {
+            my ($net, $bits) = (ip2n($1), $2);
+            my $n = ip2n($ip);
+            next unless defined $net && defined $n && $bits <= 32;
+            my $mask = $bits ? (0xffffffff << (32 - $bits)) & 0xffffffff : 0;
+            return 1 if ($n & $mask) == ($net & $mask);
+        } elsif ($a eq $ip) { return 1; }
+    }
+    return 0;
+}
+
+sub state {
+    my %s;
+    if (open(my $f, '<', $STATE)) {
+        while (<$f>) { chomp; my ($k, $v) = split /=/, $_, 2; $s{$k} = $v // '' if defined $k; }
+        close $f;
+    }
+    return \%s;
+}
+
+# the UPS as NUT variables
+sub vars {
+    my $s = state();
+    my %v = (
+        'device.mfr' => 'UGREEN', 'device.model' => 'US3000', 'device.type' => 'ups',
+        'ups.mfr' => 'UGREEN', 'ups.model' => 'US3000', 'driver.name' => 'ugreen-ups',
+        'driver.version' => '1', 'battery.charge.low' => $ENV{NUT_LOW} || '20',
+    );
+    my $st = $s->{status} // '';
+    if ($st eq 'online' || $st eq 'battery' || $st eq 'shutdown') {
+        my @f;
+        push @f, 'FSD' if $st eq 'shutdown';
+        if (($s->{ac} // '') eq '0') { push @f, 'OB', 'DISCHRG'; }
+        else { push @f, 'OL'; push @f, 'CHRG' if ($s->{power} // '') eq 'charging'; }
+        push @f, 'LB' if ($s->{ac} // '') eq '0' && ($s->{charge} // 101) <= $v{'battery.charge.low'};
+        push @f, 'OVER' if ($s->{overload} // '') eq '1';
+        push @f, 'RB' if ($s->{good} // '1') eq '0';
+        $v{'ups.status'} = join ' ', @f;
+        $v{'battery.charge'} = $s->{charge} if ($s->{charge} // '') ne '';
+        $v{'battery.runtime'} = $s->{runtime} if ($s->{runtime} // '') ne '';
+        $v{'ups.load'} = $s->{load} if ($s->{load} // '') ne '';
+    } else {
+        $v{'ups.status'} = 'WAIT';   # no reading: "data stale" for clients
+    }
+    return \%v;
+}
+
+my $srv = IO::Socket::INET->new(LocalPort => $port, Listen => 16, ReuseAddr => 1, Proto => 'tcp')
+    or do { logmsg("cannot listen on port $port: $!"); exit 1; };
+logmsg("listening on port $port, UPS name $name");
+$SIG{TERM} = $SIG{INT} = sub { unlink $CLIENTS; exit 0; };
+
+my $sel = IO::Select->new($srv);
+my %c;   # per socket: ip, buf, user, pass, login
+sub save_clients {
+    open(my $f, '>', "$CLIENTS.tmp") or return;
+    print $f "$_->{ip} $_->{user}\n" for grep { $_->{login} } values %c;
+    close $f;
+    rename "$CLIENTS.tmp", $CLIENTS;
+}
+save_clients();
+sub drop { my $s = shift; my $was = $c{$s}{login}; $sel->remove($s); delete $c{$s}; close $s; save_clients() if $was; }
+sub numlogins { return scalar grep { $_->{login} } values %c; }
+
+sub reply {
+    my ($s, $line) = @_;
+    my $cl = $c{$s};
+    my @w = ($line =~ /("(?:[^"\\]|\\.)*"|\S+)/g);
+    s/^"(.*)"$/$1/s, s/\\(.)/$1/g for @w;
+    my $cmd = uc(shift @w // '');
+    my $ups = sub { return defined $_[0] && $_[0] eq $name; };
+    my $q = sub { (my $t = shift) =~ s/(["\\])/\\$1/g; return "\"$t\""; };
+
+    return "Network UPS Tools upsd 2.8.0 - ugreen-ups" if $cmd eq 'VER';
+    return '1.3' if $cmd eq 'NETVER';
+    return 'Commands: HELP VER GET LIST LOGIN LOGOUT USERNAME PASSWORD PRIMARY MASTER STARTTLS' if $cmd eq 'HELP';
+    return 'ERR FEATURE-NOT-CONFIGURED' if $cmd eq 'STARTTLS';
+    if ($cmd eq 'USERNAME') { return 'ERR ALREADY-SET-USERNAME' if defined $cl->{user}; $cl->{user} = $w[0] // ''; return 'OK'; }
+    if ($cmd eq 'PASSWORD') { return 'ERR ALREADY-SET-PASSWORD' if defined $cl->{pass}; $cl->{pass} = $w[0] // ''; return 'OK'; }
+    my $authed = defined $cl->{user} && defined $cl->{pass} && $cl->{user} eq $user && $cl->{pass} eq $pass && $user ne '';
+    if ($cmd eq 'LOGIN') {
+        return 'ERR ALREADY-LOGGED-IN' if $cl->{login};
+        return 'ERR UNKNOWN-UPS' unless $ups->($w[0]);
+        return 'ERR ACCESS-DENIED' unless $authed;
+        $cl->{login} = 1; save_clients();
+        logmsg("client $cl->{ip} ($cl->{user}) logged in");
+        return 'OK';
+    }
+    if ($cmd eq 'PRIMARY' || $cmd eq 'MASTER') {
+        # another primary would try to power the UPS off: no
+        return 'ERR ACCESS-DENIED';
+    }
+    if ($cmd eq 'LOGOUT') { return 'OK Goodbye'; }
+    if ($cmd eq 'LIST') {
+        my $what = uc(shift @w // '');
+        if ($what eq 'UPS') { return join "\n", 'BEGIN LIST UPS', "UPS $name \"UGREEN US3000\"", 'END LIST UPS'; }
+        return 'ERR UNKNOWN-UPS' unless $ups->($w[0]);
+        if ($what eq 'VAR') {
+            my $v = vars();
+            return join "\n", "BEGIN LIST VAR $name", (map { "VAR $name $_ " . $q->($v->{$_}) } sort keys %$v), "END LIST VAR $name";
+        }
+        if ($what eq 'CLIENT') {
+            return join "\n", "BEGIN LIST CLIENT $name", (map { "CLIENT $name $_->{ip}" } grep { $_->{login} } values %c), "END LIST CLIENT $name";
+        }
+        return "BEGIN LIST $what $name\nEND LIST $what $name" if $what =~ /^(RW|CMD|ENUM|RANGE)$/;
+        return 'ERR INVALID-ARGUMENT';
+    }
+    if ($cmd eq 'GET') {
+        my $what = uc(shift @w // '');
+        return 'ERR UNKNOWN-UPS' unless $ups->($w[0]);
+        if ($what eq 'VAR') {
+            my $v = vars();
+            return 'ERR VAR-NOT-SUPPORTED' unless defined $w[1] && exists $v->{$w[1]};
+            return "VAR $name $w[1] " . $q->($v->{$w[1]});
+        }
+        if ($what eq 'TYPE') {
+            my $v = vars();
+            return 'ERR VAR-NOT-SUPPORTED' unless defined $w[1] && exists $v->{$w[1]};
+            return "TYPE $name $w[1] " . ($v->{$w[1]} =~ /^-?[\d.]+$/ ? 'NUMBER' : 'STRING:64');
+        }
+        return "NUMLOGINS $name " . numlogins() if $what eq 'NUMLOGINS';
+        return "UPSDESC $name \"UGREEN US3000\"" if $what eq 'UPSDESC';
+        return "DESC $name $w[1] \"Unavailable\"" if $what eq 'DESC' && defined $w[1];
+        return 'ERR INVALID-ARGUMENT';
+    }
+    return 'ERR ACCESS-DENIED' if $cmd =~ /^(SET|INSTCMD|FSD)$/;
+    return 'ERR UNKNOWN-COMMAND';
+}
+
+while (1) {
+    for my $s ($sel->can_read(5)) {
+        if ($s == $srv) {
+            my $n = $srv->accept or next;
+            my $ip = $n->peerhost // '';
+            $ip =~ s/^::ffff://;
+            unless (allowed($ip)) { print $n "ERR ACCESS-DENIED\n"; close $n; logmsg("refused $ip (not in allowed hosts)"); next; }
+            $n->autoflush(1);
+            $c{$n} = { ip => $ip, buf => '', user => undef, pass => undef, login => 0 };
+            $sel->add($n);
+            next;
+        }
+        my $got = sysread($s, my $data, 4096);
+        if (!$got) { drop($s); next; }
+        $c{$s}{buf} .= $data;
+        if (length $c{$s}{buf} > 65536) { drop($s); next; }
+        while ($c{$s} && $c{$s}{buf} =~ s/^([^\n]*)\n//) {
+            (my $line = $1) =~ s/\r$//;
+            next unless length $line;
+            my $r = reply($s, $line);
+            print $s "$r\n";
+            if ($r eq 'OK Goodbye') { drop($s); last; }
+        }
+    }
+}

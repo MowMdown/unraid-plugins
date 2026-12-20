@@ -1,9 +1,0 @@
-#!/bin/bash
-# Restart the LED daemon so it reads settings.cfg again.
-pkill -f '^/bin/bash /usr/local/emhttp/plugins/ugreen-nas/scripts/ugreen-leds' 2>/dev/null
-for _ in {1..20}; do
-  pgrep -f '^/bin/bash /usr/local/emhttp/plugins/ugreen-nas/scripts/ugreen-leds' >/dev/null || break
-  sleep 0.25
-done
-rm -f /var/run/ugreen-leds.lock
-echo /usr/local/emhttp/plugins/ugreen-nas/scripts/ugreen-leds | at now -M >/dev/null 2>&1
