@@ -1,0 +1,34 @@
+# ugreen-nas: lint pull requests that touch it; on a merge to main,
+# release it if its folder changed.
+name: ugreen-nas
+
+on:
+  pull_request:
+    paths:
+      - ugreen-nas/**
+      - build.sh
+      - lint.sh
+      - ca/ugreen-nas.xml
+      - ca_profile.xml
+      - .github/workflows/plugin.yml
+      - .github/workflows/ugreen-nas.yml
+  push:
+    branches: [main]
+    paths:
+      - ugreen-nas/**
+      - build.sh
+      - lint.sh
+      - .github/workflows/plugin.yml
+      - .github/workflows/ugreen-nas.yml
+  workflow_dispatch:   # Actions tab > ugreen-nas > Run workflow: release now, even with no changes
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    uses: ./.github/workflows/plugin.yml
+    permissions:
+      contents: write  # the release job pushes the .plg commit and tag
+    with:
+      plugin: ugreen-nas

@@ -1,0 +1,134 @@
+Menu="UgreenNas:2"
+Title="LEDs"
+Tag="lightbulb-o"
+Markdown="false"
+---
+<style>
+.ug table.unraid{width:auto;min-width:0;margin:0 0 4px}
+.ug table.unraid td{white-space:nowrap;vertical-align:middle;text-align:left}
+.ug table.unraid>thead>tr>td,.ug table.unraid>tbody>tr>td{padding-left:12px;padding-right:12px}
+.ug input.n{width:5em;min-width:0;margin:0}
+.ug input.t{width:7em;min-width:0;margin:0}
+.ug input.w{width:24em;min-width:0;margin:0}
+.ug input[type=color]{width:3em;height:2em;min-width:0;padding:0 2px;margin:0;cursor:pointer}
+.ug input[type=checkbox]{margin:0}
+.ug select{width:auto;min-width:10em;margin:0}
+.ug select.ug-disk{min-width:16em;max-width:32em}
+.ug i.act{cursor:pointer;margin:0 6px;font-size:1.25em}
+.ug i.act:hover{opacity:.7}
+.ug .ug-sec{margin:0 0 28px}
+.ug .ug-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 0;margin:10px 0 0}
+.ug .ug-row input[type=button]{margin:0 8px 0 0}
+.ug .ug-row .ug-lbl{min-width:12em;font-weight:bold}
+.ug .ug-row .ug-unit{margin-left:6px;opacity:.7}
+.ug .ug-dim{opacity:.7;font-style:italic}
+</style>
+<div class="ug">
+
+<div class="title"><span class="left"><i class="fa fa-sun-o title"></i>Brightness</span></div>
+<blockquote class="inline_help"><p>One brightness for every LED. Night mode dims them further during these hours; 0 % turns them off.</p></blockquote>
+<div class="ug-sec" data-sec="night">
+<div class="ug-row"><span class="ug-lbl">Brightness</span><input class="n" type="number" min="1" max="100" data-k="LED_BRIGHTNESS" data-scale="255"><span class="ug-unit">%</span></div>
+<div class="ug-row"><span class="ug-lbl">Night mode</span><input type="checkbox" data-k="NIGHT_MODE"></div>
+<div data-show="NIGHT_MODE=true">
+<div class="ug-row"><span class="ug-lbl">From</span><input class="t" type="time" data-k="NIGHT_START"><span class="ug-unit">to</span>&nbsp;<input class="t" type="time" data-k="NIGHT_END"></div>
+<div class="ug-row"><span class="ug-lbl">Night brightness</span><input class="n" type="number" min="0" max="100" data-k="NIGHT_BRIGHTNESS_PCT"><span class="ug-unit">% of the above</span></div>
+</div>
+<div class="ug-row"><input type="button" class="ug-save" value="Apply" disabled><input type="button" class="ug-undo" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-hdd-o title"></i>Disk LEDs</span></div>
+<blockquote class="inline_help"><p>Colors and limits for all bays; what each bay shows is set under Bays. A bay LED blinks while its disk is busy. Errors and missing disks show steady in the error color.</p></blockquote>
+<div class="ug-sec" data-sec="disk">
+<div class="ug-row"><span class="ug-lbl">Dim sleeping disks to</span><input class="n" type="number" min="1" max="100" data-k="BRIGHTNESS_DISK_DIM" data-scale="255"><span class="ug-unit">%</span></div>
+<div class="ug-row">
+<table class="unraid"><thead><tr><td></td><td>Good</td><td>Warning from</td><td>Critical from</td></tr></thead><tbody>
+<tr><td>Temperature</td><td><input type="color" data-k="COLOR_DISK_OK"></td><td><input type="color" data-k="COLOR_DISK_WARN"> <input class="n" type="number" min="20" max="80" data-k="DISK_TEMP_WARN"> °C</td><td><input type="color" data-k="COLOR_DISK_CRIT"> <input class="n" type="number" min="20" max="80" data-k="DISK_TEMP_HOT"> °C</td></tr>
+<tr><td>Fullness</td><td><input type="color" data-k="COLOR_FULL_OK"></td><td><input type="color" data-k="COLOR_FULL_WARN"> <input class="n" type="number" min="1" max="100" data-k="DISK_FULL_WARN"> %</td><td><input type="color" data-k="COLOR_FULL_CRIT"> <input class="n" type="number" min="1" max="100" data-k="DISK_FULL_CRIT"> %</td></tr>
+</tbody></table>
+</div>
+<blockquote class="inline_help"><p>By temperature, a critically full disk shows the fullness critical color. By fullness, a critically hot disk shows the temperature critical color.</p></blockquote>
+<div class="ug-row"><span class="ug-lbl">One color</span><input type="color" data-k="COLOR_DISK_HEALTH"></div>
+<div class="ug-row"><span class="ug-lbl">Error or missing</span><input type="color" data-k="COLOR_DISK_UNAVAIL"></div>
+<div class="ug-row"><span class="ug-lbl">Detect bays by</span><select data-k="MAPPING_METHOD"><option value="ata">ATA port</option><option value="hctl">HCTL</option></select><span class="ug-unit">for bays set to Auto</span></div>
+<div class="ug-row"><input type="button" class="ug-save" value="Apply" disabled><input type="button" class="ug-undo" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-th-list title"></i>Bays</span></div>
+<blockquote class="inline_help"><p>Which disk sits in each bay and what its LED shows. <b>Auto</b> uses the detected disk. Colors and limits come from Disk LEDs above.</p></blockquote>
+<div class="ug-sec" data-sec="bays" data-reload="1">
+<table class="unraid" id="ug-bays"><thead><tr><td>LED</td><td>Disk</td><td>Temp</td><td>Full</td><td>LED on</td><td>Color by</td><td>Sleeping</td><td>Find</td></tr></thead><tbody></tbody></table>
+<div class="ug-row"><input type="button" class="ug-save" value="Apply" disabled><input type="button" class="ug-undo" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-power-off title"></i>Power LED</span></div>
+<blockquote class="inline_help"><p>Shows the state of the array and pools. The most important state wins: error, then parity check or rebuild, then stopped.</p></blockquote>
+<div class="ug-sec" data-sec="power">
+<table class="unraid"><thead><tr><td>State</td><td>Color</td><td>Shown as</td></tr></thead><tbody>
+<tr><td>Normal operation</td><td><input type="color" data-k="COLOR_POWER_OK"></td><td><select data-k="POWER_MODE_OK"><option value="on">Solid</option><option value="blink">Blink</option><option value="breathe">Breathe</option></select></td></tr>
+<tr><td>Parity check or rebuild</td><td><input type="color" data-k="COLOR_POWER_SYNC"></td><td><select data-k="POWER_MODE_SYNC"><option value="on">Solid</option><option value="blink">Blink</option><option value="breathe">Breathe</option></select></td></tr>
+<tr><td>Array stopped</td><td><input type="color" data-k="COLOR_POWER_STOPPED"></td><td><select data-k="POWER_MODE_STOPPED"><option value="on">Solid</option><option value="blink">Blink</option><option value="breathe">Breathe</option></select></td></tr>
+<tr><td>Disabled, missing or failing disk</td><td><input type="color" data-k="COLOR_POWER_ERROR"></td><td><select data-k="POWER_MODE_ERROR"><option value="on">Solid</option><option value="blink">Blink</option><option value="breathe">Breathe</option></select></td></tr>
+</tbody></table>
+<div class="ug-row"><input type="button" class="ug-save" value="Apply" disabled><input type="button" class="ug-undo" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-sitemap title"></i>Network LED</span></div>
+<blockquote class="inline_help"><p>Colored by link speed, blinks with traffic, off without a link.</p></blockquote>
+<div class="ug-sec" data-sec="net">
+<table class="unraid"><thead><tr><td>Link</td><td>Color</td></tr></thead><tbody>
+<tr><td>100 Mb</td><td><input type="color" data-k="COLOR_NETDEV_LINK_100"></td></tr>
+<tr><td>1 Gb</td><td><input type="color" data-k="COLOR_NETDEV_LINK_1000"></td></tr>
+<tr><td>2.5 Gb</td><td><input type="color" data-k="COLOR_NETDEV_LINK_2500"></td></tr>
+<tr><td>10 Gb</td><td><input type="color" data-k="COLOR_NETDEV_LINK_10000"></td></tr>
+<tr><td>Other speed</td><td><input type="color" data-k="COLOR_NETDEV_NORMAL"></td></tr>
+</tbody></table>
+<div class="ug-row"><span class="ug-lbl">Check the gateway</span><input type="checkbox" data-k="CHECK_GATEWAY_CONNECTIVITY"></div>
+<div data-show="CHECK_GATEWAY_CONNECTIVITY=true">
+<div class="ug-row"><span class="ug-lbl">Every</span><input class="n" type="number" min="5" max="600" data-k="CHECK_NETDEV_INTERVAL"><span class="ug-unit">seconds</span></div>
+<div class="ug-row"><span class="ug-lbl">Gateway unreachable</span><input type="color" data-k="COLOR_NETDEV_GATEWAY_UNREACHABLE"></div>
+</div>
+<div class="ug-row"><input type="button" class="ug-save" value="Apply" disabled><input type="button" class="ug-undo" value="Reset" disabled></div>
+</div>
+
+</div>
+<script src="/plugins/ugreen-nas/include/ui.js"></script>
+<script>
+$(function () {
+  $(document).on('click', '.ug-find', function () {
+    var $i = $(this);
+    UG.post({ cmd: 'find', bay: $i.data('bay') }, function () {
+      $i.removeClass('fa-search').addClass('fa-spinner fa-spin');
+      setTimeout(function () { $i.removeClass('fa-spinner fa-spin').addClass('fa-search'); }, 3500);
+    });
+  });
+  var opt = function (vals) { return vals.map(function (v) { return '<option value="' + v[0] + '">' + v[1] + '</option>'; }).join(''); };
+  var BY = opt([['temp', 'Temperature'], ['fullness', 'Fullness'], ['static', 'One color']]);
+  var SB = opt([['breathe', 'Breathe'], ['dim', 'Dim'], ['off', 'Off']]);
+  var DEF = { DISK: '', ENABLED: 'true', COLOR_BY: 'temp', STANDBY: 'breathe' };
+  UG.init({ ready: function (r, cfg) {
+    var $b = $('#ug-bays tbody').empty(), esc = UG.esc, byDev = {};
+    (r.disks || []).forEach(function (d) { byDev[d.dev] = d; });
+    if (!r.bays || !r.bays.length) {
+      $b.append('<tr><td colspan="8" class="ug-dim">No bays yet: the LED service has not started.</td></tr>');
+      return;
+    }
+    var label = function (d) { return esc((d.name ? d.name + ' · ' : '') + d.id + ' (' + d.dev + ')'); };
+    r.bays.forEach(function (b) {
+      var k = 'BAY' + b.bay + '_', d = byDev[b.dev], a = byDev[b.auto];
+      Object.keys(DEF).forEach(function (x) { if (cfg[k + x] === undefined || (x != 'DISK' && cfg[k + x] === '')) cfg[k + x] = DEF[x]; });
+      var disks = '<option value="">Auto' + (a ? ': ' + esc(a.name || a.dev) : ' (none found)') + '</option>' +
+        (r.disks || []).map(function (x) { return '<option value="' + esc(x.id) + '">' + label(x) + '</option>'; }).join('') +
+        '<option value="none">No disk</option>';
+      var temp = !d ? '-' : d.down ? '<span class="ug-dim">asleep</span>' : (/^[0-9]+$/.test(d.temp) ? d.temp + ' °C' : '-');
+      $b.append('<tr><td>Bay ' + b.bay + '</td>' +
+        '<td><select class="ug-disk" data-k="' + k + 'DISK">' + disks + '</select></td>' +
+        '<td>' + temp + '</td><td>' + (d && d.full !== null ? d.full + ' %' : '-') + '</td>' +
+        '<td><input type="checkbox" data-k="' + k + 'ENABLED"></td>' +
+        '<td><select data-k="' + k + 'COLOR_BY">' + BY + '</select></td>' +
+        '<td><select data-k="' + k + 'STANDBY">' + SB + '</select></td>' +
+        '<td><i class="fa fa-search act ug-find" data-bay="' + b.bay + '" title="Show the rainbow once on this bay&#39;s LED"></i></td></tr>');
+    });
+  } });
+});
+</script>
