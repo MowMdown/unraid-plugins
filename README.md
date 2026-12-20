@@ -7,6 +7,7 @@ Applications, or plugins from **Plugins → Install Plugin** with the URL below.
 |---|---|---|
 | [snapshot-browser](snapshot-browser/) | Subvolumes/Datasets tab for btrfs and zfs pools, snapshot history and restore in the file browser (Unraid 7.0.0+) | `https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg` |
 | [ugreen-nas](ugreen-nas/) | LED and fan control for UGREEN NAS without kernel drivers, based on ich777's UGREEN LED Driver ([credits](ugreen-nas/README.md#credits)) (Unraid 7.0.0+) | `https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-nas.plg` |
+| [ugreen-ups](ugreen-ups/) | UPS support for the UGREEN US3000 without NUT or apcupsd: clean shutdown, notifications, footer battery (Unraid 7.0.0+) | `https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-ups.plg` |
 
 | Docker template | What it does | Image |
 |---|---|---|

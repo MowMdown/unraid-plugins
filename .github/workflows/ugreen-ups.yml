@@ -1,0 +1,34 @@
+# ugreen-ups: lint pull requests that touch it; on a merge to main,
+# release it if its folder changed.
+name: ugreen-ups
+
+on:
+  pull_request:
+    paths:
+      - ugreen-ups/**
+      - build.sh
+      - lint.sh
+      - ca/ugreen-ups.xml
+      - ca_profile.xml
+      - .github/workflows/plugin.yml
+      - .github/workflows/ugreen-ups.yml
+  push:
+    branches: [main]
+    paths:
+      - ugreen-ups/**
+      - build.sh
+      - lint.sh
+      - .github/workflows/plugin.yml
+      - .github/workflows/ugreen-ups.yml
+  workflow_dispatch:   # Actions tab > ugreen-ups > Run workflow: release now, even with no changes
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    uses: ./.github/workflows/plugin.yml
+    permissions:
+      contents: write  # the release job pushes the .plg commit and tag
+    with:
+      plugin: ugreen-ups
