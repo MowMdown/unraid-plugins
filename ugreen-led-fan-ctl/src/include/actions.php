@@ -1,5 +1,5 @@
 <?php
-// Backend for the UGREEN NAS settings page. POST cmd=get|status|save; replies JSON.
+// Backend for the UGREEN FAN-LED CTL settings page. POST cmd=get|status|save; replies JSON.
 // settings.cfg keeps KEY="value" lines; only the keys below can be written.
 header('Content-Type: application/json');
 
