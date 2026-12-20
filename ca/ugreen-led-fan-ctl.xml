@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Plugin>
-  <Name>ugreen-nas</Name>
-  <PluginURL>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-nas.plg</PluginURL>
+  <Name>ugreen-led-fan-ctl</Name>
+  <PluginURL>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-led-fan-ctl.plg</PluginURL>
   <PluginAuthor>mowmdown</PluginAuthor>
   <Support>https://github.com/mowmdown/unraid-plugins/issues</Support>
-  <Project>https://github.com/mowmdown/unraid-plugins/tree/main/ugreen-nas</Project>
-  <ReadMe>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-nas/README.md</ReadMe>
-  <Icon>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-nas/icon.png</Icon>
+  <Project>https://github.com/mowmdown/unraid-plugins/tree/main/ugreen-led-fan-ctl</Project>
+  <ReadMe>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-led-fan-ctl/README.md</ReadMe>
+  <Icon>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-led-fan-ctl/icon.png</Icon>
   <Overview>LED and fan control for UGREEN NAS, without kernel drivers. Disk LEDs show temperature, fullness or one color per bay, with errors in red and sleeping disks breathing, dimmed or off; the power LED shows the array and pool state, the network LED link speed and traffic. One brightness for all LEDs, night mode, Find (a rainbow on one bay's LED) and disk-to-bay assignment. The fan stays with the BIOS unless you pick a curve over CPU, HDD and SSD temperatures or a fixed speed. Installs only on UGREEN hardware; replaces the UGREEN LED Driver plugin and carries over its settings. Based on ich777's UGREEN LED Driver plugin, miskcoo's ugreen_leds_controller and ugreen-nas-control. Needs Unraid 7.0.0 or newer.</Overview>
   <Category>Tools:Utilities Other:</Category>
   <MinVer>7.0.0</MinVer>

@@ -1,26 +1,26 @@
-# ugreen-nas: lint pull requests that touch it; on a merge to main,
+# ugreen-led-fan-ctl: lint pull requests that touch it; on a merge to main,
 # release it if its folder changed.
-name: ugreen-nas
+name: ugreen-led-fan-ctl
 
 on:
   pull_request:
     paths:
-      - ugreen-nas/**
+      - ugreen-led-fan-ctl/**
       - build.sh
       - lint.sh
-      - ca/ugreen-nas.xml
+      - ca/ugreen-led-fan-ctl.xml
       - ca_profile.xml
       - .github/workflows/plugin.yml
-      - .github/workflows/ugreen-nas.yml
+      - .github/workflows/ugreen-led-fan-ctl.yml
   push:
     branches: [main]
     paths:
-      - ugreen-nas/**
+      - ugreen-led-fan-ctl/**
       - build.sh
       - lint.sh
       - .github/workflows/plugin.yml
-      - .github/workflows/ugreen-nas.yml
-  workflow_dispatch:   # Actions tab > ugreen-nas > Run workflow: release now, even with no changes
+      - .github/workflows/ugreen-led-fan-ctl.yml
+  workflow_dispatch:   # Actions tab > ugreen-led-fan-ctl > Run workflow: release now, even with no changes
 
 permissions:
   contents: read
@@ -31,4 +31,4 @@ jobs:
     permissions:
       contents: write  # the release job pushes the .plg commit and tag
     with:
-      plugin: ugreen-nas
+      plugin: ugreen-led-fan-ctl

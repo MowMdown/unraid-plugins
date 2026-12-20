@@ -1,4 +1,4 @@
-# ugreen-nas
+# ugreen-led-fan-ctl
 
 LED and fan control for UGREEN NAS on Unraid, without kernel drivers.
 Settings → User Utilities → UGREEN NAS.

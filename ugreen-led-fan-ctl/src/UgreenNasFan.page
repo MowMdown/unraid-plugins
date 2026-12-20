@@ -64,7 +64,7 @@ Markdown="false"
 </div>
 
 </div>
-<script src="/plugins/ugreen-nas/include/ui.js"></script>
+<script src="/plugins/ugreen-led-fan-ctl/include/ui.js"></script>
 <script>
 $(function () {
   var esc = UG.esc;

@@ -20,7 +20,7 @@ touch /var/run/ugreen-leds.lock
 
 # use variables from config file (unRAID specific)
 # shellcheck source=/dev/null
-source /boot/config/plugins/ugreen-nas/settings.cfg
+source /boot/config/plugins/ugreen-led-fan-ctl/settings.cfg
 
 # hctl, $> lsblk -S -x hctl -o hctl,serial,name
 # NOTE: It is reported that the order below should be adjusted for each model.
