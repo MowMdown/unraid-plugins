@@ -32,6 +32,11 @@ echo '# snapshot-browser scheduled snapshots
 */15 * * * * &emhttp;/scripts/autosnap --quiet &gt;/dev/null 2&gt;&amp;1
 */15 * * * * &emhttp;/scripts/autorepl --quiet &gt;/dev/null 2&gt;&amp;1' &gt; /boot/config/plugins/&name;/&name;.cron
 /usr/local/sbin/update_cron
+# A fresh install is not in /var/log/plugins yet, so update_cron leaves
+# our .cron out: add it to the live crontab ourselves.
+if ! crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -q 'snapshot-browser/scripts/autosnap'; then
+  { crontab -c /etc/cron.d -l 2&gt;/dev/null; cat /boot/config/plugins/&name;/&name;.cron; } | crontab -c /etc/cron.d -
+fi
 echo "&name; &version; installed"
 </INLINE>
 </FILE>
