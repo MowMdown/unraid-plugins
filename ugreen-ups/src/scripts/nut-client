@@ -28,6 +28,11 @@ sub out {
 }
 $SIG{TERM} = $SIG{INT} = sub { unlink $OUT; exit 0; };
 
+# What a value from the server must look like. They end up in the event log,
+# notifications and the webGui, so anything else is dropped.
+my $num = qr/\A[0-9]+(?:\.[0-9]+)?\z/;
+my %valid = ('ups.status' => qr/\A[A-Z ]+\z/, 'battery.charge' => $num, 'battery.runtime' => $num);
+
 my $said = '';
 sub problem { my $m = shift; out(ok => 0, error => $m); logmsg($m) if $m ne $said; $said = $m; }
 
@@ -56,7 +61,14 @@ while (1) {
             my %v = (ok => 1, error => '');
             for my $var ('ups.status', 'battery.charge', 'battery.runtime', 'ups.model') {
                 $r = $ask->("GET VAR $name $var");
-                if ($r =~ /^VAR \S+ \S+ "(.*)"$/) { my $val = $1; (my $k = $var) =~ s/^(?:ups|battery)\.//; $v{$k} = $val; }
+                if ($r =~ /^VAR \S+ \S+ "(.*)"$/) {
+                    my $val = $1;
+                    if ($valid{$var} && $val !~ $valid{$var}) {
+                        die "unexpected ups.status from $host\n" if $var eq 'ups.status';
+                        next;
+                    }
+                    (my $k = $var) =~ s/^(?:ups|battery)\.//; $v{$k} = $val;
+                }
                 elsif ($var eq 'ups.status') { die(($r =~ /UNKNOWN-UPS/ ? "no UPS named $name on $host" : $r) . "\n"); }
             }
             out(%v);
