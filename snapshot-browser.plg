@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.21">
-<!ENTITY md5       "cdb6bca8624a49a7f7d5431753d71758">
+<!ENTITY version   "2026.12.21a">
+<!ENTITY md5       "b81bbe69206101726e8449ff54a694a3">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,9 @@
 
 <CHANGES>
 ###&version;
+- Rebuild, no changes
+
+###2026.12.21
 - Remote tab: Restore from paired servers lists each server sent to, with a Restore Snapshot popup (source, date, snapshot, pool to restore to); the replication base is marked
 - The newest copy received from a paired server shows as the replication base on the receiving server too
 - Replication column: a paired server shows by name (&lt;- PlexRAID, -&gt; ugreenRAID), the full server:pool/path in the tooltip
