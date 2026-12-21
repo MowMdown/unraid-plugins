@@ -77,6 +77,9 @@ my $srv = IO::Socket::INET->new(LocalPort => $port, Listen => 16, ReuseAddr => 1
     or do { logmsg("cannot listen on port $port: $!"); exit 1; };
 logmsg("listening on port $port, UPS name $name");
 $SIG{TERM} = $SIG{INT} = sub { unlink $CLIENTS; exit 0; };
+# A client gone before its answer is written must not end the server:
+# the write just fails, and the next read drops the client.
+$SIG{PIPE} = 'IGNORE';
 
 my $sel = IO::Select->new($srv);
 my %c;   # per socket: ip, buf, user, pass, login

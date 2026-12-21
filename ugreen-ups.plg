@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "ugreen-ups">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.20">
-<!ENTITY md5       "3b1772a756e12bfa80d3beef08f37a70">
+<!ENTITY version   "2026.12.21">
+<!ENTITY md5       "f5272086fd75189f95e70b3434f5438b">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-ups.plg">
 <!ENTITY plugin    "/boot/config/plugins/&name;">
@@ -13,6 +13,11 @@
 
 <CHANGES>
 ###&version;
+- Remote NUT client: each request waits at most 15 s for its answer, then
+- NUT server: a client that disconnects before its answer is written no
+- ugreen-ups: accept only plain values from a remote NUT server
+
+###2026.12.20
 - Reads the US3000 over hidraw and trusts only AC present, charge, load and shutdown imminent; its wrong charging/discharging flags are ignored
 - Clean Unraid shutdown after minutes on battery or at a charge, never on a missing reading; Unraid notifications and a power event log
 - Footer battery (charge, charging, on battery, runtime left) and a dashboard tile

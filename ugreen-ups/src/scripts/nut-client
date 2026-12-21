@@ -28,6 +28,11 @@ sub out {
 }
 $SIG{TERM} = $SIG{INT} = sub { unlink $OUT; exit 0; };
 
+# What a value from the server must look like. They end up in the event log,
+# notifications and the webGui, so anything else is dropped.
+my $num = qr/\A[0-9]+(?:\.[0-9]+)?\z/;
+my %valid = ('ups.status' => qr/\A[A-Z ]+\z/, 'battery.charge' => $num, 'battery.runtime' => $num);
+
 my $said = '';
 sub problem { my $m = shift; out(ok => 0, error => $m); logmsg($m) if $m ne $said; $said = $m; }
 
@@ -35,9 +40,14 @@ while (1) {
     my $s = IO::Socket::INET->new(PeerAddr => $host, PeerPort => $port, Proto => 'tcp', Timeout => 10);
     unless ($s) { problem("cannot reach $host:$port"); sleep 15; next; }
     $s->autoflush(1);
+    # Each request waits at most 15 s for its answer: a server that stops
+    # answering but keeps the connection open counts as lost, so this
+    # reconnects instead of waiting for good.
     my $ask = sub {
         print $s "$_[0]\n";
-        my $l = <$s>;
+        my $l = eval { local $SIG{ALRM} = sub { die "timeout\n" }; alarm 15; my $x = <$s>; alarm 0; $x };
+        alarm 0;
+        die "no answer from $host\n" if $@;
         die "connection lost\n" unless defined $l;
         $l =~ s/\r?\n$//;
         return $l;
@@ -56,7 +66,14 @@ while (1) {
             my %v = (ok => 1, error => '');
             for my $var ('ups.status', 'battery.charge', 'battery.runtime', 'ups.model') {
                 $r = $ask->("GET VAR $name $var");
-                if ($r =~ /^VAR \S+ \S+ "(.*)"$/) { my $val = $1; (my $k = $var) =~ s/^(?:ups|battery)\.//; $v{$k} = $val; }
+                if ($r =~ /^VAR \S+ \S+ "(.*)"$/) {
+                    my $val = $1;
+                    if ($valid{$var} && $val !~ $valid{$var}) {
+                        die "unexpected ups.status from $host\n" if $var eq 'ups.status';
+                        next;
+                    }
+                    (my $k = $var) =~ s/^(?:ups|battery)\.//; $v{$k} = $val;
+                }
                 elsif ($var eq 'ups.status') { die(($r =~ /UNKNOWN-UPS/ ? "no UPS named $name on $host" : $r) . "\n"); }
             }
             out(%v);
