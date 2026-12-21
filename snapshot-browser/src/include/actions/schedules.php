@@ -2,6 +2,7 @@
 // Schedules tab: list, save, run now / preview.
 // Included by actions.php before any pool is picked.
 if ($cmd == 'schedules') {
+  require_once dirname(__DIR__).'/remote.php';
   // The Schedules tab: policies and jobs, what can be scheduled on each
   // pool (not received copies or excluded ones), what snapmgr already
   // schedules, the exclusions and the end of the log.
@@ -25,7 +26,9 @@ if ($cmd == 'schedules') {
   if (($l = @fopen('/var/run/snapshot-browser-autorepl.lock', 'r')) && !flock($l, LOCK_SH | LOCK_NB)) $running = trim((string)@file_get_contents('/var/run/snapshot-browser-autorepl.running'));
   reply(schedules() + ['pools' => (object)$can, 'snapmgr' => array_keys(snapmgr_jobs($pools)),
     'defaults' => array_map('keep_counts', POLICIES), 'settings' => $set, 'log' => array_slice($log, -200),
-    'replstate' => (object)$replstate, 'replrunning' => $running]);
+    'replstate' => (object)$replstate, 'replrunning' => $running,
+    // Paired servers' pools by kind: remote:<server>:<pool> => <server>/<pool>.
+    'remotes' => ['btrfs' => (object)remote_targets('btrfs'), 'zfs' => (object)remote_targets('zfs')]]);
 }
 if ($cmd == 'saveschedules') {
   try {

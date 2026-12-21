@@ -1,0 +1,109 @@
+#!/bin/bash
+# restore-remote <zfs|btrfs> <server> <host> <port> <its pool> <rel> <snap> <target pool> <target zfs root|->
+# Brings snapshot <snap> of <rel> back from <its pool> on a paired server
+# that received it from this one: one send stream, the changes since the newest earlier
+# snapshot both ends have (a full copy when there is none), received:
+#   btrfs: into /mnt/<target>/.snapshots/<rel>/, as a snapshot of <rel>
+#   zfs:   into <target>/<rel> (read-only, unmounted; made if missing)
+# From there the Snapshot Browser restores files or the whole thing.
+set -uo pipefail
+fs=$1 server=$2 host=$3 port=$4 rpool=$5 rel=$6 want=$7 tpool=$8 tz=$9
+tmp=$(mktemp -d /tmp/sb-remote.XXXXXX)
+say() { echo "$*"; }
+fail() {
+    say "FAILED: $*"
+    logger -t snapshot-browser "restore of $rel@$want from $server failed: $*"
+    rm -rf "$tmp"
+    exit 1
+}
+[ -e /var/run/snapshot-browser.stopping ] && fail "the array is stopping"
+# shellcheck source-path=SCRIPTDIR source=remote-ssh
+. "$(dirname "$0")/remote-ssh"
+
+partial=""
+abort() {
+    trap - TERM INT HUP
+    say "Stopping: cleaning up"
+    killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; kill -TERM "$c" 2>/dev/null; done; }
+    killtree $$
+    wait 2>/dev/null
+    if [ -n "$partial" ]; then
+        if [ "$fs" = zfs ]; then
+            zfs list -H "$partial" >/dev/null 2>&1 && zfs destroy -r "$partial"
+        else
+            [ -e "$partial" ] && btrfs subvolume delete "$partial" >/dev/null
+            rm -f "${partial%/*}/.${partial##*/}.receiving"
+        fi
+    fi
+    fail "stopped before it finished; nothing was left half done"
+}
+trap abort TERM INT HUP
+
+say "Restoring $rel@$want from $server to $tpool"
+# The server's snapshots of <rel>, oldest first.
+list=$(remote list "$rpool" "$rel" 2>"$tmp/err") || fail "$(why "$tmp/err")"
+# shellcheck disable=SC2016 # PHP code, not shell
+mapfile -t there < <(php -r '$j = json_decode(stream_get_contents(STDIN), true); foreach ($j["snaps"] ?? [] as $s) echo "$s\n";' <<<"$list")
+declare -A here=()
+if [ "$fs" = zfs ]; then
+    dst=$tz/$rel
+    if zfs list -H "$dst" >/dev/null 2>&1; then
+        while read -r s; do here[${s#*@}]=1; done < <(zfs list -H -o name -t snapshot -d 1 "$dst")
+    fi
+else
+    tdir="/mnt/$tpool/.snapshots/$rel"
+    for s in "$tdir"/*; do [ -d "$s" ] && [ ! -e "$tdir/.${s##*/}.receiving" ] && here[${s##*/}]=1; done
+fi
+[ -n "${here[$want]:-}" ] && { say "Already here: $want"; rm -rf "$tmp"; exit 0; }
+# The parent: the newest snapshot before it that both ends have.
+parent="" found=false
+for s in "${there[@]}"; do
+    [ "$s" = "$want" ] && { found=true; break; }
+    [ -n "${here[$s]:-}" ] && parent=$s
+done
+$found || fail "$server has no copy $rel@$want"
+
+if [ "$fs" = zfs ]; then
+    if zfs list -H "$dst" >/dev/null 2>&1; then
+        [ -n "$parent" ] || fail "$dst exists here but shares no snapshot with the copy on $server"
+        partial="$dst@$want"
+        recv=(zfs recv -u "$dst@$want")
+    else
+        parent=""
+        p=${dst%/*}
+        [ "$p" = "$tz" ] || zfs list -H "$p" >/dev/null 2>&1 || zfs create -p "$p" || fail "create $p"
+        partial=$dst
+        recv=(zfs recv -u -o canmount=noauto -o readonly=on "$dst@$want")
+    fi
+else
+    [ -e "/mnt/$tpool/.snapshots" ] || btrfs subvolume create "/mnt/$tpool/.snapshots" >/dev/null || fail "create /mnt/$tpool/.snapshots"
+    mkdir -p "$tdir" || fail "mkdir $tdir"
+    "$(dirname "$0")/clean-incomplete" "/mnt/$tpool"
+    exec 9>/var/run/snapshot-browser-recv.lock
+    flock -s 9
+    [ -e "$tdir/$want" ] && fail "$tdir/$want already exists"
+    : >"$tdir/.$want.receiving" || fail "cannot mark $tdir/$want as receiving"
+    partial="$tdir/$want"
+    recv=(btrfs receive -q "$tdir")
+fi
+if [ -n "$parent" ]; then say "Fetching $want (changes since $parent)"; else say "Fetching $want (full copy)"; fi
+get=(get "$rpool" "$rel" "$want"); [ -n "$parent" ] && get+=("$parent")
+(
+    remote "${get[@]}" 2>"$tmp/err" | "${recv[@]}"
+    echo "${PIPESTATUS[*]}" >"$tmp/st"
+) &
+wait $!
+read -ra st <"$tmp/st"
+if [ "${st[*]}" != "0 0" ]; then
+    if [ "$fs" = zfs ]; then
+        zfs list -H "$partial" >/dev/null 2>&1 && zfs destroy -r "$partial"
+    else
+        [ -e "$partial" ] && btrfs subvolume delete "$partial" >/dev/null
+        rm -f "$tdir/.$want.receiving"
+    fi
+    fail "receiving $want: $(why "$tmp/err")"
+fi
+[ "$fs" = btrfs ] && rm -f "$tdir/.$want.receiving"
+rm -rf "$tmp"
+if [ "$fs" = zfs ]; then where=$dst; else where=$tdir; fi
+say "Done: $want is in $where"

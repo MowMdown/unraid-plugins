@@ -1,17 +1,17 @@
 #!/usr/bin/php -q
 <?php
 // Unraid task: snapshot-browser-task <base64url JSON> nchan
-// Runs a restore, replicate, rollback or convert started by openPlugin(); actions.php checks
+// Runs a restore, replicate, rollback, convert or restore from a paired server started by openPlugin(); actions.php checks
 // everything again before it touches anything.
 define('SNAPSHOT_BROWSER_TASK', 1);
 $docroot = '/usr/local/emhttp';
 require_once "$docroot/webGui/include/publish.php";
 $a = json_decode(base64_decode(strtr($argv[1] ?? '', '-_', '+/')), true);
-if (!is_array($a) || !in_array($a['cmd'] ?? '', ['restore', 'replicate', 'restorevol', 'rollback', 'convert'], true)) {
+if (!is_array($a) || !in_array($a['cmd'] ?? '', ['restore', 'replicate', 'restorevol', 'rollback', 'convert', 'restoreremote'], true)) {
   publish('plugins', "Error: bad arguments\n", 1, false);
   publish('plugins', '_ERROR_', 1, false);
   publish('plugins', '_DONE_', 1, false);
   exit(1);
 }
-$_POST = array_intersect_key($a, array_flip(['cmd', 'pool', 'path', 'snap', 'mode', 'rel', 'target', 'name']));
+$_POST = array_intersect_key($a, array_flip(['cmd', 'pool', 'path', 'snap', 'mode', 'rel', 'target', 'name', 'server', 'rpool']));
 include "$docroot/plugins/snapshot-browser/include/actions.php";

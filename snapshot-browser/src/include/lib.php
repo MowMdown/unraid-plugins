@@ -246,6 +246,16 @@ function listing($top, $z, $fs) {
 // and recv => true on the side that received it. For each peer, the newest shared snapshot is the
 // replication base (base => [pools]): scripts/replicate sends changes from
 // it, picking it the same way.
+// The newest snapshot each paired server has of a source, as
+// scripts/replicate-remote records it after each send: "<pool>/<rel>" =>
+// ["<server>/<its pool>" => snapshot]. Kept on the flash: it is the
+// replication base there, so it must outlive a reboot.
+const REMOTE_BASES = '/boot/config/plugins/snapshot-browser/remote-bases.json';
+// remote_target: [server, its pool] for a remote:<server>:<pool> target, else null.
+function remote_target($t) { return preg_match('/^remote:([^:]+):([^:]+)$/', (string)$t, $m) ? [$m[1], $m[2]] : null; }
+function remote_name_ok($n) { return (bool)preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/', $n); }
+function remote_bases() { return @json_decode(@file_get_contents(REMOTE_BASES), true) ?: []; }
+
 function shares(&$items, $pools, $pool, $fs, $top) {
   // Which side received: btrfs records a received_uuid on a received
   // snapshot; replicate tags a received zfs dataset with
@@ -306,6 +316,14 @@ function shares(&$items, $pools, $pool, $fs, $top) {
       if ($base !== null) $it['snaps'][$base]['base'][] = $q;
     }
     unset($it);
+  }
+  // Bases on paired servers: never pruned here either, or the next send
+  // there could not be incremental.
+  foreach (remote_bases() as $src => $there) {
+    if (strpos($src, "$pool/") !== 0) continue;
+    $rel = substr($src, strlen($pool) + 1);
+    foreach ((array)$there as $to => $n)
+      if (isset($items[$rel]['snaps'][$n])) { $items[$rel]['snaps'][$n]['base'][] = $to; $items[$rel]['snaps'][$n]['remote'][] = $to; }
   }
 }
 
@@ -627,7 +645,10 @@ function save_schedules($policies, $jobs, $repls) {
   foreach ((array)$repls as $r) {
     $r = repl_job((array)$r);
     $label = label($r['pool'], $r['rel']).' to '.$r['target'];
-    if ($r['rel'] === '' || !$good($r['pool'], $r['rel']) || !$good($r['target'], '') || $r['target'] === $r['pool']) throw new RuntimeException("Bad replication: $label");
+    // A target is another pool here, or remote:<server>:<its pool>.
+    $remote = remote_target($r['target']);
+    $tgood = $remote ? remote_name_ok($remote[0]) && $good($remote[1], '') : $good($r['target'], '') && $r['target'] !== $r['pool'];
+    if ($r['rel'] === '' || !$good($r['pool'], $r['rel']) || !$tgood) throw new RuntimeException("Bad replication: $label");
     if (isset($seen[$label])) throw new RuntimeException("$label is there twice");
     if ($r['dst'] !== 'mirror' && !isset($pol[$r['dst']])) throw new RuntimeException("$label keeps policy {$r['dst']} on the target, which does not exist");
     $seen[$label] = 1;

@@ -329,7 +329,7 @@ function render(){
     if (prev && data.destructive) acts.push('<a data-a="revert" class="sb-danger" title="Revert '+esc(it.prev)+' to this"><i class="fa fa-exchange"></i></a>');
     if (!it.store && !ghost && !prev) acts.push('<a data-a="snapshot" title="Snapshot"><i class="fa fa-camera"></i></a>');
     if (root && data.quota == 'off') acts.push('<a data-a="quota" title="Turn on btrfs quotas to see sizes"><i class="fa fa-pie-chart"></i></a>');
-    if (!root && !it.store && !ghost && !prev && data.targets.length) acts.push('<a data-a="replicate" title="Replicate"><i class="fa fa-clone"></i></a>');
+    if (!root && !it.store && !ghost && !prev && (data.targets.length || Object.keys(data.remotes || {}).length)) acts.push('<a data-a="replicate" title="Replicate"><i class="fa fa-clone"></i></a>');
     if (!root && !it.store && !ghost && !prev) acts.push('<a data-a="rename" title="Rename"><i class="fa fa-pencil"></i></a>');
     // Delete only in Destructive mode, last so nothing else moves.
     // Grayed while snapshots or others are inside it.
@@ -505,15 +505,21 @@ $body.on('click', 'a[data-a]', function(){
     snapFocus();
     break;
   case 'replicate':
-    var sel = '<select id="sb-target">' + data.targets.map(function(t){ return '<option value="'+esc(t)+'">/mnt/'+esc(t)+'/</option>'; }).join('') + '</select>';
+    // Pools of the same kind here, then paired servers (Remote tab).
+    var opt = function(v, t){ return '<option value="'+esc(v)+'">'+esc(t)+'</option>'; };
+    var rem = data.remotes || {}, remk = Object.keys(rem);
+    var sel = '<select id="sb-target">' + data.targets.map(function(t){ return opt(t, '/mnt/'+t+'/'); }).join('') +
+      (remk.length ? '<optgroup label="Paired servers">'+remk.map(function(t){ return opt(t, rem[t]); }).join('')+'</optgroup>' : '') + '</select>';
     // Three lines: what it does, where it goes, then the follow-ups.
-    var where = data.fs == 'zfs' ? '<b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : '<b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'</b>';
-    swal({title:'Replicate '+esc(rel), text:'Takes a new snapshot and sends it to:<br>'+where+'<br>Future replications only send the incremental changes.<br><br>Target pool: '+sel,
+    var local = data.fs == 'zfs' ? '<b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : '<b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'</b>';
+    var remote = local + ' on that server';
+    swal({title:'Replicate '+esc(rel), text:'Takes a new snapshot and sends it to:<br><span id="sb-where">'+(data.targets.length ? local : remote)+'</span><br>Future replications only send the incremental changes.<br><br>Target: '+sel,
       type:'info', html:true, showCancelButton:true, confirmButtonText:'Replicate', closeOnConfirm:true}, function(ok){
       if (!ok) return;
-      var target = $('#sb-target').val();
-      post({cmd:'replicate', rel:rel, target:target}, function(r){ openPlugin(r.task, 'Replicate '+rel+' to '+target, '', 'sbReload'+idx); });
+      var target = $('#sb-target').val(), to = rem[target] || target;
+      post({cmd:'replicate', rel:rel, target:target}, function(r){ openPlugin(r.task, 'Replicate '+rel+' to '+to, '', 'sbReload'+idx); });
     });
+    $('#sb-target').on('change', function(){ $('#sb-where').html(this.value.indexOf('remote:') === 0 ? remote : local); });
     break;
   case 'restorevol':
     // Its snapshots here and the copies replicated to other pools.

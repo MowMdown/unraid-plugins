@@ -1,0 +1,210 @@
+Menu="SnapshotManager:3"
+Title="Remote"
+Tag="globe"
+Markdown="false"
+---
+<style>
+#sbm table.unraid{width:auto;min-width:0;margin:0 0 4px}
+#sbm table.unraid td{white-space:nowrap;vertical-align:middle;text-align:left}
+#sbm table.unraid>thead>tr>td,#sbm table.unraid>tbody>tr>td{padding-left:12px;padding-right:12px}
+#sbm table.unraid input[type=checkbox]{margin:0}
+#sbm table.unraid input[type=text]{margin:0;min-width:0}
+#sbm input.nm{width:10em}
+#sbm input.host{width:14em}
+#sbm input.port{width:5em}
+#sbm input.from{width:14em}
+#sbm label.pl{display:block;white-space:nowrap;margin:0}
+#sbm label.pl input{margin:0 4px 0 0}
+#sbm textarea.key{width:28em;height:3.2em;font-family:monospace;font-size:.9em;margin:0;resize:vertical}
+#sbm textarea.show{width:100%;max-width:720px;height:3.4em;font-family:monospace;font-size:.95em;margin:4px 0;resize:none}
+#sbm i.act{cursor:pointer;margin:0 6px;font-size:1.25em}
+#sbm i.act:hover{opacity:.7}
+#sbm .sbs-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 0;margin:10px 0 0}
+#sbm .sbs-row input[type=button]{margin:0 8px 0 0}
+#sbm .sbs-sec{margin:0 0 28px}
+#sbm .sbs-empty{opacity:.7;font-style:italic}
+#sbm .sb-warn{color:#e68a00}
+#sbm .ok{color:#3c3}
+#sbm select{width:auto;min-width:10em;margin:0 8px 0 0}
+#sbm .k{font-weight:bold;min-width:13em;display:inline-block}
+</style>
+<div id="sbm">
+<div class="title"><span class="left"><i class="fa fa-key title"></i>This server</span></div>
+<blockquote class="inline_help">
+<p>Replication to another Unraid server works in pairs: both run this plugin. The <b>SSH key</b> is how this server logs in to the servers it sends to: paste it under <b>Accept from</b> on each of them. Each key there is locked to one command: it can only receive copies onto the pools picked for it and send back the copies it sent. No shell, no terminal, no port forwarding, and optionally only from the hosts you list.</p>
+<p>The other server receives each snapshot natively, as a replication between two of its own pools would: btrfs into <b>/mnt/&lt;pool&gt;/.snapshots/&lt;name&gt;</b>, zfs as <b>&lt;pool&gt;/&lt;name&gt;</b> (read-only). They show in its Snapshot Browser like any received copy, to browse and restore from there too. An encrypted zfs dataset is sent raw: it stays encrypted there.</p>
+</blockquote>
+<div class="sbs-sec">
+<span class="k">SSH key (paste it on the other server)</span><span id="sbm-host" class="sbs-empty"></span><br>
+<textarea class="show" id="sbm-key" readonly></textarea>
+<div class="sbs-row"><input type="button" id="sbm-copy" value="Copy key"></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-upload title"></i>Send to</span></div>
+<blockquote class="inline_help">
+<p>Servers this one replicates to. <b>Name</b> is yours to pick; <b>Host</b> is its name or IP address. We log in as root with the SSH key above. The first login remembers the server's host key; a different one later is refused.</p>
+<p><i class="fa fa-plug"></i> checks that the server answers and accepts this server's key, and fetches the pools it offers this server (<b>Receives on</b>). Each of those shows as a target in <b>Replicate</b>, under <b>Paired servers</b>, for sources of the same kind: btrfs to a btrfs pool, zfs to a zfs pool.</p>
+</blockquote>
+<div class="sbs-sec">
+<table class="unraid" id="sbm-send"><thead><tr><td>Name</td><td>Host</td><td>SSH port</td><td>Receives on</td><td>Actions</td></tr></thead><tbody></tbody></table>
+<div class="sbs-row"><input type="button" id="sbm-addsend" value="Add server"></div>
+<div class="sbs-row"><input type="button" class="sbm-save" data-sec="send" value="Apply" disabled><input type="button" class="sbm-undo" data-sec="send" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-download title"></i>Accept from</span></div>
+<blockquote class="inline_help">
+<p>Servers allowed to replicate to this one. Paste the <b>SSH key</b> from that server's Remote tab and tick the <b>pools or disks</b> it may send to. It picks one of them for each replication, of the same kind (btrfs or zfs) as what it sends. <b>Only from</b> limits the key to those hosts or IP addresses (comma separated; * and CIDR like 192.168.1.0/24 work); empty allows any. Untick <b>Enable</b> to stop taking copies without forgetting the server; its copies stay.</p>
+</blockquote>
+<div class="sbs-sec">
+<table class="unraid" id="sbm-acc"><thead><tr><td>Enable</td><td>Name</td><td>SSH key</td><td>Receive on</td><td>Only from</td><td></td></tr></thead><tbody></tbody></table>
+<div class="sbs-row"><input type="button" id="sbm-addacc" value="Add server"></div>
+<div class="sbs-row"><input type="button" class="sbm-save" data-sec="accept" value="Apply" disabled><input type="button" class="sbm-undo" data-sec="accept" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-archive title"></i>Copies on paired servers</span></div>
+<blockquote class="inline_help">
+<p>What a paired server received from this one, on each pool it offers. <b>Restore</b> fetches a snapshot back into a pool here of the same kind: btrfs into <b>/mnt/&lt;pool&gt;/.snapshots/&lt;name&gt;</b>, zfs as <b>&lt;pool&gt;/&lt;name&gt;</b> (read-only). Only the changes since the newest earlier snapshot the pool still has are sent. From there, the Snapshot Browser restores files or the whole thing.</p>
+</blockquote>
+<div class="sbs-sec">
+<div class="sbs-row"><select id="sbm-inv-server"></select><input type="button" id="sbm-inv" value="Show copies"></div>
+<div id="sbm-invout"></div>
+</div>
+</div>
+<script>
+$(function(){
+  var url = '/plugins/snapshot-browser/include/actions.php';
+  var esc = function(t){ return $('<div>').text(t == null ? '' : String(t)).html().replace(/"/g, '&quot;').replace(/'/g, '&#39;'); };
+  var oops = function(t){ setTimeout(function(){ swal({title:'Error', text:t, type:'error'}); }, 150); };
+  var post = function(args, done){
+    $.post(url, $.extend({csrf_token:csrf_token}, args), function(r){ if (r && r.error) oops(r.error); else done(r); }, 'json')
+      .fail(function(x){ oops('Request failed: '+x.status); });
+  };
+  var size = function(b){ var u = ['B','KB','MB','GB','TB','PB'], i = 0; while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; } return (i ? b.toFixed(1) : b)+' '+u[i]; };
+  var cur = {send:[], accept:[]}, saved = {}, pools = {};
+  // The pools a server offers this one, as its last test found them.
+  var offer = function(o){
+    var k = Object.keys(o || {});
+    return k.length ? k.map(function(p){ return esc(p)+' <span class="sbs-empty">('+esc(o[p])+')</span>'; }).join(', ') : '<span class="sbs-empty">test to find out</span>';
+  };
+  var dirty = function(){
+    ['send','accept'].forEach(function(k){ var c = JSON.stringify(cur[k]) != saved[k]; $('.sbm-save[data-sec='+k+'],.sbm-undo[data-sec='+k+']').prop('disabled', !c); });
+  };
+  var draw = function(){
+    var $s = $('#sbm-send tbody').empty();
+    if (!cur.send.length) $s.append('<tr><td colspan="5" class="sbs-empty">No servers yet.</td></tr>');
+    cur.send.forEach(function(d, i){
+      $s.append('<tr data-i="'+i+'"><td><input type="text" class="nm" data-k="name" value="'+esc(d.name)+'" placeholder="backup"></td>'+
+        '<td><input type="text" class="host" data-k="host" value="'+esc(d.host)+'" placeholder="tower2.local"></td>'+
+        '<td><input type="text" class="port" data-k="port" value="'+esc(d.port)+'"></td>'+
+        '<td class="offer">'+offer(d.pools)+'</td>'+
+        '<td><i class="fa fa-plug act test" title="Test the connection (Apply first)"></i><i class="fa fa-trash act del" data-sec="send" title="Remove (its copies stay on that server)"></i><span class="res"></span></td></tr>');
+    });
+    var $a = $('#sbm-acc tbody').empty();
+    if (!cur.accept.length) $a.append('<tr><td colspan="6" class="sbs-empty">No servers yet.</td></tr>');
+    cur.accept.forEach(function(a, i){
+      $a.append('<tr data-i="'+i+'"><td><input type="checkbox" class="on"'+(a.enabled ? ' checked' : '')+'></td>'+
+        '<td><input type="text" class="nm" data-k="name" value="'+esc(a.name)+'" placeholder="tower"></td>'+
+        '<td><textarea class="key" data-k="key" placeholder="ssh-ed25519 AAAA… snapshot-browser@tower">'+esc(a.key)+'</textarea></td>'+
+        '<td>'+Object.keys(pools).concat(a.pools.filter(function(p){ return !(p in pools); })).map(function(p){
+          return '<label class="pl"><input type="checkbox" class="pool" value="'+esc(p)+'"'+(a.pools.indexOf(p) >= 0 ? ' checked' : '')+'>'+esc(p)+' <span class="sbs-empty">('+esc(pools[p] || 'not mounted')+')</span></label>';
+        }).join('')+'</td>'+
+        '<td><input type="text" class="from" data-k="from" value="'+esc(a.from)+'" placeholder="any host"></td>'+
+        '<td><i class="fa fa-trash act del" data-sec="accept" title="Remove (its copies stay here)"></i></td></tr>');
+    });
+    var $v = $('#sbm-inv-server'), was = $v.val();
+    $v.empty();
+    JSON.parse(saved.send || '[]').forEach(function(d){ $v.append('<option>'+esc(d.name)+'</option>'); });
+    if (was) $v.val(was);
+    $('#sbm-inv').prop('disabled', !$v.children().length);
+    dirty();
+  };
+  var load = function(){
+    post({cmd:'remotes'}, function(r){
+      $('#sbm-key').val(r.key); pools = r.pools || {};
+      $('#sbm-host').text(r.host ? ' ('+r.host+')' : '');
+      ['send','accept'].forEach(function(k){ cur[k] = r[k]; saved[k] = JSON.stringify(r[k]); });
+      draw();
+    });
+  };
+  $('#sbm').on('input change', 'tbody input[data-k],tbody textarea[data-k],tbody select[data-k]', function(){
+    var sec = $(this).closest('table').is('#sbm-send') ? 'send' : 'accept', i = $(this).closest('tr').data('i'), k = $(this).data('k');
+    cur[sec][i][k] = k == 'port' ? (parseInt(this.value, 10) || this.value) : this.value;
+    dirty();
+  });
+  $('#sbm').on('change', '#sbm-acc .pool', function(){
+    var i = $(this).closest('tr').data('i');
+    cur.accept[i].pools = $(this).closest('td').find('.pool:checked').map(function(){ return this.value; }).get();
+    dirty();
+  });
+  $('#sbm').on('change', '#sbm-acc .on', function(){ cur.accept[$(this).closest('tr').data('i')].enabled = this.checked; dirty(); });
+  $('#sbm').on('click', '.del', function(){ cur[$(this).data('sec')].splice($(this).closest('tr').data('i'), 1); draw(); });
+  $('#sbm-addsend').click(function(){ cur.send.push({name:'', host:'', port:22}); draw(); $('#sbm-send tbody tr:last .nm').focus(); });
+  $('#sbm-addacc').click(function(){ cur.accept.push({name:'', key:'', pools:[], from:'', enabled:true}); draw(); $('#sbm-acc tbody tr:last .nm').focus(); });
+  // Apply saves one section; the other goes as it is saved.
+  $('.sbm-save').click(function(){
+    var sec = $(this).data('sec'), o = {send:saved.send, accept:saved.accept};
+    o[sec] = JSON.stringify(cur[sec]);
+    post({cmd:'saveremotes', send:o.send, accept:o.accept}, function(r){
+      cur[sec] = r[sec]; saved.send = JSON.stringify(r.send); saved.accept = JSON.stringify(r.accept);
+      draw();
+      // New or changed servers to send to: find out what they offer.
+      if (sec == 'send') $('#sbm-send .test').each(function(i){ if (!Object.keys(cur.send[i].pools || {}).length) $(this).click(); });
+    });
+  });
+  $('.sbm-undo').click(function(){ var sec = $(this).data('sec'); cur[sec] = JSON.parse(saved[sec]); draw(); });
+  $('#sbm').on('click', '.test', function(){
+    var i = $(this).closest('tr').data('i'), d = cur.send[i], $res = $(this).siblings('.res');
+    if (JSON.stringify(cur.send) != saved.send) { oops('Apply the changes first'); return; }
+    $res.html(' <i class="fa fa-spinner fa-spin"></i>');
+    $.post(url, {csrf_token:csrf_token, cmd:'testremote', server:d.name}, function(r){
+      if (r.error) $res.html(' <span class="sb-warn" title="'+esc(r.error)+'"><i class="fa fa-times"></i> '+esc(r.error.length > 80 ? r.error.slice(0, 80)+'…' : r.error)+'</span>');
+      else {
+        var n = Object.keys(r.info.pools || {}).length;
+        $res.html(' <span class="ok"><i class="fa fa-check"></i> '+esc(r.info.host)+' accepts us as <b>'+esc(r.info.you)+'</b></span>'+(n ? '' : ' <span class="sb-warn">but offers no mounted pool</span>'));
+        r.send.forEach(function(x, j){ if (x.name == d.name) { cur.send[j].pools = x.pools; } });
+        saved.send = JSON.stringify(r.send);
+        $res.closest('tr').find('.offer').html(offer(d.pools));
+        dirty();
+      }
+    }, 'json').fail(function(x){ $res.html(' <span class="sb-warn"><i class="fa fa-times"></i> Request failed: '+esc(x.status)+'</span>'); });
+  });
+  $('#sbm-copy').click(function(){
+    var t = $('#sbm-key')[0]; t.select();
+    if (navigator.clipboard) navigator.clipboard.writeText(t.value); else document.execCommand('copy');
+    $(this).val('Copied');
+    var b = this; setTimeout(function(){ $(b).val('Copy key'); }, 1500);
+  });
+  // Copies on a paired server: one row per source, newest copy first in its picker.
+  var invServer = '';
+  $('#sbm-inv').click(function(){
+    invServer = $('#sbm-inv-server').val();
+    $('#sbm-invout').html('<i class="fa fa-spinner fa-spin"></i>');
+    $.post(url, {csrf_token:csrf_token, cmd:'remoteinv', server:invServer}, function(r){
+      if (r.error) { $('#sbm-invout').html('<span class="sb-warn">'+esc(r.error)+'</span>'); return; }
+      var there = Object.keys(r.there);
+      if (!there.length) { $('#sbm-invout').html('<span class="sbs-empty">'+esc(invServer)+' holds no copies from this server yet.</span>'); return; }
+      var h = '<table class="unraid"><thead><tr><td>Source</td><td>On '+esc(invServer)+'</td><td>Snapshot</td><td>Restore to</td><td></td></tr></thead><tbody>';
+      there.forEach(function(rp){
+        var t = r.there[rp], pools = r.pools[t.fs] || [];
+        Object.keys(t.copies).forEach(function(n){
+          var c = t.copies[n], snaps = c.snaps.slice().reverse(), src = c.from.split('/')[0];
+          h += '<tr data-n="'+esc(n)+'" data-rp="'+esc(rp)+'"><td>'+esc(c.from)+'</td>'+
+            '<td>'+esc(t.fs == 'zfs' ? rp+'/'+n : '/mnt/'+rp+'/.snapshots/'+n)+' <span class="sbs-empty">('+snaps.length+')</span></td>'+
+            '<td><select class="snap">'+snaps.map(function(x){ return '<option value="'+esc(x)+'">'+esc(x)+'</option>'; }).join('')+'</select></td>'+
+            '<td>'+(pools.length ? '<select class="to">'+pools.map(function(p){ return '<option'+(p == src ? ' selected' : '')+'>'+esc(p)+'</option>'; }).join('')+'</select>' : '<span class="sbs-empty">no '+esc(t.fs)+' pool here</span>')+'</td>'+
+            '<td>'+(pools.length ? '<i class="fa fa-undo act restore" title="Fetch this snapshot into the pool"></i>' : '')+'</td></tr>';
+        });
+      });
+      $('#sbm-invout').html(h+'</tbody></table>');
+    }, 'json').fail(function(x){ $('#sbm-invout').html('<span class="sb-warn">Request failed: '+esc(x.status)+'</span>'); });
+  });
+  $('#sbm').on('click', '.restore', function(){
+    var tr = $(this).closest('tr'), n = tr.data('n'), rp = tr.data('rp'), snap = tr.find('.snap').val(), to = tr.find('.to').val();
+    swal({title:'Restore from '+esc(invServer)+'?', html:true, type:'info', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:true,
+      text:'Fetches <b>'+esc(n)+'@'+esc(snap)+'</b> into <b>'+esc(to)+'</b>.'}, function(ok){
+      if (ok) post({cmd:'restoreremote', server:invServer, rpool:rp, name:n, snap:snap, target:to}, function(r){ openPlugin(r.task, 'Restore '+n+'@'+snap+' from '+invServer, '', ''); });
+    });
+  });
+  load();
+});
+</script>

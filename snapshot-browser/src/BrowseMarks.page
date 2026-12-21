@@ -374,7 +374,7 @@ $(function(){
           if (k == 'dataset' || k == 'subvolume') add('View snapshots', 'fa-camera', snapshots);
           if ((k == 'dataset' || k == 'subvolume') && r.rels && p in r.rels) {
             add('Take snapshot', 'fa-camera', takeSnapshot);
-            if (r.targets && r.targets.length) add('Replicate', 'fa-clone', replicate);
+            if ((r.targets && r.targets.length) || Object.keys(r.remotes || {}).length) add('Replicate', 'fa-clone', replicate);
             // Destructive mode: back to an older snapshot, or forward to one
             // newer than the snapshot it was made from (btrfs).
             var sl = r.destructive && r.snaps[p] ? r.snaps[p] : [], ai = sl.map(function(x){ return x.name; }).indexOf((r.at || {})[p]);
@@ -484,19 +484,23 @@ $(function(){
         setTimeout(function(){ $('#sb-name').focus(); }, 50);
       }, 100);
     };
-    // Replicate to another pool of the same kind, as an Unraid task.
+    // Replicate to another pool of the same kind or a paired server, as an Unraid task.
     var replicate = function(p){
-      var rel = r.rels[p];
-      var pick = '<select id="sb-target"'+selStyle+'>' + r.targets.map(function(t){ return '<option value="'+esc(t)+'">/mnt/'+esc(t)+'/</option>'; }).join('') + '</select>';
+      var rel = r.rels[p], rem = r.remotes || {}, remk = Object.keys(rem);
+      var opt = function(v, t){ return '<option value="'+esc(v)+'">'+esc(t)+'</option>'; };
+      var pick = '<select id="sb-target"'+selStyle+'>' + r.targets.map(function(t){ return opt(t, '/mnt/'+t+'/'); }).join('') +
+        (remk.length ? '<optgroup label="Paired servers">'+remk.map(function(t){ return opt(t, rem[t]); }).join('')+'</optgroup>' : '') + '</select>';
       // Three lines: what it does, where it goes, then the follow-ups.
-      var where = r.fs == 'zfs' ? '<b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : '<b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'</b>';
+      var local = r.fs == 'zfs' ? '<b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : '<b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'</b>';
+      var remote = local + ' on that server';
       setTimeout(function(){
         swal({title:'Replicate '+esc(rel), type:'info', html:true, showCancelButton:true, confirmButtonText:'Replicate', closeOnConfirm:true,
-          text:'Takes a new snapshot and sends it to:<br>'+where+'<br>Future replications only send the incremental changes.<br><br>Target pool: '+pick}, function(ok){
+          text:'Takes a new snapshot and sends it to:<br><span id="sb-where">'+(r.targets.length ? local : remote)+'</span><br>Future replications only send the incremental changes.<br><br>Target: '+pick}, function(ok){
           if (!ok) return;
-          var target = $('#sb-target').val();
-          post({cmd:'replicate', rel:rel, target:target}, function(res){ sbTask(res.task, 'Replicate '+rel+' to '+target, 'sbReloadPage'); });
+          var target = $('#sb-target').val(), to = rem[target] || target;
+          post({cmd:'replicate', rel:rel, target:target}, function(res){ sbTask(res.task, 'Replicate '+rel+' to '+to, 'sbReloadPage'); });
         });
+        $('#sb-target').on('change', function(){ $('#sb-where').html(this.value.indexOf('remote:') === 0 ? remote : local); });
       }, 100);
     };
     // Snapshots of a dataset/subvolume, newest first, each opening in the file browser.

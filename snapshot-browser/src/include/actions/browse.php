@@ -166,6 +166,7 @@ if ($cmd == 'marks') {
   $rels = [];
   foreach ($items as $rel => $it) if ($it['mnt'] && empty($it['recv']) && empty($it['store']) && $rel !== '.snapshots') $rels[$it['mnt']] = $rel;
   $targets = array_keys(array_filter($pools, fn($p, $n) => $p['fs'] == $fs && $n != $pool, ARRAY_FILTER_USE_BOTH));
+  require_once dirname(__DIR__).'/remote.php';
   // Destructive mode adds Roll back / Fast forward to the Action menu; at
   // is the snapshot a btrfs subvolume was made from (newer = fast forward).
   $at = [];
@@ -173,5 +174,5 @@ if ($cmd == 'marks') {
   // zfs rollbacks' _prev datasets, by the live dataset they revert.
   $prevs = [];
   foreach ($items as $k => $it) if (isset($it['prev']) && !empty($items[$it['prev']]['mnt'])) $prevs[$items[$it['prev']]['mnt']][] = (string)$k;
-  reply(['destructive' => settings()['destructive'], 'at' => (object)$at, 'prevs' => (object)$prevs, 'pool' => $pool, 'pools' => array_keys($pools), 'fs' => $fs, 'rels' => (object)$rels, 'targets' => $targets, 'received' => (object)$recv, 'marks' => (object)($marks + $kinds), 'snapped' => $snapped, 'snaps' => (object)$snaps, 'away' => (object)$away, 'ro' => $ro]);
+  reply(['destructive' => settings()['destructive'], 'at' => (object)$at, 'prevs' => (object)$prevs, 'pool' => $pool, 'pools' => array_keys($pools), 'fs' => $fs, 'rels' => (object)$rels, 'targets' => $targets, 'remotes' => (object)remote_targets($fs), 'received' => (object)$recv, 'marks' => (object)($marks + $kinds), 'snapped' => $snapped, 'snaps' => (object)$snaps, 'away' => (object)$away, 'ro' => $ro]);
 }

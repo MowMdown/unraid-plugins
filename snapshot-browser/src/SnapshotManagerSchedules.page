@@ -47,6 +47,7 @@ Markdown="false"
 <div class="title"><span class="left"><i class="fa fa-exchange title"></i>Scheduled replication</span></div>
 <blockquote class="inline_help">
 <p>Each row sends a subvolume or dataset to the same name on another pool or drive of the same kind (btrfs to btrfs, zfs to zfs), on its own schedule: <b>every 15 minutes</b>, <b>hourly</b>, <b>daily</b> or <b>weekly</b> (from Monday). The same 15-minute check starts a replication once its period has begun and nothing was sent in it yet. It sends the source's new autosnap_ snapshots, oldest first, each as the changes since the one before; on the target each keeps its name, as btrfs and zfs receive it. With no new autosnap it first takes one, marked with the replication's period. Manual snapshots are not sent: the next autosnap carries their changes. A replication still running when the next check comes is left to finish; it is never started twice. With <b>Recursive</b>, every child is sent too, each on its own (not received copies or anything under Exclusions).</p>
+<p>A target can also be a pool on a paired server (<b>server/pool</b>, set up on the Remote tab). It is pruned the same way, through the locked-down SSH command, which deletes only copies this server sent there and never the newest one. Quiet then only looks at this server's disks.</p>
 <p>The source's snapshot schedule decides what the source keeps. Without one (a <i class="fa fa-exclamation-triangle"></i> by the source), the source keeps only the newest autosnap the target also has, so a mirrored target keeps just that one too.</p>
 <p><b>Prune policy</b> is what the target keeps. <b>Mirror source</b> keeps the copies of the autosnaps the source still has, so the target matches it. A retention policy keeps its own counts per period (e.g. 30 dailies, 12 monthlies), so the target can hold more history than the source.</p>
 <p>The newest snapshot both ends share (the replication base) is never deleted on either end, so the next send can always be incremental. A target that is not mounted (an unplugged Unassigned Devices drive) is skipped and shown under Last run. Stopping the array stops a running replication within seconds and removes its unfinished copy.</p>
@@ -149,7 +150,13 @@ $(function(){
     dirty();
   };
   // Pools of the same kind as $id, for a replication target.
-  var targetsOf = function(id){ return Object.keys(data.pools).filter(function(q){ return q != id && data.pools[q].fs == (data.pools[id] || {}).fs; }); };
+  // Then the paired servers' pools of that kind (remote:<server>:<pool>).
+  var targetsOf = function(id){
+    var fs = (data.pools[id] || {}).fs;
+    return Object.keys(data.pools).filter(function(q){ return q != id && data.pools[q].fs == fs; }).concat(Object.keys((data.remotes || {})[fs] || {}));
+  };
+  // How a target shows: a pool, or <server>/<pool>.
+  var tname = function(q){ var m = /^remote:([^:]+):(.+)$/.exec(q); return m ? m[1]+'/'+m[2] : q; };
   var ago = function(t){
     var d = new Date(t * 1000), now = new Date();
     var hm = ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
@@ -172,7 +179,7 @@ $(function(){
       if (tg.indexOf(r.target) < 0) tg.unshift(r.target);
       $b.append('<tr data-i="'+i+'"><td><input type="checkbox" class="ron"'+(r.enabled ? ' checked' : '')+'></td>'+
         '<td>'+esc(label(r))+(covered(r) ? '' : ' <i class="fa fa-exclamation-triangle sb-warn" style="margin:0" title="No snapshot schedule covers '+esc(label(r))+': the source keeps only the newest autosnap the target has"></i>')+'</td><td><i class="fa fa-long-arrow-right"></i></td>'+
-        '<td><select class="rtarget pol">'+tg.map(function(q){ return '<option'+(q == r.target ? ' selected' : '')+'>'+esc(q)+'</option>'; }).join('')+'</select></td>'+
+        '<td><select class="rtarget pol">'+tg.map(function(q){ return '<option value="'+esc(q)+'"'+(q == r.target ? ' selected' : '')+'>'+esc(tname(q))+'</option>'; }).join('')+'</select></td>'+
         '<td><input type="checkbox" class="rrec"'+(r.recursive ? ' checked' : '')+' title="Also every child under it, each sent on its own, except received copies and anything under Exclusions"></td>'+
         '<td><input type="checkbox" class="rquiet"'+(r.quiet ? ' checked' : '')+' title="Skip while the source or target disks sleep"></td>'+
         '<td><select class="revery pol">'+Object.keys(EVERY).map(function(e){ return '<option value="'+e+'"'+(e == r.every ? ' selected' : '')+'>'+EVERY[e]+'</option>'; }).join('')+'</select></td>'+
@@ -188,7 +195,7 @@ $(function(){
     var id = $('#sbr-pool').val(), $r = $('#sbr-rel').empty(), $t = $('#sbr-target').empty();
     if (!id) return;
     data.pools[id].rels.forEach(function(r){ if (r !== '') $r.append('<option value="'+esc(r)+'">'+esc(r)+'</option>'); });
-    targetsOf(id).forEach(function(q){ $t.append('<option value="'+esc(q)+'">'+esc(q)+'</option>'); });
+    targetsOf(id).forEach(function(q){ $t.append('<option value="'+esc(q)+'">'+esc(tname(q))+'</option>'); });
     $('#sbr-add').prop('disabled', !$r.children().length || !$t.children().length);
   };
   var rels = function(){
@@ -250,7 +257,7 @@ $(function(){
   $('#sbr-pool').change(rrels);
   $('#sbr-add').click(function(){
     var r = {pool:$('#sbr-pool').val(), rel:$('#sbr-rel').val(), target:$('#sbr-target').val(), enabled:true, recursive:false, quiet:false, every:'daily', dst:'mirror'};
-    if (repls.some(function(x){ return rkey(x) == rkey(r); })) { swal({title:'Already there', text:label(r)+' to '+r.target+' is already scheduled.', type:'info'}); return; }
+    if (repls.some(function(x){ return rkey(x) == rkey(r); })) { swal({title:'Already there', text:label(r)+' to '+tname(r.target)+' is already scheduled.', type:'info'}); return; }
     repls.push(r);
     draw();
   });
@@ -268,7 +275,7 @@ $(function(){
   $('#sbs-repls').on('click', '.rrun', function(){
     if ($(this).attr('data-dirty')) { swal({title:'Apply first', text:'Run now and Preview use the saved schedules.', type:'info'}); return; }
     var r = repls[+$(this).closest('tr[data-i]').attr('data-i')], dry = !!$(this).attr('data-dry');
-    var name = label(r)+' to '+r.target;
+    var name = label(r)+' to '+tname(r.target);
     var go = function(){
       post({cmd:'runrepl', job:rkey(r), dry:dry ? 1 : ''}, function(x){
         setTimeout(function(){
@@ -280,7 +287,7 @@ $(function(){
     };
     if (dry) go();
     else swal({title:'Replicate '+name+' now?', type:'info', html:true, showCancelButton:true, confirmButtonText:'Run', closeOnConfirm:true,
-      text:'Sends the new autosnaps (taking one if there is none), then prunes '+esc(r.target)+' to '+(r.dst == 'mirror' ? 'mirror '+esc(r.pool) : 'policy '+esc(r.dst))+' (never the replication base).'},
+      text:'Sends the new autosnaps (taking one if there is none), then prunes '+esc(tname(r.target))+' to '+(r.dst == 'mirror' ? 'mirror '+esc(r.pool) : 'policy '+esc(r.dst))+' (never the replication base).'},
       function(ok){ if (ok) go(); });
   });
   $('#sbs-add').click(function(){
@@ -386,7 +393,7 @@ $(function(){
       if (rmiss.length) { swal({title:'Apply policies first', text:'Policy '+rmiss[0].dst+' is not saved yet: apply Retention policies first.', type:'info'}); return; }
       title = 'Apply scheduled replication?';
       text = (repls.length ? repls.map(function(r){
-        return '<b>'+esc(label(r))+'</b> → <b>'+esc(r.target)+'</b>'+(r.recursive ? ' (recursive)' : '')+': '+(r.enabled ? '' : 'off, ')+(r.quiet ? 'quiet, ' : '')+EVERY[r.every]+', target '+(r.dst == 'mirror' ? 'mirrors source' : 'policy '+esc(r.dst));
+        return '<b>'+esc(label(r))+'</b> → <b>'+esc(tname(r.target))+'</b>'+(r.recursive ? ' (recursive)' : '')+': '+(r.enabled ? '' : 'off, ')+(r.quiet ? 'quiet, ' : '')+EVERY[r.every]+', target '+(r.dst == 'mirror' ? 'mirrors source' : 'policy '+esc(r.dst));
       }).join('<br>') : 'none')+'<br><br>The next check (every 15 minutes) sends what is due, then prunes, never a replication base.';
     }
     swal({title:title, type:'info', html:true, showCancelButton:true, confirmButtonText:'Apply', closeOnConfirm:true, text:text}, function(ok){
