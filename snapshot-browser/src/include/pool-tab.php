@@ -230,19 +230,32 @@ function lock(it){ return it.ro ? ' <i class="fa fa-lock" title="Read-only" styl
 function browse(path){ return path ? '<a href="/Main/Browse?dir='+encodeURIComponent(path)+'" title="Browse"><i class="fa fa-folder-open-o"></i></a>' : ''; }
 function vol(r){ var it = data.items[r]; return !it.store && !it.recv; }
 // A replicated snapshot shows where it went (-> backup/appdata) or, on
-// the pool that received it, where it came from (<- cache/appdata).
+// the pool that received it, where it came from (<- cache/appdata). A
+// paired server shows by name only (<- tower on what it sent, -> tower on
+// the newest snapshot sent there, its replication base), the full
+// tower:pool/path in the tooltip.
 // The replication base, the newest one shared with a pool, gets a badge.
+function remoteFrom(rel){ var f = (data.items[rel] || {}).from || ''; return f.indexOf(':') > 0 ? f : ''; }
+// remoteDir: '<- tower' or '-> tower, nas' with the full places as its tooltip.
+function remoteDir(arrow, servers, title){ return '<span class="sb-dir" title="'+esc(title)+'">'+esc(arrow+' '+servers.join(', '))+'</span>'; }
 function badge(sn, rel){
-  var out = '';
-  if (sn.peers || sn.recv) {
-    var to = (sn.peers || []).map(function(q){ return q + '/' + rel; });
-    var txt = sn.recv ? '\u2190 ' + (to.join(', ') || 'another pool') : '\u2192 ' + to.join(', ');
-    out += '<span class="sb-dir" title="'+(sn.recv ? 'Received from another pool' : 'Replicated to another pool')+'">'+esc(txt)+'</span>';
+  var to = (sn.peers || []).map(function(q){ return q + '/' + rel; }), out = [];
+  if (sn.recv) {
+    var rf = remoteFrom(rel);
+    if (rf) out.push(remoteDir('\u2190', [rf.split(':')[0]], 'Received from '+rf));
+    else out.push('<span class="sb-dir" title="Received from another pool">'+esc('\u2190 ' + (to.join(', ') || 'another pool'))+'</span>');
+  } else if (to.length) out.push('<span class="sb-dir" title="Replicated to another pool">'+esc('\u2192 ' + to.join(', '))+'</span>');
+  if (sn.remote) {
+    var places = sn.remote.map(function(t){ return t.replace('/', ':') + '/' + rel; });
+    out.push(remoteDir('\u2192', sn.remote.map(function(t){ return t.split('/')[0]; }), 'The newest snapshot sent to '+places.join(', ')));
   }
-  return out;
+  return out.join(' ');
 }
-// Where a received item came from: the pools sharing its snapshots.
+// Where a received item came from: the paired server and its pool, or the
+// pools sharing its snapshots.
 function received(rel){
+  var rf = remoteFrom(rel);
+  if (rf) return rf;
   var p = {};
   Object.keys(data.items[rel].snaps).forEach(function(s){ (data.items[rel].snaps[s].peers || []).forEach(function(q){ p[q] = 1; }); });
   return Object.keys(p).map(function(q){ return q + '/' + rel; }).join(', ');
@@ -329,7 +342,7 @@ function render(){
     if (prev && data.destructive) acts.push('<a data-a="revert" class="sb-danger" title="Revert '+esc(it.prev)+' to this"><i class="fa fa-exchange"></i></a>');
     if (!it.store && !ghost && !prev) acts.push('<a data-a="snapshot" title="Snapshot"><i class="fa fa-camera"></i></a>');
     if (root && data.quota == 'off') acts.push('<a data-a="quota" title="Turn on btrfs quotas to see sizes"><i class="fa fa-pie-chart"></i></a>');
-    if (!root && !it.store && !ghost && !prev && data.targets.length) acts.push('<a data-a="replicate" title="Replicate"><i class="fa fa-clone"></i></a>');
+    if (!root && !it.store && !ghost && !prev && (data.targets.length || Object.keys(data.remotes || {}).length)) acts.push('<a data-a="replicate" title="Replicate"><i class="fa fa-clone"></i></a>');
     if (!root && !it.store && !ghost && !prev) acts.push('<a data-a="rename" title="Rename"><i class="fa fa-pencil"></i></a>');
     // Delete only in Destructive mode, last so nothing else moves.
     // Grayed while snapshots or others are inside it.
@@ -340,7 +353,7 @@ function render(){
     var icon = '<i class="fa fa-database" style="color:#486dba"></i> ';
     var from = ghost ? received(rel) : '';
     var check = it.store ? '<td class="sb-cb"></td>' : ghost ? cb('sb-grp', rel, allSel(rel), 'Select all its snapshots') : cb('sb-vol', rel, vsel[rel]);
-    rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(root ? note() : '')+'</td><td class="sb-repl">'+(from ? '<span class="sb-dir">\u2190 '+esc(from)+'</span>' : '')+'</td><td></td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : prev ? '<span title="'+esc(it.prev)+' before a rollback">Previous</span>' : sub)+
+    rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(root ? note() : '')+'</td><td class="sb-repl">'+(!from ? '' : remoteFrom(rel) ? remoteDir('\u2190', [from.split(':')[0]], 'Received from '+from) : '<span class="sb-dir">\u2190 '+esc(from)+'</span>')+'</td><td></td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : prev ? '<span title="'+esc(it.prev)+' before a rollback">Previous</span>' : sub)+
       '</td><td>'+used(it.used)+'</td><td>'+(root ? total() : snaps.length)+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){
@@ -505,15 +518,21 @@ $body.on('click', 'a[data-a]', function(){
     snapFocus();
     break;
   case 'replicate':
-    var sel = '<select id="sb-target">' + data.targets.map(function(t){ return '<option value="'+esc(t)+'">/mnt/'+esc(t)+'/</option>'; }).join('') + '</select>';
+    // Pools of the same kind here, then paired servers (Remote tab).
+    var opt = function(v, t){ return '<option value="'+esc(v)+'">'+esc(t)+'</option>'; };
+    var rem = data.remotes || {}, remk = Object.keys(rem);
+    var sel = '<select id="sb-target">' + data.targets.map(function(t){ return opt(t, '/mnt/'+t+'/'); }).join('') +
+      (remk.length ? '<optgroup label="Paired servers">'+remk.map(function(t){ return opt(t, rem[t]); }).join('')+'</optgroup>' : '') + '</select>';
     // Three lines: what it does, where it goes, then the follow-ups.
-    var where = data.fs == 'zfs' ? '<b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : '<b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'</b>';
-    swal({title:'Replicate '+esc(rel), text:'Takes a new snapshot and sends it to:<br>'+where+'<br>Future replications only send the incremental changes.<br><br>Target pool: '+sel,
+    var local = data.fs == 'zfs' ? '<b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : '<b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'</b>';
+    var remote = local + ' on that server';
+    swal({title:'Replicate '+esc(rel), text:'Takes a new snapshot and sends it to:<br><span id="sb-where">'+(data.targets.length ? local : remote)+'</span><br>Future replications only send the incremental changes.<br><br>Target: '+sel,
       type:'info', html:true, showCancelButton:true, confirmButtonText:'Replicate', closeOnConfirm:true}, function(ok){
       if (!ok) return;
-      var target = $('#sb-target').val();
-      post({cmd:'replicate', rel:rel, target:target}, function(r){ openPlugin(r.task, 'Replicate '+rel+' to '+target, '', 'sbReload'+idx); });
+      var target = $('#sb-target').val(), to = rem[target] || target;
+      post({cmd:'replicate', rel:rel, target:target}, function(r){ openPlugin(r.task, 'Replicate '+rel+' to '+to, '', 'sbReload'+idx); });
     });
+    $('#sb-target').on('change', function(){ $('#sb-where').html(this.value.indexOf('remote:') === 0 ? remote : local); });
     break;
   case 'restorevol':
     // Its snapshots here and the copies replicated to other pools.

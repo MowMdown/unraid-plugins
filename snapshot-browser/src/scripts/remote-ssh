@@ -1,0 +1,25 @@
+#!/bin/bash
+# Sourced by replicate-remote and restore-remote: requests to a paired
+# server, as include/remote.php makes them. Needs $host and $port.
+# shellcheck disable=SC2154 # host and port: set by the script that sources this
+conf=/boot/config/plugins/snapshot-browser
+
+# Every argument URL-encoded: remote-serve splits the request on spaces.
+enc() { local s=$1 o="" c i; for ((i = 0; i < ${#s}; i++)); do c=${s:i:1}; case $c in [A-Za-z0-9._~/@:-]) o+=$c ;; *) printf -v c '%%%02X' "'$c"; o+=$c ;; esac; done; printf '%s' "$o"; }
+remote() {
+    local a=() x
+    for x in "$@"; do a+=("$(enc "$x")"); done
+    ssh -T -i "$conf/ssh/id_ed25519" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes -o LogLevel=ERROR \
+        -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$conf/ssh/known_hosts" \
+        -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 "root@$host" "${a[*]}"
+}
+# why <stderr file>: the reason the other end gave, or ssh's, readable.
+why() {
+    if grep -qE 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed' "$1"; then
+        echo "$host answers with a different SSH host key than when this server first logged in. If it was reinstalled, remove it under Remote > Paired servers, Apply, then add it again"
+    elif grep -qE 'Permission denied|publickey' "$1"; then
+        echo "$host does not accept this server's key: add it under Remote > Paired servers there and tick it under Accept from"
+    else
+        sed 's/^snapshot-browser: //' "$1" | head -3
+    fi
+}

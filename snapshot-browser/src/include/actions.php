@@ -27,6 +27,7 @@ if ($cmd == 'destructive') {
   reply(['ok' => true, 'destructive' => $set['destructive']]);
 }
 if (in_array($cmd, ['schedules', 'saveschedules', 'runschedule', 'runrepl'])) require __DIR__.'/actions/schedules.php';
+if (in_array($cmd, ['remotes', 'saveremotes', 'testremote', 'remoteinv', 'restoreremote'])) require __DIR__.'/actions/remote.php';
 // The file browser sends only a path; the pool tab sends its pool.
 $pool = $_POST['pool'] ?? pool_of($pools, $_POST['path'] ?? '');
 $kinds = $cmd == 'marks' ? child_kinds($_POST['path'] ?? '') : [];
@@ -65,7 +66,9 @@ if ($cmd == 'list') {
       $folders[$r][] = $e;
     }
   }
-  reply(['fs' => $fs, 'hidden' => $hid, 'folders' => (object)$folders, 'items' => $items, 'targets' => $targets, 'store' => $store, 'quota' => $quota, 'destructive' => $set['destructive']]);
+  // Paired servers to replicate to (Remote tab).
+  require_once __DIR__.'/remote.php';
+  reply(['fs' => $fs, 'hidden' => $hid, 'remotes' => (object)remote_targets($fs), 'folders' => (object)$folders, 'items' => $items, 'targets' => $targets, 'store' => $store, 'quota' => $quota, 'destructive' => $set['destructive']]);
 }
 
 $rel = $_POST['rel'] ?? '';

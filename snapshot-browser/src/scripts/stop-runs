@@ -1,10 +1,11 @@
 #!/bin/bash
-# stop-runs [seconds]: stops running autosnap and replicate runs so the
+# stop-runs [seconds]: stops autosnap and replicate runs, restores from
+# paired servers and receives for them, so the
 # pools can unmount. SIGTERM first: autosnap stops between steps and
 # replicate takes back its half-received copy. Whatever is still going
 # after the given seconds (default 20) is killed, so this never holds up
 # stopping the array for longer than that.
-pat='plugins/snapshot-browser/(include/\.\./)?scripts/(autosnap|autorepl|replicate)'
+pat='plugins/snapshot-browser/(include/\.\./)?scripts/(autosnap|autorepl|replicate|restore-remote|remote-serve)'
 mapfile -t pids < <(pgrep -f "$pat")
 [ ${#pids[@]} -gt 0 ] || exit 0
 # Everything under them too (btrfs send/receive, zfs send/recv).

@@ -72,6 +72,57 @@ Apply and Reset. Log (its own tab):
 Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
 `scripts/autorepl [--dry-run] [--job 'pool/name>target']`.
 
+### Remote tab: paired servers
+
+Replicate to another Unraid server you own that runs this plugin, over SSH.
+
+- **This server** shows its SSH public key (made on first use, kept in
+  `/boot/config/plugins/snapshot-browser/ssh/`). It ends in
+  `snapshot-browser@<hostname>`, the name other servers know it by.
+- **Paired servers**: paste each other server's key, with its host and SSH
+  port as this server reaches it (no host: only accepted from). A server is
+  named by its key (`snapshot-browser@PlexRAID` is PlexRAID); this server's
+  own key is refused. Removing a server, or changing its host or port,
+  forgets its SSH host key (for a reinstalled server).
+- **Send to**: tick the servers to replicate to. The plug icon tests the
+  login and fetches the pools that server offers (**Receives on**); each
+  shows in Replicate under **Paired servers** as `server/pool` for sources of
+  the same kind (btrfs to btrfs, zfs to zfs). Unticking one forgets the bases
+  kept for it.
+- **Accept from**: tick the servers allowed to send here, the pools or disks
+  each may send to and, optionally, the hosts it may connect from. Its key
+  goes into root's authorized_keys locked down: one forced command
+  (`scripts/remote-serve <name>`), `restrict` (no shell, pty or forwarding)
+  and `from=` when hosts are set. That command only receives onto the ticked
+  pools and sends back the copies that server sent.
+- Copies are received natively, under the sending server's name, apart from
+  the receiving server's own shares and snapshots: btrfs
+  `/mnt/<pool>/.snapshots/<server>/<rel>/<snapshot>`, zfs `<pool>/<server>/<rel>`
+  (read-only, unmounted; `<pool>/<server>` has canmount=off, so no share
+  appears), tagged with where they came from (`<server>:<pool>/<rel>`). The
+  receiving server's Snapshot Browser shows them like any received copy, as
+  `<server>/<rel>`, with `← server` in the Replication column; the sending
+  server shows `→ server` on the newest snapshot sent. The tooltip gives the
+  full `server:pool/rel`. The newest copy received from a server is its
+  replication base on both ends. Incremental after the first; encrypted zfs
+  datasets are sent raw. A copy counts only once the size and sha256 the receiver got
+  match what was sent; anything cut off is taken away. A copy only goes where
+  that same source's copies are, or where nothing is yet: never next to a
+  share of the receiving server's own (it would become that share's
+  snapshot) nor among copies of something else. One replication of a source
+  to a target runs at a time.
+- **Restore from paired servers**: **Restore Snapshot** next to a server
+  opens a popup with what it received from this one (source, date, snapshot,
+  the replication base marked) and the pool here to fetch it into, of the
+  same kind. Only the changes since the newest earlier snapshot both ends
+  still have are sent.
+- **Scheduled replication** (Schedules tab) can target `server/pool` too, with
+  the same Mirror source or retention policy pruning as a local target. The
+  copies there are pruned through the same forced command, which deletes only
+  copies that server sent and never its newest one. The source keeps the last
+  snapshot sent to each server (`remote-bases.json` on flash) as its base. The
+  receiving server's own schedules leave received copies alone.
+
 ## File browser
 
 - Datasets, subvolumes and snapshots get their own icons
