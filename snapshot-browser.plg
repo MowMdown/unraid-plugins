@@ -12,13 +12,13 @@
 
 <CHANGES>
 ###&version;
-- Remote tab: Restore from paired servers lists each server sent to, with a
-- The newest copy received from a paired server shows as the replication
-- Replication column: a paired server shows by name (&lt;- PlexRAID,
-- Remote tab: one Paired servers list (key, host, SSH port); Send to and
-- A paired server is named by its key (snapshot-browser@&lt;hostname&gt;); this
-- Copies from a paired server land under its name: btrfs
-- Replication column: &lt;- server:pool/rel on received copies, -&gt; server:pool/rel
+- Remote tab: Restore from paired servers lists each server sent to, with a Restore Snapshot popup (source, date, snapshot, pool to restore to); the replication base is marked
+- The newest copy received from a paired server shows as the replication base on the receiving server too
+- Replication column: a paired server shows by name (&lt;- PlexRAID, -&gt; ugreenRAID), the full server:pool/path in the tooltip
+- Remote tab: one Paired servers list (key, host, SSH port); Send to and Accept from pick from it, each section with its own Apply and Reset
+- A paired server is named by its key (snapshot-browser@&lt;hostname&gt;); this server's own key is refused
+- Copies from a paired server land under its name: btrfs .snapshots/&lt;server&gt;/&lt;rel&gt;, zfs &lt;pool&gt;/&lt;server&gt;/&lt;rel&gt; (parents unmounted)
+- Replication column: &lt;- server:pool/rel on received copies, -&gt; server:pool/rel on the newest snapshot sent to a paired server
 - snapshot-browser: replication to paired Unraid servers over SSH
 - Fresh install now adds the cron entries itself; update_cron skipped them
 
@@ -41,10 +41,10 @@
 
 ###2026.12.17d
 - snapshot-browser: clean-incomplete: plain if for the mount check (SC2015)
-- Replication and restores from another pool keep each snapshot's name on
-- A btrfs copy is marked (.snapshots/&lt;rel&gt;/.&lt;name&gt;.receiving) while it is
-- Restores from another pool hold the receive lock, so cleanup never
-- CA overview lists the main features, scheduled pruning and replication,
+- Replication and restores from another pool keep each snapshot's name on the receiving pool, as btrfs and zfs receive it (no replicate_ rename). The target's Prune policy finds copies by their received flag, and a snapshot schedule never prunes received copies.
+- A btrfs copy is marked (.snapshots/&lt;rel&gt;/.&lt;name&gt;.receiving) while it is received; clean-incomplete deletes only a marked copy that is still writable, and nothing unmarked (before, any writable autosnap_, replicate_ or repl_ snapshot).
+- Restores from another pool hold the receive lock, so cleanup never deletes one mid-receive.
+- CA overview lists the main features, scheduled pruning and replication, rollback and the array-start cleanup.
 
 ###2026.12.17c
 - snapshot-browser: list snapshots in the order they were taken
@@ -59,12 +59,12 @@
 ###2026.12.17
 - snapshot-browser: snapshot count without the +N of copies on other pools
 - snapshot-browser: one refresh path on the Browse page
-- The task watcher finds its task by command (unique arguments), then by
-- The loading logo is hidden only when we showed it, so Unraid's own
-- Browse page: restores, rollbacks and replications redraw the list as
-- Unraid's loading logo shows while a request waits (sleeping disks);
+- The task watcher finds its task by command (unique arguments), then by title; it also refreshes when a seen task leaves the list, and stops after 30 s if the task never shows up.
+- The loading logo is hidden only when we showed it, so Unraid's own list redraw keeps its spinner.
+- Browse page: restores, rollbacks and replications redraw the list as soon as their task finishes, without Dismiss or F5; Unraid's own file actions fetch history again, so a deleted file shows as history.
+- Unraid's loading logo shows while a request waits (sleeping disks); popups close on confirm so it isn't hidden.
 - Snapshot picker popups center the way Unraid 7 centers dialogs.
-- Rollback no longer calls a rollback "Fast-forwarded" when its source
+- Rollback no longer calls a rollback "Fast-forwarded" when its source snapshot is not in the list; download names drop line breaks.
 - build.sh: feed grep -q with &lt;&lt;&lt; instead of a pipe (ShellCheck SC2337).
 - snapshot-browser: restore cron entry on array start if the live crontab lost it
 
@@ -93,13 +93,13 @@
 - btrfs copies are found by subvolume name and received snapshots, with no tag file
 
 ###2026.12.16a
-- Restore, History and Roll back also offer the copies replicated to
-- A subvolume or dataset deleted here, with copies left on another pool,
-- Roll back and Restore pick a snapshot by Source, Date, then name. Dates
-- New snapshot names use YYYYMMDD-HHMMSS and short periods (f, h, d,
+- Restore, History and Roll back also offer the copies replicated to other pools (btrfs). A copy picked there is received back first, as a task, incrementally from a snapshot both pools share when there is one.
+- A subvolume or dataset deleted here, with copies left on another pool, shows as a gray row with Restore (zfs: received as a new dataset). btrfs replication now tags its copies with the source pool for this.
+- Roll back and Restore pick a snapshot by Source, Date, then name. Dates come from when each snapshot was made, not its name.
+- New snapshot names use YYYYMMDD-HHMMSS and short periods (f, h, d, w, m, y): autosnap_20261216-150001_h, replicate_20261216-150001 (was repl_), manual_20261216-150001. Older names (YYYY-MM-DD_HH-MM-SS, _hourly, repl_) still count everywhere: replication bases, incrementals and pruning.
 - Replicate popup: three lines, and targets shown as /mnt/&lt;pool&gt;/.
-- File browser: no Restore on a whole live subvolume or dataset (it only
-- btrfs: Delete no longer asks to delete the snapshots first; they stay
+- File browser: no Restore on a whole live subvolume or dataset (it only errored).
+- btrfs: Delete no longer asks to delete the snapshots first; they stay in .snapshots to restore from. Nested subvolumes still stop it, and zfs keeps the guard.
 
 ###2026.12.16
 - Snapshot Manager (Settings → User Utilities): every btrfs/zfs pool and drive in one tree, Docker image layers hidden

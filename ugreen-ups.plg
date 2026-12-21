@@ -13,8 +13,8 @@
 
 <CHANGES>
 ###&version;
-- Remote NUT client: each request waits at most 15 s for its answer, then
-- NUT server: a client that disconnects before its answer is written no
+- Remote NUT client: each request waits at most 15 s for its answer, then reconnects, instead of waiting for good on a server that stopped answering
+- NUT server: a client that disconnects before its answer is written no longer ends the server (SIGPIPE ignored)
 - ugreen-ups: accept only plain values from a remote NUT server
 
 ###2026.12.20

@@ -82,7 +82,8 @@ changes=$(git log --no-merges --format='%x1e%s%n%b' ${last:+"$last"..HEAD} -- "$
         }
         if (b != "") out = out b "\n"
         printf "%s", (out != "" ? out : "- " l[1] "\n") }' | grep -vE '^- Release ([^ ]+ )?[0-9]' || true)
-[ -n "$changes" ] || changes="- Initial release"
+# A rebuild with nothing new (Run workflow) says so; only a first release is "Initial".
+[ -n "$changes" ] || changes=$([ -n "$last" ] && echo "- Rebuild, no changes" || echo "- Initial release")
 # Escape for XML: commit messages can contain & < >.
 changes_xml=$(printf '%s' "$changes" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
 
