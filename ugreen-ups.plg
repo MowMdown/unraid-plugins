@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "ugreen-ups">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.21">
-<!ENTITY md5       "f5272086fd75189f95e70b3434f5438b">
+<!ENTITY version   "2026.12.21a">
+<!ENTITY md5       "b7ae797a082573a58a7fec168cc7cf71">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-ups.plg">
 <!ENTITY plugin    "/boot/config/plugins/&name;">
@@ -13,6 +13,9 @@
 
 <CHANGES>
 ###&version;
+- Rebuild, no changes
+
+###2026.12.21
 - Remote NUT client: each request waits at most 15 s for its answer, then reconnects, instead of waiting for good on a server that stopped answering
 - NUT server: a client that disconnects before its answer is written no longer ends the server (SIGPIPE ignored)
 - ugreen-ups: accept only plain values from a remote NUT server
