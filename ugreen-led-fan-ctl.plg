@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "ugreen-led-fan-ctl">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.20">
-<!ENTITY md5       "cbc91127a2ea6541c18a013b72b7a04b">
+<!ENTITY version   "2026.12.21">
+<!ENTITY md5       "b05131cde387fd5576515927802bd586">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-led-fan-ctl.plg">
 <!ENTITY plugin    "/boot/config/plugins/&name;">
@@ -13,6 +13,9 @@
 
 <CHANGES>
 ###&version;
+- Rebuild, no changes
+
+###2026.12.20
 - ugreen-led-fan-ctl: menu title UGREEN FAN-LED CTL
 - Renamed from ugreen-nas; settings are carried over from ugreen-nas (or the old UGREEN LED Driver) on first install
 - Refuses to install while ugreen-nas or ugreenleds-driver is still installed
