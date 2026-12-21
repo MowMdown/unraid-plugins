@@ -13,7 +13,7 @@ case 'remotes':
   uksort($fs, 'strnatcasecmp');
   reply(remotes() + ['key' => $key, 'host' => gethostname(), 'pools' => (object)$fs]);
 case 'saveremotes':
-  $out = $try(fn() => save_remotes(json_decode($_POST['send'] ?? '[]', true) ?: [], json_decode($_POST['accept'] ?? '[]', true) ?: [], $pools));
+  $out = $try(fn() => save_remotes(json_decode($_POST['servers'] ?? '[]', true) ?: [], json_decode($_POST['send'] ?? '[]', true) ?: [], json_decode($_POST['accept'] ?? '[]', true) ?: [], $pools));
   reply(['ok' => true] + $out);
 case 'testremote':
   // Logs in and asks who it is: checks the host, the port and that the

@@ -77,24 +77,32 @@ Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
 Replicate to another Unraid server you own that runs this plugin, over SSH.
 
 - **This server** shows its SSH public key (made on first use, kept in
-  `/boot/config/plugins/snapshot-browser/ssh/`).
-- **Send to**: name, host and SSH port of each server to replicate to. The plug
-  icon tests the login and fetches the pools that server offers (**Receives
-  on**); each shows in Replicate under **Paired servers** as `server/pool`
-  for sources of the same kind (btrfs to btrfs, zfs to zfs).
-- **Accept from**: paste the other server's SSH key, tick the pools or disks it
-  may send to and, optionally, the hosts it may connect from. The
-  key goes into root's authorized_keys locked down: one forced command
+  `/boot/config/plugins/snapshot-browser/ssh/`). It ends in
+  `snapshot-browser@<hostname>`, the name other servers know it by.
+- **Paired servers**: paste each other server's key, with its host and SSH
+  port as this server reaches it (no host: only accepted from). A server is
+  named by its key (`snapshot-browser@PlexRAID` is PlexRAID); this server's
+  own key is refused. Removing a server, or changing its host or port,
+  forgets its SSH host key (for a reinstalled server).
+- **Send to**: tick the servers to replicate to. The plug icon tests the
+  login and fetches the pools that server offers (**Receives on**); each
+  shows in Replicate under **Paired servers** as `server/pool` for sources of
+  the same kind (btrfs to btrfs, zfs to zfs). Unticking one forgets the bases
+  kept for it.
+- **Accept from**: tick the servers allowed to send here, the pools or disks
+  each may send to and, optionally, the hosts it may connect from. Its key
+  goes into root's authorized_keys locked down: one forced command
   (`scripts/remote-serve <name>`), `restrict` (no shell, pty or forwarding)
   and `from=` when hosts are set. That command only receives onto the ticked
-  pools and sends back the copies that server sent. Removing a server under
-  **Send to**, or changing its host or port, forgets its SSH host key (for a
-  reinstalled server) and the bases kept for it.
-- Copies are received natively, where a replication between local pools puts
-  them: btrfs `/mnt/<pool>/.snapshots/<rel>/<snapshot>`, zfs `<pool>/<rel>`
-  (read-only, unmounted), tagged with where they came from
-  (`<server>:<pool>/<rel>`). The receiving server's Snapshot Browser shows them
-  like any received copy. Incremental after the first; encrypted zfs datasets
+  pools and sends back the copies that server sent.
+- Copies are received natively, under the sending server's name, apart from
+  the receiving server's own shares and snapshots: btrfs
+  `/mnt/<pool>/.snapshots/<server>/<rel>/<snapshot>`, zfs `<pool>/<server>/<rel>`
+  (read-only, unmounted; `<pool>/<server>` has canmount=off, so no share
+  appears), tagged with where they came from (`<server>:<pool>/<rel>`). The
+  receiving server's Snapshot Browser shows them like any received copy, as
+  `<server>/<rel>`, with `← server:pool/rel` in the Replication column; the
+  sending server shows `→ server:pool/rel` on the newest snapshot sent. Incremental after the first; encrypted zfs datasets
   are sent raw. A copy counts only once the size and sha256 the receiver got
   match what was sent; anything cut off is taken away. A copy only goes where
   that same source's copies are, or where nothing is yet: never next to a

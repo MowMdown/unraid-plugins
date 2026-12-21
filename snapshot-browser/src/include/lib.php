@@ -222,6 +222,12 @@ function listing($top, $z, $fs) {
   }
   foreach ($items as &$it) uasort($it['snaps'], fn($a, $b) => $a['taken'] <=> $b['taken']);
   unset($it);
+  // Received copies are tagged with where they came from, as zfs ones are
+  // (snapshot-browser:from): <pool>/<rel>, or <server>:<pool>/<rel> from a
+  // paired server.
+  foreach ($items as $rel => &$it)
+    if (!empty($it['orphan']) && ($f = trim((string)@file_get_contents("$top/.snapshots/$rel/.snapshot-browser-from"))) !== '') $it['from'] = $f;
+  unset($it);
   // A subvolume made from one of its own snapshots (Restore, Rollback)
   // gets at => that snapshot: going to a newer one is a fast forward.
   $uuid = $parent = [];
@@ -318,7 +324,8 @@ function shares(&$items, $pools, $pool, $fs, $top) {
     unset($it);
   }
   // Bases on paired servers: never pruned here either, or the next send
-  // there could not be incremental.
+  // there could not be incremental. remote => ["<server>/<its pool>"]
+  // marks them for the Replication column.
   foreach (remote_bases() as $src => $there) {
     if (strpos($src, "$pool/") !== 0) continue;
     $rel = substr($src, strlen($pool) + 1);

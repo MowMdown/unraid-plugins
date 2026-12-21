@@ -230,19 +230,25 @@ function lock(it){ return it.ro ? ' <i class="fa fa-lock" title="Read-only" styl
 function browse(path){ return path ? '<a href="/Main/Browse?dir='+encodeURIComponent(path)+'" title="Browse"><i class="fa fa-folder-open-o"></i></a>' : ''; }
 function vol(r){ var it = data.items[r]; return !it.store && !it.recv; }
 // A replicated snapshot shows where it went (-> backup/appdata) or, on
-// the pool that received it, where it came from (<- cache/appdata).
+// the pool that received it, where it came from (<- cache/appdata). For a
+// paired server: -> tower:backup/appdata on the newest snapshot sent there
+// (its replication base), <- tower:cache/appdata on what it sent.
 // The replication base, the newest one shared with a pool, gets a badge.
+function remoteFrom(rel){ var f = (data.items[rel] || {}).from || ''; return f.indexOf(':') > 0 ? f : ''; }
 function badge(sn, rel){
-  var out = '';
-  if (sn.peers || sn.recv) {
-    var to = (sn.peers || []).map(function(q){ return q + '/' + rel; });
-    var txt = sn.recv ? '\u2190 ' + (to.join(', ') || 'another pool') : '\u2192 ' + to.join(', ');
-    out += '<span class="sb-dir" title="'+(sn.recv ? 'Received from another pool' : 'Replicated to another pool')+'">'+esc(txt)+'</span>';
-  }
-  return out;
+  var to = (sn.peers || []).map(function(q){ return q + '/' + rel; }), out = [];
+  if (sn.recv) {
+    var rf = remoteFrom(rel);
+    out.push('<span class="sb-dir" title="'+(rf ? 'Received from a paired server' : 'Received from another pool')+'">'+esc('\u2190 ' + (rf || to.join(', ') || 'another pool'))+'</span>');
+  } else if (to.length) out.push('<span class="sb-dir" title="Replicated to another pool">'+esc('\u2192 ' + to.join(', '))+'</span>');
+  if (sn.remote) out.push('<span class="sb-dir" title="The newest snapshot sent to this paired server">'+esc('\u2192 ' + sn.remote.map(function(t){ return t.replace('/', ':') + '/' + rel; }).join(', '))+'</span>');
+  return out.join(' ');
 }
-// Where a received item came from: the pools sharing its snapshots.
+// Where a received item came from: the paired server and its pool, or the
+// pools sharing its snapshots.
 function received(rel){
+  var rf = remoteFrom(rel);
+  if (rf) return rf;
   var p = {};
   Object.keys(data.items[rel].snaps).forEach(function(s){ (data.items[rel].snaps[s].peers || []).forEach(function(q){ p[q] = 1; }); });
   return Object.keys(p).map(function(q){ return q + '/' + rel; }).join(', ');

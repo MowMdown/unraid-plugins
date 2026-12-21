@@ -13,10 +13,13 @@
 //   delete    <pool> <rel> <snap>                   prune one (never the newest)
 //   inventory                                       every copy this server sent here
 // <pool> is one of those picked for that server (Remote > Accept from).
-// Copies land in the same places a replication between local pools uses, so the
-// Snapshot Browser shows and restores them like any received copy:
-//   btrfs: /mnt/<pool>/.snapshots/<rel>/<snap>
-//   zfs:   <pool>/<rel>@<snap> (read-only, unmounted)
+// Copies land under the sender's name, apart from this server's own
+// shares and snapshots, and the Snapshot Browser shows and restores them
+// like any received copy (as <server>/<rel>):
+//   btrfs: /mnt/<pool>/.snapshots/<server>/<rel>/<snap>
+//   zfs:   <pool>/<server>/<rel>@<snap> (read-only, unmounted; <pool>/<server>
+//          is made with canmount=off, so no folder or share shows up)
+// <rel> in requests is the sender's own: the <server>/ is added here.
 // Each is tagged with where it came from, <server>:<its pool>/<rel>: the
 // zfs property snapshot-browser:from, or .snapshot-browser-from in the
 // btrfs folder.
@@ -57,28 +60,31 @@ function snap_arg($s) {
   if (!valid_snap((string)$s) || strlen($s) > 200) bail('bad snapshot name');
   return $s;
 }
-function ds($rel) { global $z; return "$z/$rel"; }
-function sdir($rel) { global $top; return "$top/.snapshots/$rel"; }
+function ds($rel) { global $z, $peer; return "$z/$peer/$rel"; }
+function sdir($rel) { global $top, $peer; return "$top/.snapshots/$peer/$rel"; }
 
-// received: rel => [snapshots, oldest first], finished received ones
-// only. On btrfs a copy is finished once read-only with a received_uuid
-// (btrfs sets both at the very end) and no longer marked as receiving; on
-// zfs once it has no snapshot-browser:pending (set until the commit).
+// received: rel => [snapshots, oldest first], the sender's finished
+// received copies only (rel as it names them, without <server>/). On
+// btrfs a copy is finished once read-only with a received_uuid (btrfs sets
+// both at the very end) and no longer marked as receiving; on zfs once it
+// has no snapshot-browser:pending (set until the commit).
 function received($only = null) {
-  global $fs, $z, $top;
+  global $fs, $z, $top, $peer;
   $res = [];
   if ($fs == 'zfs') {
-    [$rc, $out] = run(array_merge(['zfs', 'list', '-H', '-o', 'name,snapshot-browser:pending', '-t', 'snapshot', '-s', 'createtxg'], $only === null ? ['-r', $z] : ['-d', '1', ds($only)]));
+    if (run(['zfs', 'list', '-H', $only === null ? "$z/$peer" : ds($only)])[0] != 0) return [];
+    [$rc, $out] = run(array_merge(['zfs', 'list', '-H', '-o', 'name,snapshot-browser:pending', '-t', 'snapshot', '-s', 'createtxg'], $only === null ? ['-r', "$z/$peer"] : ['-d', '1', ds($only)]));
     foreach ($rc == 0 ? explode("\n", trim($out)) : [] as $l) {
       [$name, $pending] = explode("\t", $l, 2) + ['', ''];
       [$ds, $snap] = explode('@', $name, 2) + ['', ''];
-      if ($snap !== '' && $pending === '-' && strpos($ds, "$z/") === 0) $res[substr($ds, strlen($z) + 1)][] = $snap;
+      if ($snap !== '' && $pending === '-' && strpos($ds, "$z/$peer/") === 0) $res[substr($ds, strlen("$z/$peer/"))][] = $snap;
     }
     return $res;
   }
   [$rc, $out] = run(['btrfs', 'subvolume', 'list', '-u', '-R', '-r', $top]);
+  $q = preg_quote($peer, '/');
   foreach ($rc == 0 ? explode("\n", $out) : [] as $l) {
-    if (!preg_match('/received_uuid ([^ ]+) +uuid [^ ]+ .*path (<FS_TREE>\/)?\.snapshots\/(.+)\/([^\/]+)$/', $l, $m) || $m[1] == '-') continue;
+    if (!preg_match('/received_uuid ([^ ]+) +uuid [^ ]+ .*path (<FS_TREE>\/)?\.snapshots\/'.$q.'\/(.+)\/([^\/]+)$/', $l, $m) || $m[1] == '-') continue;
     if (($only !== null && $m[3] !== $only) || file_exists(sdir($m[3])."/.$m[4].receiving")) continue;
     $res[$m[3]][] = $m[4];
   }
@@ -98,12 +104,13 @@ function mine($rel) {
   return strpos(from($rel), "$peer:") === 0 ? received($rel)[$rel] ?? [] : [];
 }
 // in_use: rel here holds something with no tag: a share of this server
-// (btrfs: the subvolume and .snapshots/<rel> holds its own snapshots),
-// snapshots of it, or copies from one of its own pools.
+// that happens to be named <server>/<rel> (btrfs: the subvolume, and
+// .snapshots/<server>/<rel> holds its own snapshots), snapshots of it, or
+// copies from one of its own pools.
 function in_use($rel) {
-  global $fs, $top;
+  global $fs, $top, $peer;
   if ($fs == 'zfs') return run(['zfs', 'list', '-H', ds($rel)])[0] == 0;
-  if (file_exists("$top/$rel")) return true;
+  if (file_exists("$top/$peer/$rel")) return true;
   foreach (@scandir(sdir($rel)) ?: [] as $e) if ($e[0] !== '.') return true;
   return false;
 }
@@ -194,7 +201,13 @@ case 'recv':
     if ($exists == 0 && $parent === '') bail("$ds already exists here; it can only take changes since a snapshot it has");
     if ($exists != 0) {
       if ($parent !== '') bail("$ds is not here");
-      if (dirname($ds) !== $z) sh(['zfs', 'create', '-p', dirname($ds)]);
+      // Its parents, <pool>/<server> and on, made unmounted (canmount=off):
+      // a folder at the top of the pool would show up as a share.
+      $up = $z;
+      foreach (explode('/', substr(dirname($ds), strlen($z) + 1)) as $c) {
+        $up .= "/$c";
+        if (run(['zfs', 'list', '-H', $up])[0] != 0) sh(['zfs', 'create', '-o', 'canmount=off', $up]);
+      }
       $recv = ['zfs', 'recv', '-u', '-o', 'canmount=noauto', '-o', 'readonly=on', "$ds@$snap"];
     } else $recv = ['zfs', 'recv', '-u', "$ds@$snap"];
   } else {

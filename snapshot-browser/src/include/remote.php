@@ -41,19 +41,49 @@ function parse_key($s) {
   return "$f[0] $f[1]";
 }
 
-// remotes: ['send' => [{name, host, port, pools}], 'accept' => [{name, key, pools, from, enabled}]].
+// key_name: the name a pasted key goes by, from its comment
+// (snapshot-browser@<hostname>, as own_key makes it): the part after the
+// last @, up to the first dot. '' when the key has no comment.
+function key_name($s) {
+  $f = preg_split('/\s+/', trim((string)$s), 3);
+  $c = trim($f[2] ?? '');
+  if ($c === '') return '';
+  $c = substr($c, strrpos($c, '@') === false ? 0 : strrpos($c, '@') + 1);
+  $c = preg_replace('/[^A-Za-z0-9_-]+/', '-', explode('.', $c)[0]);
+  return substr(ltrim($c, '-_'), 0, 32);
+}
+
+// remotes.json: servers (name, key, host, port: the paired servers, each
+// named by its key), send (name, pools: those this one replicates to, with
+// the pools each offers, pool => fs) and accept (name, pools, from, enabled:
+// those allowed to send here). remotes() gives send and accept with their
+// server's host and port, or key, joined in:
+//   ['servers' => [{name, key, host, port}], 'send' => [{name, host, port, pools}],
+//    'accept' => [{name, key, pools, from, enabled}]]
+// A file from before the server list (host in send, key in accept) is
+// read as one, under the names picked then.
 function remotes() {
   $s = @json_decode(@file_get_contents(REMOTES), true) ?: [];
+  $srv = [];
+  $add = function($d) use (&$srv) {
+    $n = (string)($d['name'] ?? '');
+    if ($n === '') return;
+    $srv[$n] ??= ['name' => $n, 'key' => '', 'host' => '', 'port' => 22];
+    if (($d['key'] ?? '') !== '') $srv[$n]['key'] = (string)$d['key'];
+    if (($d['host'] ?? '') !== '') { $srv[$n]['host'] = (string)$d['host']; $srv[$n]['port'] = (int)($d['port'] ?? 22) ?: 22; }
+  };
+  foreach ((array)($s['servers'] ?? []) as $d) if (is_array($d)) $add($d);
+  if (!isset($s['servers'])) foreach (array_merge((array)($s['send'] ?? []), (array)($s['accept'] ?? [])) as $d) if (is_array($d)) $add($d);
   $send = $acc = [];
-  foreach ((array)($s['send'] ?? []) as $d) if (is_array($d))
-    $send[] = ['name' => (string)($d['name'] ?? ''), 'host' => (string)($d['host'] ?? ''), 'port' => (int)($d['port'] ?? 22) ?: 22,
+  foreach ((array)($s['send'] ?? []) as $d) if (is_array($d) && ($v = $srv[(string)($d['name'] ?? '')] ?? null) && $v['host'] !== '')
+    $send[] = ['name' => $v['name'], 'host' => $v['host'], 'port' => $v['port'],
       'pools' => array_filter(array_map('strval', (array)($d['pools'] ?? [])), fn($f) => $f === 'btrfs' || $f === 'zfs')];
-  foreach ((array)($s['accept'] ?? []) as $a) if (is_array($a))
+  foreach ((array)($s['accept'] ?? []) as $a) if (is_array($a) && ($v = $srv[(string)($a['name'] ?? '')] ?? null))
     // pool: one pool, as the first version kept it.
-    $acc[] = ['name' => (string)($a['name'] ?? ''), 'key' => (string)($a['key'] ?? ''),
+    $acc[] = ['name' => $v['name'], 'key' => $v['key'],
       'pools' => array_values(array_unique(array_map('strval', (array)($a['pools'] ?? (isset($a['pool']) ? [$a['pool']] : []))))),
       'from' => (string)($a['from'] ?? ''), 'enabled' => !empty($a['enabled'])];
-  return ['send' => $send, 'accept' => $acc];
+  return ['servers' => array_values($srv), 'send' => $send, 'accept' => $acc];
 }
 function remote_send($name) {
   foreach (remotes()['send'] as $d) if ($d['name'] === $name) return $d;
@@ -71,7 +101,12 @@ function remotes_locked($f) {
   if ($l) flock($l, LOCK_EX);
   try { return $f(); } finally { if ($l) fclose($l); }
 }
-function remotes_write($s) {
+// remotes_write saves remotes() as it gives them (joined lists).
+function remotes_write($r) {
+  $s = ['servers' => [], 'send' => [], 'accept' => []];
+  foreach ($r['servers'] as $v) $s['servers'][] = ['name' => $v['name'], 'key' => $v['key'], 'host' => $v['host'], 'port' => $v['port']];
+  foreach ($r['send'] as $d) $s['send'][] = ['name' => $d['name'], 'pools' => (object)$d['pools']];
+  foreach ($r['accept'] as $a) $s['accept'][] = ['name' => $a['name'], 'pools' => $a['pools'], 'from' => $a['from'], 'enabled' => $a['enabled']];
   @mkdir(REMOTE_DIR, 0755, true);
   $tmp = REMOTES.'.tmp';
   return @file_put_contents($tmp, json_encode($s, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n") !== false && @rename($tmp, REMOTES);
@@ -84,53 +119,75 @@ function forget_host($host, $port) {
   @unlink(SSH_DIR.'/known_hosts.old');
 }
 
-// save_remotes checks and saves both lists, then rewrites authorized_keys.
-function save_remotes($send, $accept, $pools) {
-  return remotes_locked(fn() => save_remotes_now($send, $accept, $pools));
+// save_remotes checks and saves the three lists, then rewrites
+// authorized_keys. $servers: [{key, host, port}], each named by its key's
+// comment (a key saved before without one keeps its name); $send: rows
+// of $servers; $accept: [{server (its row), pools, from, enabled}].
+function save_remotes($servers, $send, $accept, $pools) {
+  return remotes_locked(fn() => save_remotes_now($servers, $send, $accept, $pools));
 }
-function save_remotes_now($send, $accept, $pools) {
+function save_remotes_now($servers, $send, $accept, $pools) {
   $old = remotes();
   $was = array_column($old['accept'], 'pools', 'name');
   $known = array_column($old['send'], 'pools', 'name');
-  $out = ['send' => [], 'accept' => []];
-  $seen = [];
-  foreach ((array)$send as $d) {
-    $n = trim((string)($d['name'] ?? '')); $h = trim((string)($d['host'] ?? '')); $p = (int)($d['port'] ?? 22) ?: 22;
-    if (!remote_name_ok($n)) throw new RuntimeException("Bad server name: $n (letters, digits, - and _)");
-    if (!remote_host_ok($h)) throw new RuntimeException("Bad host for $n: $h");
+  $oldName = [];
+  foreach ($old['servers'] as $v) if ($k = parse_key($v['key'])) $oldName[$k] = $v['name'];
+  $mine = parse_key(own_key());
+  $out = ['servers' => [], 'send' => [], 'accept' => []];
+  $byName = $keys = [];
+  foreach ((array)$servers as $i => $d) {
+    $raw = (string)($d['key'] ?? ''); $h = trim((string)($d['host'] ?? '')); $p = (int)($d['port'] ?? 22) ?: 22;
+    $key = parse_key($raw);
+    $row = 'Server '.((int)$i + 1);
+    if (!$key) throw new RuntimeException("$row: the key is not an SSH public key (paste the whole line from the other server's Remote tab, ssh-ed25519 AAAA... snapshot-browser@name)");
+    if ($key === $mine) throw new RuntimeException("$row: that is this server's own key. Paste the key shown on the other server's Remote tab");
+    if (isset($keys[$key])) throw new RuntimeException("$row: the same key as {$keys[$key]}");
+    $n = key_name($raw) ?: ($oldName[$key] ?? '');
+    if ($n === '') throw new RuntimeException("$row: the key has no name at its end (snapshot-browser@name): paste the whole line");
+    if (!remote_name_ok($n)) throw new RuntimeException("$row: cannot name a server $n (letters, digits, - and _)");
+    if (isset($byName[$n])) throw new RuntimeException("Two servers are named $n: each server's key must end in its own name");
+    if ($h !== '' && !remote_host_ok($h)) throw new RuntimeException("Bad host for $n: $h");
     if ($p < 1 || $p > 65535) throw new RuntimeException("Bad SSH port for $n");
-    if (isset($seen[$n])) throw new RuntimeException("$n is listed twice");
+    $keys[$key] = $n;
+    $byName[$n] = $out['servers'][] = ['name' => $n, 'key' => $key, 'host' => $h, 'port' => $p];
+  }
+  // Send and accept give servers by row in $servers: a name comes from
+  // the key, which may just have changed.
+  $nameOf = fn($x) => is_numeric($x) ? ($out['servers'][(int)$x]['name'] ?? '') : '';
+  $seen = [];
+  foreach ((array)$send as $x) {
+    $n = $nameOf($x);
+    if (!isset($byName[$n]) || isset($seen[$n])) continue;
+    if ($byName[$n]['host'] === '') throw new RuntimeException("Give $n a host to send to it");
     $seen[$n] = 1;
     // The pools it offers stay known until the next login says otherwise.
-    $out['send'][] = ['name' => $n, 'host' => $h, 'port' => $p, 'pools' => (object)($known[$n] ?? [])];
+    $out['send'][] = ['name' => $n, 'host' => $byName[$n]['host'], 'port' => $byName[$n]['port'], 'pools' => $known[$n] ?? []];
   }
   $seen = [];
   foreach ((array)$accept as $a) {
-    $n = trim((string)($a['name'] ?? ''));
+    $n = $nameOf($a['server'] ?? '');
+    if (!isset($byName[$n]) || isset($seen[$n])) continue;
+    $seen[$n] = 1;
     $ps = array_values(array_unique(array_map('strval', (array)($a['pools'] ?? []))));
     $from = preg_replace('/\s+/', '', (string)($a['from'] ?? ''));
-    if (!remote_name_ok($n)) throw new RuntimeException("Bad server name: $n (letters, digits, - and _)");
-    if (isset($seen[$n])) throw new RuntimeException("$n is listed twice");
-    $seen[$n] = 1;
-    $key = parse_key($a['key'] ?? '');
-    if (!$key) throw new RuntimeException("The key for $n is not an SSH public key (paste the whole line, ssh-ed25519 AAAA...)");
-    if (!$ps) throw new RuntimeException("Pick at least one pool or disk for $n to receive on");
+    $on = !empty($a['enabled']);
+    if (!$on && !$ps) continue;
+    if ($on && !$ps) throw new RuntimeException("Pick at least one pool or disk for $n to receive on");
     // Not mounted right now is fine for one saved before (an unplugged drive).
     foreach ($ps as $p) if (!isset($pools[$p]) && !in_array($p, $was[$n] ?? [], true)) throw new RuntimeException("$p is not a btrfs or zfs pool or disk here");
     if (!remote_from_ok($from)) throw new RuntimeException("Bad host list for $n: $from (hosts or IPs, comma separated; * and CIDR allowed)");
-    $out['accept'][] = ['name' => $n, 'key' => $key, 'pools' => $ps, 'from' => $from, 'enabled' => !empty($a['enabled'])];
+    $out['accept'][] = ['name' => $n, 'key' => $byName[$n]['key'], 'pools' => $ps, 'from' => $from, 'enabled' => $on];
   }
   if (!remotes_write($out)) throw new RuntimeException('Cannot save the paired servers');
-  // A server taken away, or now at another address: its host key goes,
-  // and so do the bases kept for it (they would hold snapshots here
-  // for good).
-  $now = [];
-  foreach ($out['send'] as $d) $now[$d['name']] = "$d[host]:$d[port]";
-  $gone = [];
-  foreach ($old['send'] as $d) {
-    if (($now[$d['name']] ?? '') !== "$d[host]:$d[port]") forget_host($d['host'], $d['port']);
-    if (!isset($now[$d['name']])) $gone[] = $d['name'];
+  // A server taken away, or now at another address: its host key goes.
+  // One no longer sent to: so do the bases kept for it (they would hold
+  // snapshots here for good).
+  foreach ($old['servers'] as $v) {
+    if ($v['host'] === '') continue;
+    $now = $byName[$v['name']] ?? null;
+    if (!$now || "$now[host]:$now[port]" !== "$v[host]:$v[port]") forget_host($v['host'], $v['port']);
   }
+  $gone = array_values(array_diff(array_column($old['send'], 'name'), array_column($out['send'], 'name')));
   if ($gone) remote_bases_forget($gone);
   if (!sync_authorized_keys($out['accept'])) throw new RuntimeException('Saved, but cannot update '.AUTH_KEYS);
   return $out;
@@ -155,8 +212,6 @@ function remote_learn($name, $offer) {
   remotes_locked(function() use ($name, $offer) {
     $s = remotes();
     foreach ($s['send'] as &$d) if ($d['name'] === $name) { if ($d['pools'] == $offer) return; $d['pools'] = $offer; }
-    unset($d);
-    foreach ($s['send'] as &$d) $d['pools'] = (object)$d['pools'];
     unset($d);
     remotes_write($s);
   });
@@ -230,8 +285,8 @@ function remote_ask($d, $request) {
   $j = json_decode($out, true);
   if ($rc != 0 || !is_array($j)) {
     $e = trim(preg_replace('/^snapshot-browser: /m', '', $err)) ?: "exit code $rc";
-    if (preg_match('/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed/', $e)) $e = "$d[host] answers with a different SSH host key than when this server first logged in. If it was reinstalled, remove it under Remote > Send to, Apply, then add it again";
-    elseif (preg_match('/Permission denied|publickey/', $e)) $e = "$d[host] does not accept this server's key yet: add it under Remote > Accept from on $d[host] ($e)";
+    if (preg_match('/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed/', $e)) $e = "$d[host] answers with a different SSH host key than when this server first logged in. If it was reinstalled, remove it under Remote > Paired servers, Apply, then add it again";
+    elseif (preg_match('/Permission denied|publickey/', $e)) $e = "$d[host] does not accept this server's key yet: add it under Remote > Paired servers on $d[host] and tick it under Accept from there ($e)";
     return [null, $e];
   }
   return [$j, null];

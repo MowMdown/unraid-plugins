@@ -16,9 +16,9 @@ remote() {
 # why <stderr file>: the reason the other end gave, or ssh's, readable.
 why() {
     if grep -qE 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed' "$1"; then
-        echo "$host answers with a different SSH host key than when this server first logged in. If it was reinstalled, remove it under Remote > Send to, Apply, then add it again"
+        echo "$host answers with a different SSH host key than when this server first logged in. If it was reinstalled, remove it under Remote > Paired servers, Apply, then add it again"
     elif grep -qE 'Permission denied|publickey' "$1"; then
-        echo "$host does not accept this server's key: add it under Remote > Accept from there"
+        echo "$host does not accept this server's key: add it under Remote > Paired servers there and tick it under Accept from"
     else
         sed 's/^snapshot-browser: //' "$1" | head -3
     fi
