@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.21a">
-<!ENTITY md5       "b81bbe69206101726e8449ff54a694a3">
+<!ENTITY version   "2026.12.21b">
+<!ENTITY md5       "b9cfdf27ee13b715d75480ddf80ce96a">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,18 @@
 
 <CHANGES>
 ###&version;
+- Fixed: after a zfs rollback or revert (since 2026.12.18) the dataset was left at canmount=noauto and did not mount at the next array start. If you did one, run: zfs set canmount=on &lt;pool&gt;/&lt;dataset&gt;
+- Fixed: a recursive snapshot schedule could snapshot and prune subvolumes and datasets that have a schedule of their own
+- Fixed: rollback and revert of an unmounted zfs dataset; Preview and Run now for paired servers and Unassigned Devices drives; one unreadable pool no longer breaks the Schedules tab
+- Diff tab: what changed between two dates, or up to now, with restore from either side
+- Paired-server restores: a copy next to it, roll back or fast forward, restore, or only fetch; zfs never receives into a live dataset
+- Restores are made under a hidden name and moved into place once complete; copies are named .restore, and what a rollback or convert replaces .prev
+- Folders a restore has to recreate get their owner and permissions back
+- Free space check before a first full replication (turns btrfs quotas on for the source pool)
+- Relative view (btrfs), Auto-refresh, and Replicate lists what paired servers offer now
+- snapmgr support removed
+
+###2026.12.21a
 - Rebuild, no changes
 
 ###2026.12.21
