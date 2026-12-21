@@ -27,16 +27,13 @@ case 'restorevol':
   }
   if (file_exists($path)) fail("$path already exists");
   if ($aw && !TASK) task(['cmd' => 'restorevol', 'pool' => $pool, 'rel' => $rel, 'snap' => $snap]);
-  // Missing folders above it are made like snapdir does, from the snapshot's.
-  $parts = explode('/', $rel);
-  for ($i = 1, $d = $top; $i < count($parts); $i++) {
-    $d .= '/'.$parts[$i - 1];
-    if (!is_dir($d) && !@mkdir($d, 0755)) fail("Cannot create $d");
-  }
+  // From a paired server (<server>:<pool>/<rel>), or the pool that has it.
+  $remote = !$aw && preg_match('#^[^/]+:#', $items[$rel]['from'] ?? '');
+  parents($top, $rel, $remote ? null : ($aw ? "/mnt/{$aw['pool']}" : $top).'/.snapshots');
   if ($aw) {
     $snap = pull($items, $pools, $pool, $fs, $top, $rel, $aw);
     $src = snapdir($top, $rel)."/$snap";
   } else $src = $items[$rel]['snaps'][$snap]['path'];
-  must(['btrfs', 'subvolume', 'snapshot', $src, $path]);
+  if ($e = snap_into($src, $path)) fail($e);
   reply(['msg' => "Created $path from $snap".($aw ? " (copied back from {$aw['pool']})" : '')]);
 }

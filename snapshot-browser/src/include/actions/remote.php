@@ -25,6 +25,16 @@ case 'testremote':
   // The pools it offers become this server's Replicate targets there.
   remote_learn($d['name'], array_map(fn($p) => $p['fs'] ?? '', (array)($info['pools'] ?? [])));
   reply(['ok' => true, 'info' => $info] + remotes());
+case 'remotetargets':
+  // Replicate asks first: each paired server sent to says what it offers
+  // now (as Test does), so a pool added there shows up. One that does not
+  // answer in a few seconds keeps what it offered last.
+  foreach (remotes()['send'] as $d) {
+    [$info, $err] = remote_ask($d, ['info'], 4);
+    if (!$err && ($info['protocol'] ?? 0) == REMOTE_PROTOCOL) remote_learn($d['name'], array_map(fn($p) => $p['fs'] ?? '', (array)($info['pools'] ?? [])));
+  }
+  $fs = (string)($_POST['fs'] ?? '');
+  reply(['targets' => (object)remote_targets($fs)]);
 case 'remoteinv':
   // Every copy kept for this server on one paired server.
   $d = remote_send((string)($_POST['server'] ?? '')) ?? fail('No such paired server');
@@ -38,7 +48,23 @@ case 'remoteinv':
   $bases = [];
   foreach (remote_bases() as $src => $there) foreach ((array)$there as $t => $n)
     if (strpos($t, "$d[name]/") === 0) $bases[$src][substr($t, strlen($d['name']) + 1)] = $n;
-  reply(['there' => (object)($inv['pools'] ?? []), 'pools' => (object)$to, 'bases' => (object)$bases]);
+  // Which copies are live on each pool here, so the popup offers what fits:
+  // "<pool>" => ["<rel>" => [at, its taken time]] (at: btrfs, what it was made from).
+  // Only pools of a kind the copies could go to are listed.
+  $names = []; $kinds = [];
+  foreach ($inv['pools'] ?? [] as $t) { $kinds[$t['fs'] ?? ''] = 1; foreach (array_keys($t['copies'] ?? []) as $n) $names[(string)$n] = 1; }
+  $live = [];
+  foreach ($pools as $id => $p) {
+    if (!$names || !isset($kinds[$p['fs']])) continue;
+    $its = try_listing("/mnt/$id", $p['z'] ?? '', $p['fs'], false);
+    if ($its === null) continue;
+    foreach (array_keys($names) as $n)
+      if (isset($its[$n]) && empty($its[$n]['orphan']) && empty($its[$n]['recv'])) {
+        $at = $its[$n]['at'] ?? null;
+        $live[$id][$n] = ['at' => $at, 'taken' => $at === null ? null : ($its[$n]['snaps'][$at]['taken'] ?? null)];
+      }
+  }
+  reply(['there' => (object)($inv['pools'] ?? []), 'pools' => (object)$to, 'bases' => (object)$bases, 'live' => (object)$live]);
 case 'restoreremote':
   // Fetch a copy (and what it builds on) back into a pool, as a task.
   $d = remote_send((string)($_POST['server'] ?? '')) ?? fail('No such paired server');
@@ -49,8 +75,56 @@ case 'restoreremote':
   if (!valid_snap($snap)) fail('Bad snapshot name');
   if (!isset($pools[$tpool])) fail("$tpool is not a btrfs or zfs pool");
   if (file_exists(STOPPING)) fail('The array is stopping');
-  $fs = $pools[$tpool]['fs'];
-  if (!TASK) task(['cmd' => 'restoreremote', 'server' => $d['name'], 'rpool' => $rpool, 'name' => $name, 'snap' => $snap, 'target' => $tpool]);
-  must([dirname(__DIR__, 2).'/scripts/restore-remote', $fs, $d['name'], $d['host'], (string)$d['port'], $rpool, $name, $snap, $tpool, $pools[$tpool]['z'] ?? '-'], true);
+  $fs = $pools[$tpool]['fs']; $tz = $pools[$tpool]['z'] ?? '';
+  // Action, once fetched: keep (only the snapshot), next (a writable copy
+  // beside the live one), restore (a writable one where there is none) or
+  // roll (the live one rolls back or fast forwards to it). The popup warns
+  // instead of needing Destructive mode.
+  $act = (string)($_POST['action'] ?? 'keep');
+  if (!in_array($act, ['keep', 'next', 'restore', 'roll'], true)) fail('Bad action');
+  $its = listing("/mnt/$tpool", $tz, $fs, false);
+  $live = isset($its[$name]) && empty($its[$name]['orphan']) && empty($its[$name]['recv']);
+  $copy = substr(next_to("/mnt/$tpool/$name", "/mnt/$tpool", true), strlen("/mnt/$tpool/"));
+  if ($act == 'restore' && ($live || ($fs == 'zfs' && zprop("$tz/$name", 'type')[0] !== ''))) fail("$name already exists on $tpool");
+  if ($act == 'restore' && $fs == 'btrfs' && file_exists("/mnt/$tpool/$name")) fail("/mnt/$tpool/$name already exists");
+  if (in_array($act, ['next', 'roll']) && !$live) fail("$name is not on $tpool");
+  if ($act == 'next' && (isset($its[$copy]) || file_exists("/mnt/$tpool/$copy"))) fail("$copy already exists on $tpool");
+  if ($act == 'roll' && $its[$name]['mnt']) busy($its[$name]['mnt'], $name, 'Rolling back while they run can crash them, and what they write during it can be lost.', true);
+  // force (Continue past the in-use warning) goes along: the zfs swap unmounts with -f.
+  if (!TASK) task(['cmd' => 'restoreremote', 'server' => $d['name'], 'rpool' => $rpool, 'name' => $name, 'snap' => $snap, 'target' => $tpool, 'action' => $act] + (empty($_POST['force']) ? [] : ['force' => 1]));
+  must([dirname(__DIR__, 2).'/scripts/restore-remote', $fs, $d['name'], $d['host'], (string)$d['port'], $rpool, $name, $snap, $tpool, $tz ?: '-'], true);
+  // Where it was fetched to (scripts/restore-remote): btrfs into .snapshots;
+  // zfs into <pool>/<this server>/<rel>, never into a live dataset.
+  $from = $fs == 'zfs' ? "$tz/".gethostname()."/$name@$snap" : "/mnt/$tpool/.snapshots/$name/$snap";
+  if ($act == 'next') {
+    if ($fs == 'zfs') must(['zfs', 'clone', '-o', 'readonly=off', '-o', 'canmount=on', $from, "$tz/$copy"]);
+    elseif ($e = snap_into($from, "/mnt/$tpool/$copy")) fail($e);
+    reply(['msg' => "Restored $name@$snap from {$d['name']} next to it, as $copy"]);
+  }
+  if ($act == 'restore') {
+    if ($fs == 'zfs') must(['zfs', 'clone', '-p', '-o', 'readonly=off', '-o', 'canmount=on', $from, "$tz/$name"]);
+    else {
+      parents("/mnt/$tpool", $name, null);
+      if ($e = snap_into($from, "/mnt/$tpool/$name")) fail($e);
+    }
+    reply(['msg' => "Restored $name@$snap from {$d['name']} to $tpool"]);
+  }
+  if ($act == 'roll' && $fs == 'zfs') {
+    // A clone of the fetched snapshot takes the live one's place; the live
+    // one is kept as .prev, as on the pool tab (Revert undoes it).
+    $ds = "$tz/$name";
+    if (array_filter(array_keys($its), fn($k) => strpos((string)$k, "$name/") === 0)) fail("$name has child datasets: move them out first.");
+    $tmp = stage_path(dirname($ds)); $out = prev_of($ds, $tz, fn($n) => zprop($n, 'type')[0] !== '');
+    must(array_merge(['zfs', 'clone'], zclone_opts($ds), [$from, $tmp]));
+    if ($e = zswap($ds, $tmp, $out, $name)) { run(['zfs', 'destroy', $tmp]); fail($e); }
+    reply(['msg' => "Rolled $name to $snap from {$d['name']}. What it was is kept as ".basename($out).'.']);
+  }
+  if ($act == 'roll') {
+    // btrfs: the same rollback as on the pool tab, now that the snapshot is here.
+    out("Fetched $name@$snap from {$d['name']}\n");
+    $_POST = ['cmd' => 'rollback', 'pool' => $tpool, 'rel' => $name, 'snap' => $snap];
+    $cmd = 'rollback'; $remoteRoll = true;
+    return;
+  }
   reply(['msg' => "Restored $name@$snap from {$d['name']}"]);
 }

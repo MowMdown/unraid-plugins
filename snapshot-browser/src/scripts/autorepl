@@ -63,7 +63,7 @@ function prune($pools, $pool, $rel, $pick, $label) {
   global $dry;
   ['fs' => $fs, 'z' => $z] = $pools[$pool];
   $top = "/mnt/$pool";
-  $items = listing($top, $z, $fs);
+  $items = listing($top, $z, $fs, false);
   if (!isset($items[$rel])) return 0;
   shares($items, $pools, $pool, $fs, $top);
   $protect = [];
@@ -106,7 +106,7 @@ function remote_repl($r, $server, $rpool, $pools, $sch, $set, $label, $key) {
     }
     asleep_once("repl:$key", false);
   }
-  $items = listing("/mnt/{$r['pool']}", $z, $fs);
+  $items = listing("/mnt/{$r['pool']}", $z, $fs, false);
   $rel = $r['rel'];
   if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
   // Due: the last snapshot sent there is older than this period.
@@ -159,7 +159,7 @@ function remote_repl($r, $server, $rpool, $pools, $sch, $set, $label, $key) {
     $protect = $all ? [end($all) => 1] : [];
     if ($keep !== null) $drop = autosnap_expired($keep, $names, $protect);
     else {
-      $src = listing("/mnt/{$r['pool']}", $z, $fs)[$t]['snaps'] ?? [];
+      $src = listing("/mnt/{$r['pool']}", $z, $fs, false)[$t]['snaps'] ?? [];
       $drop = array_filter($all, fn($n) => isset($src[$n])) ? array_values(array_filter($names, fn($n) => empty($protect[$n]) && !isset($src[$n]))) : [];
     }
     foreach ($drop as $snap) {
@@ -210,7 +210,7 @@ foreach ($repls as $r) {
       }
       asleep_once("repl:$key", false);
     }
-    $items = listing("/mnt/{$r['pool']}", $z, $fs);
+    $items = listing("/mnt/{$r['pool']}", $z, $fs, false);
     $rel = $r['rel'];
     if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
     // Due: nothing sent to the target since this period started (the

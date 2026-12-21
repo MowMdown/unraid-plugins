@@ -43,6 +43,17 @@ Docker directory from Settings → Docker, and any folder named with 64 hex
 digits) plus any name patterns you add, from both the tree and recursive
 schedules.
 
+### Diff tab
+
+Shows what changed in a subvolume/dataset between two of its snapshots, or
+since one (**Live**): only the added, changed, deleted and renamed paths, as a
+tree. Pick two dates: it compares the first snapshot of the From day with the
+last one of the To day. The columns icon on a snapshot row compares that
+snapshot with the one before it.
+Entries can be restored from either side. It uses `zfs diff` and
+`btrfs send --no-data`; Live on btrfs compares every file's size, date and
+owner (an `rsync` dry run), which takes longer.
+
 ### Schedules tab
 
 Scheduled `autosnap_YYYYMMDD-HHMMSS_<period>` (period `f`, `h`, `d`, `w`, `m` or `y`) snapshots, sanoid style. One cron
@@ -52,7 +63,7 @@ its keep counts: frequent (15 min), hourly, daily, weekly, monthly, yearly.
 Schedules are set per subvolume/dataset (optionally recursive) and use a named
 policy (default, frequent, archive, your own) or custom counts. Only
 `autosnap_` snapshots are deleted by them, and the replication base is always
-kept. Targets that snapmgr also schedules are skipped. A **Quiet** policy
+kept. A **Quiet** policy
 skips a pool while any of its hard drives is spun down (read without waking
 it), and takes what is due once it is awake.
 
@@ -155,8 +166,7 @@ is hidden from the tree and never used as a replication base. A marked copy
 left unfinished by a crash or power loss (still writable) is deleted before
 the next replication and at array start; nothing unmarked is touched.
 
-btrfs snapshots live in `/mnt/<pool>/.snapshots/<subvolume>/<name>`, the same
-layout snapmgr uses. Snapshots of the top level go in
+btrfs snapshots live in `/mnt/<pool>/.snapshots/<subvolume>/<name>`. Snapshots of the top level go in
 `.snapshots/.root/<name>`.
 
 ## Install

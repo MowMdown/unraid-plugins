@@ -53,7 +53,9 @@ pre#swaltext{white-space:pre-wrap;word-break:break-all}
 <div style="margin:10px 0">
 <input type="button" class="sb-add" value="Add">
 <input type="button" class="sb-refresh" value="Refresh">
+<?if (!empty($sbMulti)):?><label class="sb-fold" title="Refreshes every 5 seconds"><input type="checkbox" class="sb-auto"> Auto-refresh</label><?endif;?>
 <label class="sb-fold" title="Lists the plain folders inside each one, to convert"><input type="checkbox" class="sb-folders"> Show folders</label>
+<label class="sb-fold sb-nestl" style="display:none" title="Each subvolume's snapshots under it, like zfs; .snapshots keeps only the pool's own"><input type="checkbox" class="sb-nest"> Relative (btrfs only)</label>
 <label class="sb-destr" title="Shows Delete and Rollback"><input type="checkbox" class="sb-destructive"> Destructive mode</label>
 </div>
 <table class="unraid sb-table">
@@ -127,11 +129,15 @@ function interval(n){
 // list: [{key, name, pool, created, taken}], newest taken first; here is this pool.
 function stamp(t){ var d = new Date(t*1000), z = function(n){ return (n < 10 ? '0' : '')+n; };
   return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes()); }
+// A pool shows by its name; a drive under /mnt/disks (Unassigned Devices) by its own.
+function pname(p){ return String(p).replace(/^disks\//, ''); }
+// rname: a place on a paired server, server:pool/rel, with its pool shown by name.
+function rname(s){ return String(s).replace(/^([^:]+):disks\//, '$1:'); }
 function picker(list, here){
   var ps = [];
   list.forEach(function(x){ if (ps.indexOf(x.pool) < 0) ps.push(x.pool); });
   ps.sort(function(a, b){ return (a != here) - (b != here) || a.localeCompare(b); });
-  return '<table class="sb-pick">'+(ps.length ? '<tr><td>Source:</td><td><select id="sb-src">'+ps.map(function(p){ return '<option value="'+esc(p)+'">'+esc('/mnt/'+p)+'</option>'; }).join('')+'</select></td></tr>' : '')+
+  return '<table class="sb-pick">'+(ps.length ? '<tr><td>Source:</td><td><select id="sb-src">'+ps.map(function(p){ return '<option value="'+esc(p)+'">'+esc(pname(p))+'</option>'; }).join('')+'</select></td></tr>' : '')+
     '<tr><td>Date:</td><td><select id="sb-day"></select></td></tr><tr><td>Snapshot:</td><td><select id="sb-opt"></select></td></tr></table>'+
     '<p id="sb-awaynote" style="display:none;margin:0 0 12px"></p>';
 }
@@ -152,7 +158,7 @@ function pickerWire(list, here){
   // pool already has it under another name: say which.
   var note = function(){
     var x = list.filter(function(x){ return x.key == $('#sb-opt').val(); })[0];
-    $('#sb-awaynote').toggle(!!x && x.pool != here).html(!x ? '' : x.here ? 'This pool already has this snapshot as <b>'+esc(x.here)+'</b>: that copy is used.' : 'This snapshot is on <b>/mnt/'+esc(x.pool)+'</b>: it is copied back to this pool first.');
+    $('#sb-awaynote').toggle(!!x && x.pool != here).html(!x ? '' : x.here ? 'This pool already has this snapshot as <b>'+esc(x.here)+'</b>: that copy is used.' : 'This snapshot is on <b>'+esc(pname(x.pool))+'</b>: it is copied back to this pool first.');
   };
   $('#sb-opt').off('change').on('change', note);
   $('#sb-src').off('change').on('change', function(){ fill(false); });
@@ -194,8 +200,9 @@ function names(list, f){
 
 // sbTab draws one pool's rows into $body (a tbody of the shared table)
 // and returns what the toolbar needs. multi lets the pool row collapse.
-function sbTab($body, pool, multi, idx, opened, ctl){
-var data = null, open = opened ? {'': true} : {};
+function sbTab($body, pool, multi, idx, ctl){
+// Pools start expanded; everything under them starts collapsed.
+var data = null, open = {'': true};
 // Selected snapshots for batch delete, keyed rel + "\n" + snapshot name.
 var sel = {}, vsel = {};  // vsel: selected subvolumes/datasets, by rel
 function skey(rel, s){ return rel + '\n' + s; }
@@ -239,14 +246,14 @@ function remoteFrom(rel){ var f = (data.items[rel] || {}).from || ''; return f.i
 // remoteDir: '<- tower' or '-> tower, nas' with the full places as its tooltip.
 function remoteDir(arrow, servers, title){ return '<span class="sb-dir" title="'+esc(title)+'">'+esc(arrow+' '+servers.join(', '))+'</span>'; }
 function badge(sn, rel){
-  var to = (sn.peers || []).map(function(q){ return q + '/' + rel; }), out = [];
+  var to = (sn.peers || []).map(function(q){ return pname(q) + '/' + rel; }), out = [];
   if (sn.recv) {
     var rf = remoteFrom(rel);
-    if (rf) out.push(remoteDir('\u2190', [rf.split(':')[0]], 'Received from '+rf));
+    if (rf) out.push(remoteDir('\u2190', [rf.split(':')[0]], 'Received from '+rname(rf)));
     else out.push('<span class="sb-dir" title="Received from another pool">'+esc('\u2190 ' + (to.join(', ') || 'another pool'))+'</span>');
   } else if (to.length) out.push('<span class="sb-dir" title="Replicated to another pool">'+esc('\u2192 ' + to.join(', '))+'</span>');
   if (sn.remote) {
-    var places = sn.remote.map(function(t){ return t.replace('/', ':') + '/' + rel; });
+    var places = sn.remote.map(function(t){ var i = t.indexOf('/'); return t.slice(0, i)+':'+pname(t.slice(i + 1))+'/'+rel; });
     out.push(remoteDir('\u2192', sn.remote.map(function(t){ return t.split('/')[0]; }), 'The newest snapshot sent to '+places.join(', ')));
   }
   return out.join(' ');
@@ -258,7 +265,7 @@ function received(rel){
   if (rf) return rf;
   var p = {};
   Object.keys(data.items[rel].snaps).forEach(function(s){ (data.items[rel].snaps[s].peers || []).forEach(function(q){ p[q] = 1; }); });
-  return Object.keys(p).map(function(q){ return q + '/' + rel; }).join(', ');
+  return Object.keys(p).map(function(q){ return pname(q) + '/' + rel; }).join(', ');
 }
 // Unraid's loading logo while a request takes over half a second (sleeping
 // disks spinning up), so the page doesn't look stuck. Shared by every tab.
@@ -272,17 +279,27 @@ window.sbSpin = window.sbSpin || (function(){
     else if (mine) { $('div.spinner.fixed').hide(); mine = false; }
   };
 })();
-function post(args, done){
+// failed(message), when given, takes the error instead of a popup.
+function post(args, done, failed){
   args.pool = pool; args.csrf_token = csrf_token;
   sbSpin(true);
   $.post(url, args, function(r){
-    if (r && r.error) { oops(r.error); return; }
-    if (r && r.inuse) { inUse(r, function(){ post($.extend(args, {force:1}), done); }); return; }
+    if (r && r.error) { (failed || oops)(r.error); return; }
+    if (r && r.inuse) { inUse(r, function(){ post($.extend(args, {force:1}), done, failed); }); return; }
     if (done) done(r);
-  }, 'json').fail(function(x){ oops(x.responseText || 'Request failed'); }).always(function(){ sbSpin(false); });
+  }, 'json').fail(function(x){ (failed || oops)(x.responseText || 'Request failed'); }).always(function(){ sbSpin(false); });
 }
 
-function load(){ post({cmd:'list', folders:$('#sb-root .sb-folders').prop('checked') ? 1 : ''}, function(r){ data = r; destr(!!r.destructive); render(); }); }
+// quiet (Auto-refresh): no spinner and no error popups, and one at a time.
+var loading = false;
+function load(quiet){
+  var args = {cmd:'list', folders:$('#sb-root .sb-folders').prop('checked') ? 1 : ''};
+  var show = function(r){ data = r; destr(!!r.destructive); render(); };
+  if (quiet !== true) { post(args, show); return; }
+  if (loading) return;
+  loading = true;
+  $.post(url, $.extend(args, {pool:pool, csrf_token:csrf_token}), function(r){ if (r && !r.error) show(r); }, 'json').always(function(){ loading = false; });
+}
 // The Name width is measured with the page font: on a first visit that
 // web font may still be loading, so draw again once it is in (and when
 // any later font finishes loading).
@@ -298,7 +315,11 @@ function render(){
   // Drop selections of snapshots that are gone.
   Object.keys(sel).forEach(function(k){ var i = k.indexOf('\n'), it = data.items[k.slice(0, i)]; if (!it || !it.snaps[k.slice(i + 1)]) delete sel[k]; });
   Object.keys(vsel).forEach(function(r){ if (!data.items[r] || !vol(r)) delete vsel[r]; });
-  if (data.store && !data.items['.snapshots']) data.items['.snapshots'] = {used:null, snaps:{}, mnt:data.store, store:true};
+  // Relative (btrfs; on unless turned off in this browser): each subvolume's
+  // snapshots nest under it, as on zfs; .snapshots keeps only the pool's own.
+  var nest = data.fs == 'btrfs' && localStorage.getItem('sbNest') !== '0';
+  if (nest && !Object.keys((data.items[''] || {}).snaps || {}).length) delete data.items['.snapshots'];
+  else if (data.store && !data.items['.snapshots']) data.items['.snapshots'] = {used:null, snaps:{}, mnt:data.store, store:true};
   // An orphan (btrfs snapshots received from another pool, no subvolume
   // here) has its folder under .snapshots and a ghost row in the tree.
   // A received one is drawn where it would be, as a ghost row to restore.
@@ -312,10 +333,10 @@ function render(){
   });
   // One pool alone never collapses; on the all-pools page it does.
   if (!multi) open[''] = true;
-  // .snapshots starts open so its folders show; the folders start collapsed.
-  if (open['.snapshots'] === undefined) open['.snapshots'] = true;
   // On btrfs, snapshots show where they live: under .snapshots, not their subvolume.
-  var byStore = data.fs == 'btrfs' && !!data.items['.snapshots'];
+  var byStore = data.fs == 'btrfs' && !!data.items['.snapshots'] && !nest;
+  // inStore: rel's snapshots are drawn under .snapshots, not under it.
+  function inStore(r){ return byStore || (nest && r === '' && !!data.items['.snapshots']); }
   function pad(d){ return ' style="padding-left:'+(8 + d*22)+'px"'; }
   // The pool row counts every snapshot on the pool, not only its own.
   function total(){ return Object.keys(data.items).reduce(function(t, r){ return t + (data.items[r].store ? 0 : Object.keys(data.items[r].snaps).length); }, 0); }
@@ -325,9 +346,9 @@ function render(){
     // A drive under /mnt/disks (Unassigned Devices) shows by its own name.
     var name = root ? pool.split('/').pop() : parent === '' ? rel : rel.slice(parent.length + 1);
     var folders = (data.folders || {})[rel] || [];
-    var snaps = Object.keys(it.snaps), n = kids[rel].length + folders.length + (byStore ? 0 : snaps.length);
+    var snaps = Object.keys(it.snaps), n = kids[rel].length + folders.length + (inStore(rel) ? 0 : snaps.length);
     // btrfs: .snapshots lists each subvolume's folder, then its snapshots.
-    var held = it.store ? Object.keys(data.items).filter(function(r){ return !data.items[r].store && Object.keys(data.items[r].snaps).length; }).sort() : [];
+    var held = it.store ? Object.keys(data.items).filter(function(r){ return !data.items[r].store && inStore(r) && Object.keys(data.items[r].snaps).length; }).sort() : [];
     if (it.store) { n += held.length; snaps = []; held.forEach(function(r){ snaps = snaps.concat(Object.keys(data.items[r].snaps)); }); }
     // An orphan opens its folder in .snapshots, only there when it has
     // snapshots on this pool (not just copies on another, e.g. after the
@@ -337,7 +358,7 @@ function render(){
     // A received copy is only restored (or, zfs, deleted): snapshotting or
     // renaming it would break the next incremental receive.
     if (ghost) acts.push('<a data-a="restorevol" title="Restore"><i class="fa fa-download"></i></a>');
-    // A zfs rollback's _prev: only reverted to or deleted.
+    // A zfs rollback's .prev: only reverted to or deleted.
     var prev = it.prev !== undefined;
     if (prev && data.destructive) acts.push('<a data-a="revert" class="sb-danger" title="Revert '+esc(it.prev)+' to this"><i class="fa fa-exchange"></i></a>');
     if (!it.store && !ghost && !prev) acts.push('<a data-a="snapshot" title="Snapshot"><i class="fa fa-camera"></i></a>');
@@ -353,7 +374,7 @@ function render(){
     var icon = '<i class="fa fa-database" style="color:#486dba"></i> ';
     var from = ghost ? received(rel) : '';
     var check = it.store ? '<td class="sb-cb"></td>' : ghost ? cb('sb-grp', rel, allSel(rel), 'Select all its snapshots') : cb('sb-vol', rel, vsel[rel]);
-    rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(root ? note() : '')+'</td><td class="sb-repl">'+(!from ? '' : remoteFrom(rel) ? remoteDir('\u2190', [from.split(':')[0]], 'Received from '+from) : '<span class="sb-dir">\u2190 '+esc(from)+'</span>')+'</td><td></td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : prev ? '<span title="'+esc(it.prev)+' before a rollback">Previous</span>' : sub)+
+    rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(rname(from)) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(root ? note() : '')+'</td><td class="sb-repl">'+(!from ? '' : remoteFrom(rel) ? remoteDir('\u2190', [from.split(':')[0]], 'Received from '+rname(from)) : '<span class="sb-dir">\u2190 '+esc(from)+'</span>')+'</td><td></td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : prev ? '<span title="'+esc(it.prev)+' before a rollback">Previous</span>' : sub)+
       '</td><td>'+used(it.used)+'</td><td>'+(root ? total() : snaps.length)+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){
@@ -363,7 +384,7 @@ function render(){
         '</b>'+(orph ? ' <i class="fa fa-download" title="No '+kind()+' named '+esc(r)+' on this pool: snapshots replicated here from another pool" style="opacity:.7"></i>' : '')+'</td><td class="sb-repl"></td><td></td><td></td><td>'+(orph ? 'Received' : 'Folder')+'</td><td></td><td>'+cnt+'</td><td></td><td class="sb-act">'+browse(data.store+'/'+(r === '' ? '.root' : r))+'</td></tr>');
       if (open[key]) drawSnaps(r, d + 2);
     });
-    if (!byStore) drawSnaps(rel, d + 1);
+    if (!inStore(rel)) drawSnaps(rel, d + 1);
     kids[rel].sort(function(x, y){ return x.localeCompare(y); }).forEach(function(k){ draw(k, d + 1, rel); });
     // Show folders: plain ones, to convert into a subvolume/dataset.
     folders.slice().sort(function(x, y){ return x.localeCompare(y); }).forEach(function(f){
@@ -396,6 +417,7 @@ function render(){
       // Replication base: blue, with a link icon.
       if (sn.base) nm = (held ? nm : '<span class="sb-base">'+nm+'</span>')+' <i class="fa fa-link sb-base" title="Replication base: the newest snapshot shared with '+esc(sn.base.join(', '))+'. The next replication sends changes from it. Keep it."></i>';
       var acts = browse(sp);
+      if (sp && (it.mnt || order[0] != s)) acts += '<a data-a="diff" title="Diff: what changed since the snapshot before"><i class="fa fa-columns"></i></a>';
       if (data.fs == 'zfs') acts += held ? '<a data-a="release" class="sb-held" title="Release (held by '+esc(sn.holds.join(', '))+')"><i class="fa fa-thumb-tack"></i></a>'
         : '<a data-a="hold" title="Hold: zfs will not delete it until released"><i class="fa fa-thumb-tack"></i></a>';
       acts += '<a data-a="renamesnap" title="Rename"><i class="fa fa-pencil"></i></a>';
@@ -411,14 +433,14 @@ function render(){
   }
   draw('', 0, null);
   $body.html(rows.join(''));
-  nameWidth(kids, byStore);
+  nameWidth(kids, inStore);
   ctl.changed();
 }
 
 // Keep the Name column at least as wide as the widest snapshot row would
 // be, collapsed or not, so the columns don't jump when you expand.
 var measure = document.createElement('canvas').getContext('2d');
-function nameWidth(kids, byStore){
+function nameWidth(kids, inStore){
   var td = $body.find('td').eq(1);
   if (!td.length) return;
   // Built from parts: the font shorthand can come back empty or with a
@@ -432,7 +454,7 @@ function nameWidth(kids, byStore){
     if (data.items[r].store) return;
     // btrfs: pool > .snapshots > folder > snapshot; zfs: under its dataset.
     // A day row sits between them and their snapshots.
-    var d = (byStore ? depth['.snapshots'] + 2 : depth[r] + 1) + 1;
+    var d = (inStore(r) ? depth['.snapshots'] + 2 : depth[r] + 1) + 1;
     Object.keys(data.items[r].snaps).forEach(function(s){
       // padding + spacer + camera icon + lock, then the name itself
       max = Math.max(max, 8 + d*22 + 60 + measure.measureText(s).width);
@@ -517,22 +539,33 @@ $body.on('click', 'a[data-a]', function(){
     });
     snapFocus();
     break;
+  case 'diff':
+    // The Diff tab, with the snapshot before it; the oldest one with Live.
+    var sns = Object.keys(data.items[rel].snaps), n = sns.indexOf(snap);
+    sessionStorage.setItem('sbDiff', JSON.stringify(n > 0 ? {pool:pool, rel:rel, from:sns[n - 1], to:snap} : {pool:pool, rel:rel, from:snap, to:''}));
+    if (window.sbDiffShow) sbDiffShow(); else location.href = '/Utilities/SnapshotManager';
+    break;
   case 'replicate':
-    // Pools of the same kind here, then paired servers (Remote tab).
-    var opt = function(v, t){ return '<option value="'+esc(v)+'">'+esc(t)+'</option>'; };
-    var rem = data.remotes || {}, remk = Object.keys(rem);
-    var sel = '<select id="sb-target">' + data.targets.map(function(t){ return opt(t, '/mnt/'+t+'/'); }).join('') +
-      (remk.length ? '<optgroup label="Paired servers">'+remk.map(function(t){ return opt(t, rem[t]); }).join('')+'</optgroup>' : '') + '</select>';
-    // Three lines: what it does, where it goes, then the follow-ups.
-    var local = data.fs == 'zfs' ? '<b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : '<b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'</b>';
-    var remote = local + ' on that server';
-    swal({title:'Replicate '+esc(rel), text:'Takes a new snapshot and sends it to:<br><span id="sb-where">'+(data.targets.length ? local : remote)+'</span><br>Future replications only send the incremental changes.<br><br>Target: '+sel,
-      type:'info', html:true, showCancelButton:true, confirmButtonText:'Replicate', closeOnConfirm:true}, function(ok){
-      if (!ok) return;
-      var target = $('#sb-target').val(), to = rem[target] || target;
-      post({cmd:'replicate', rel:rel, target:target}, function(r){ openPlugin(r.task, 'Replicate '+rel+' to '+to, '', 'sbReload'+idx); });
+    // Pools of the same kind here, then paired servers (Remote tab), asked
+    // first what they offer now.
+    post({cmd:'remotetargets', fs:data.fs}, function(x){
+      data.remotes = x.targets || {};
+      var opt = function(v, t){ return '<option value="'+esc(v)+'">'+esc(t)+'</option>'; };
+      var rem = data.remotes, remk = Object.keys(rem);
+      if (!data.targets.length && !remk.length) { oops('No pool of the same kind here or on a paired server to replicate to'); return; }
+      var sel = '<select id="sb-target">' + data.targets.map(function(t){ return opt(t, pname(t)); }).join('') +
+        (remk.length ? '<optgroup label="Paired servers">'+remk.map(function(t){ return opt(t, rem[t]); }).join('')+'</optgroup>' : '') + '</select>';
+      // Three lines: what it does, where it goes, then the follow-ups.
+      var local = data.fs == 'zfs' ? '<b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : '<b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'</b>';
+      var remote = local + ' on that server';
+      swal({title:'Replicate '+esc(rel), text:'Takes a new snapshot and sends it to:<br><span id="sb-where">'+(data.targets.length ? local : remote)+'</span><br>Future replications only send the incremental changes.<br><br>Target: '+sel,
+        type:'info', html:true, showCancelButton:true, confirmButtonText:'Replicate', closeOnConfirm:true}, function(ok){
+        if (!ok) return;
+        var target = $('#sb-target').val(), to = rem[target] || target;
+        post({cmd:'replicate', rel:rel, target:target}, function(r){ openPlugin(r.task, 'Replicate '+rel+' to '+to, '', 'sbReload'+idx); });
+      });
+      $('#sb-target').on('change', function(){ $('#sb-where').html(this.value.indexOf('remote:') === 0 ? remote : local); });
     });
-    $('#sb-target').on('change', function(){ $('#sb-where').html(this.value.indexOf('remote:') === 0 ? remote : local); });
     break;
   case 'restorevol':
     // Its snapshots here and the copies replicated to other pools.
@@ -542,7 +575,7 @@ $body.on('click', 'a[data-a]', function(){
         return {key:k, name:a.name, pool:a.pool, created:a.created, taken:a.created, here:here}; }));
     if (!list.length) { oops('No snapshots to restore from'); break; }
     var zfs = data.fs == 'zfs';
-    var body = 'Makes a writable '+kind()+' on <b>'+esc(pool)+'</b> from the snapshot below.'+(Object.keys(it.snaps).length ? ' The received snapshots are left as they are, so replication into them keeps working.' : '')+'<br><br>'+picker(list, pool);
+    var body = 'Makes a writable '+kind()+' on <b>'+esc(pname(pool))+'</b> from the snapshot below.'+(Object.keys(it.snaps).length ? ' The received snapshots are left as they are, so replication into them keeps working.' : '')+'<br><br>'+picker(list, pool);
     var done = function(r){
       if (r && r.task) { openPlugin(r.task, 'Restore '+rel, '', 'sbReload'+idx); return; }
       open[rel] = true; load(); if (r && r.msg) setTimeout(function(){ swal({title:'Restored', text:r.msg, type:'success'}); }, 150);
@@ -556,7 +589,7 @@ $body.on('click', 'a[data-a]', function(){
       });
     } else {
       swal({title:'Restore '+esc(rel)+'?', type:'info', html:true, customClass:'sb-pickw', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:true,
-        text:body+'It is created at <b>/mnt/'+esc(pool)+'/'+esc(rel)+'</b>.'}, function(ok){
+        text:body+'It is created at <b>'+esc(pname(pool))+'/'+esc(rel)+'</b>.'}, function(ok){
         var s = $('#sb-opt').val();
         if (ok) post({cmd:'restorevol', rel:rel, snap:s}, done);
       });
@@ -564,7 +597,7 @@ $body.on('click', 'a[data-a]', function(){
     pickerWire(list, pool);
     break;
   case 'quota':
-    confirmBox('Show sizes for '+esc(pool)+'?',
+    confirmBox('Show sizes for '+esc(pname(pool))+'?',
       'Runs <b>btrfs quota enable</b>, which turns on space accounting so btrfs tracks how much each subvolume and snapshot uses. '+
       'It sets <b>no size limits</b>.<br><br>The first count runs in the background and can take a while on a big pool. '+
       'Afterwards, deleting snapshots and balancing do a bit more work. Turn it off any time with <b>btrfs quota disable /mnt/'+esc(pool)+'</b>.',
@@ -584,13 +617,13 @@ $body.on('click', 'a[data-a]', function(){
     var f = tr.attr('data-folder'), z = data.fs == 'zfs';
     swal({title:'Convert '+esc(f)+'?', type:'info', html:true, showCancelButton:true, confirmButtonText:'Convert', closeOnConfirm:true,
       text:'Makes <b>'+esc(f)+'</b> a '+kind()+'. '+(z ? 'Its files are copied in, which needs free space as big as the folder unless the pool has block cloning.' : 'Its files are copied in with reflinks, which take no extra space.')+
-        '<br><br>The folder is kept as <b>.'+esc(f)+'_old</b> until you delete it.'}, function(ok){
+        '<br><br>The folder is kept as <b>'+esc((rel === '' ? '.' : '')+f)+'.prev</b> until you delete it.'}, function(ok){
       if (ok) post({cmd:'convert', rel:rel, name:f}, function(r){ openPlugin(r.task, 'Convert '+f, '', 'sbReload'+idx); });
     });
     break;
   case 'revert':
     var pv = data.items[rel].prev;
-    swal({title:'Revert '+esc(pv)+'?', text:'<b>'+esc(pv)+'</b> goes back to how it was before its rollback (<b>'+esc(label)+'</b>). What it is now is kept as <b>'+esc(pv)+'_prev_…</b>, so you can revert to that too.', type:'warning', html:true, showCancelButton:true, confirmButtonText:'Revert', closeOnConfirm:true}, function(ok){
+    swal({title:'Revert '+esc(pv)+'?', text:'<b>'+esc(pv)+'</b> goes back to how it was before its rollback (<b>'+esc(label)+'</b>). What it is now is kept as <b>'+esc(pv)+'.prev</b>, so you can revert to that too.', type:'warning', html:true, showCancelButton:true, confirmButtonText:'Revert', closeOnConfirm:true}, function(ok){
       if (ok) post({cmd:'revert', rel:rel}, function(r){ load(); setTimeout(function(){ swal({title:'Reverted', text:r.msg, type:'success'}); }, 150); });
     });
     break;
@@ -609,7 +642,7 @@ $body.on('click', 'a[data-a]', function(){
     var zfs = data.fs == 'zfs', text = fwd
       ? 'Everything in <b>'+esc(label)+'</b> moves forward to how it was at '+esc(when(it.snaps[snap].created))+'. Changes made in it since it was made from <b>'+esc(it.at)+'</b> are lost.'
       : 'Everything in <b>'+esc(label)+'</b> goes back to how it was at '+esc(when(it.snaps[snap].created))+'. Changes made since then are lost.';
-    if (zfs && rel !== '') text += '<br><br>What it is now is kept as <b>'+esc(label)+'_prev_…</b>'+(newer.length ? ' with its '+newer.length+' newer snapshot'+(newer.length > 1 ? 's' : '') : '')+'. Revert undoes the rollback.';
+    if (zfs && rel !== '') text += '<br><br>What it is now is kept as <b>'+esc(label)+'.prev</b>'+(newer.length ? ' with its '+newer.length+' newer snapshot'+(newer.length > 1 ? 's' : '') : '')+'. Revert undoes the rollback.';
     else if (zfs && newer.length) {
       text += '<br><br>zfs also deletes the '+newer.length+' newer snapshot'+(newer.length > 1 ? 's' : '')+':<br>'+names(newer, esc);
       var nb = newer.filter(function(s){ return it.snaps[s].base; });
@@ -666,6 +699,8 @@ var ctl = {changed: function(){
   $('#sb-root .sb-snapshot').val(c.vol ? 'Snapshot ('+c.vol+')' : 'Snapshot').prop('disabled', !c.vol);
   $('#sb-root .sb-all').prop('checked', c.total + c.vols > 0 && c.sel == c.total && c.vol == c.vols);
   if (!multi && tabs[0] && tabs[0].data()) $('#sb-root .sb-add').val('Add ' + tabs[0].kind());
+  // Relative only where it does something: shown once a btrfs pool is listed.
+  $('#sb-root .sb-nestl').toggle(tabs.some(function(t){ return t.data() && t.data().fs == 'btrfs'; }));
 }};
 // label names a pool's item: just the name on a pool's own tab, pool/name here.
 function label(t, rel){ return multi ? t.pool + (rel ? '/' + rel : '') : (rel || t.pool); }
@@ -673,12 +708,13 @@ function label(t, rel){ return multi ? t.pool + (rel ? '/' + rel : '') : (rel ||
 function run(jobs){
   var left = jobs.length, failed = [];
   jobs.forEach(function(j){
-    j.t.post(j.args, function(r){
-      (r.failed || []).forEach(function(f){ failed.push(multi ? j.t.pool+': '+f : f); });
+    var end = function(list){
+      list.forEach(function(f){ failed.push(multi ? j.t.pool+': '+f : f); });
       if (--left) return;
       tabs.forEach(function(t){ t.selectAll(false); t.load(); });
       if (failed.length) oops('Some did not go through:\n' + failed.join('\n'));
-    });
+    };
+    j.t.post(j.args, function(r){ end(r.failed || []); }, function(e){ end([e]); });
   });
 }
 function start(list){
@@ -686,11 +722,23 @@ function start(list){
   if (!list.length) { $('#sb-root .sb-table').append('<tbody><tr><td colspan="10">No btrfs or zfs pools or drives are mounted.</td></tr></tbody>'); return; }
   list.forEach(function(p, i){
     var $b = $('<tbody>').attr('data-pool', p).appendTo('#sb-root .sb-table');
-    tabs.push(sbTab($b, p, multi, i, list.length == 1 || p == focus, ctl));
+    tabs.push(sbTab($b, p, multi, i, ctl));
   });
   if (focus) { var $f = $('#sb-root tbody').filter(function(){ return $(this).attr('data-pool') == focus; }); if ($f.length) $('html,body').scrollTop($f.offset().top - 80); }
 }
 $('#sb-root .sb-refresh').click(function(){ tabs.forEach(function(t){ t.load(); }); });
+// Auto-refresh (Snapshot Browser page only; off unless turned on in this
+// browser): every 5 s, skipped while a popup is open or the page is in the
+// background.
+var auto = null;
+$('#sb-root .sb-auto').prop('checked', localStorage.getItem('sbAuto') === '1').change(function(){
+  localStorage.setItem('sbAuto', this.checked ? '1' : '0');
+  clearInterval(auto); auto = null;
+  if (this.checked) auto = setInterval(function(){
+    if (document.hidden || $('.sweet-alert:visible').length) return;
+    tabs.forEach(function(t){ t.load(true); });
+  }, 5000);
+}).change();
 $('#sb-root .sb-all').change(function(){ var on = this.checked; tabs.forEach(function(t){ t.selectAll(on); }); });
 $('#sb-root .sb-add').click(function(){
   var ready = tabs.filter(function(t){ return t.data(); });
@@ -736,6 +784,9 @@ $('#sb-root .sb-prune').click(function(){
   });
 });
 $('#sb-root .sb-folders').change(function(){ tabs.forEach(function(t){ t.load(); }); });
+$('#sb-root .sb-nest').prop('checked', localStorage.getItem('sbNest') !== '0').change(function(){
+  localStorage.setItem('sbNest', this.checked ? '1' : '0'); tabs.forEach(function(t){ t.load(); });
+});
 $('#sb-root .sb-destructive').change(function(){
   var on = this.checked;
   if (!on) { save(false); return; }

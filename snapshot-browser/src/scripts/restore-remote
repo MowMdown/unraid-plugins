@@ -4,7 +4,8 @@
 # that received it from this one: one send stream, the changes since the newest earlier
 # snapshot both ends have (a full copy when there is none), received:
 #   btrfs: into /mnt/<target>/.snapshots/<rel>/, as a snapshot of <rel>
-#   zfs:   into <target>/<rel> (read-only, unmounted; made if missing)
+#   zfs:   into <target>/<this server>/<rel> (read-only, unmounted; its
+#          parents unmounted too), never into a live dataset
 # From there the Snapshot Browser restores files or the whole thing.
 set -uo pipefail
 fs=$1 server=$2 host=$3 port=$4 rpool=$5 rel=$6 want=$7 tpool=$8 tz=$9
@@ -46,7 +47,7 @@ list=$(remote list "$rpool" "$rel" 2>"$tmp/err") || fail "$(why "$tmp/err")"
 mapfile -t there < <(php -r '$j = json_decode(stream_get_contents(STDIN), true); foreach ($j["snaps"] ?? [] as $s) echo "$s\n";' <<<"$list")
 declare -A here=()
 if [ "$fs" = zfs ]; then
-    dst=$tz/$rel
+    dst=$tz/$(hostname)/$rel
     if zfs list -H "$dst" >/dev/null 2>&1; then
         while read -r s; do here[${s#*@}]=1; done < <(zfs list -H -o name -t snapshot -d 1 "$dst")
     fi
@@ -65,19 +66,23 @@ $found || fail "$server has no copy $rel@$want"
 
 if [ "$fs" = zfs ]; then
     if zfs list -H "$dst" >/dev/null 2>&1; then
-        [ -n "$parent" ] || fail "$dst exists here but shares no snapshot with the copy on $server"
+        [ -n "$parent" ] || fail "$dst exists here but shares no snapshot with the copy on $server: delete it to fetch a full copy"
         partial="$dst@$want"
         recv=(zfs recv -u "$dst@$want")
     else
         parent=""
-        p=${dst%/*}
-        [ "$p" = "$tz" ] || zfs list -H "$p" >/dev/null 2>&1 || zfs create -p "$p" || fail "create $p"
+        # Parents unmounted, so no folder or share shows up for them.
+        p=$tz
+        IFS=/ read -ra parts <<<"${dst#"$tz"/}"
+        for part in "${parts[@]:0:${#parts[@]}-1}"; do
+            p=$p/$part
+            zfs list -H "$p" >/dev/null 2>&1 || zfs create -o canmount=off "$p" || fail "create $p"
+        done
         partial=$dst
         recv=(zfs recv -u -o canmount=noauto -o readonly=on "$dst@$want")
     fi
 else
-    [ -e "/mnt/$tpool/.snapshots" ] || btrfs subvolume create "/mnt/$tpool/.snapshots" >/dev/null || fail "create /mnt/$tpool/.snapshots"
-    mkdir -p "$tdir" || fail "mkdir $tdir"
+    mkmirror "$tpool" "$rel" || fail "mkdir $tdir"
     "$(dirname "$0")/clean-incomplete" "/mnt/$tpool"
     exec 9>/var/run/snapshot-browser-recv.lock
     flock -s 9

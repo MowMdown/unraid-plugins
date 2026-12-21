@@ -27,7 +27,7 @@ if ($cmd == 'destructive') {
   reply(['ok' => true, 'destructive' => $set['destructive']]);
 }
 if (in_array($cmd, ['schedules', 'saveschedules', 'runschedule', 'runrepl'])) require __DIR__.'/actions/schedules.php';
-if (in_array($cmd, ['remotes', 'saveremotes', 'testremote', 'remoteinv', 'restoreremote'])) require __DIR__.'/actions/remote.php';
+if (in_array($cmd, ['remotes', 'saveremotes', 'testremote', 'remotetargets', 'remoteinv', 'restoreremote'])) require __DIR__.'/actions/remote.php';
 // The file browser sends only a path; the pool tab sends its pool.
 $pool = $_POST['pool'] ?? pool_of($pools, $_POST['path'] ?? '');
 $kinds = $cmd == 'marks' ? child_kinds($_POST['path'] ?? '') : [];
@@ -36,7 +36,7 @@ if (!isset($pools[$pool])) fail("$pool is not a btrfs or zfs pool");
 ['fs' => $fs, 'z' => $z] = $pools[$pool];
 $top = "/mnt/$pool";
 
-$items = listing($top, $z, $fs);
+$items = listing($top, $z, $fs, !in_array($cmd, ['history', 'versions', 'download', 'restore']));
 // Copies replicated to other pools. One gone from here with copies left
 // only there shows like a received one, to restore from them.
 foreach (away($items, $pools, $pool, $fs) as $r => $l) {
@@ -91,6 +91,7 @@ function held($items, $n) {
 }
 // A copy on another pool ("<snapshot>@<pool>", see away) to work from.
 $aw = $items[$rel]['away'][$snap] ?? null;
+if ($cmd == 'diff') require __DIR__.'/actions/diff.php';
 $group = ['create' => 'subvol', 'rename' => 'subvol', 'delete' => 'subvol', 'quota' => 'subvol',
   'snapshot' => 'snapshot', 'snapshots' => 'snapshot', 'renamesnap' => 'snapshot', 'hold' => 'snapshot', 'release' => 'snapshot', 'deletesnap' => 'snapshot', 'deletesnaps' => 'snapshot',
   'restorevol' => 'restore', 'rollback' => 'rollback', 'revert' => 'rollback', 'replicate' => 'replicate', 'convert' => 'convert'][$cmd] ?? null;

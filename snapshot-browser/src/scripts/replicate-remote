@@ -27,6 +27,8 @@ fail() {
 
 # shellcheck source-path=SCRIPTDIR source=remote-ssh
 . "$(dirname "$0")/remote-ssh"
+# shellcheck source-path=SCRIPTDIR source=space
+. "$(dirname "$0")/space"
 # json <field path>: reads a JSON answer on stdin, prints the field.
 # shellcheck disable=SC2016 # PHP code, not shell
 json() { php -r '$j = json_decode(stream_get_contents(STDIN), true); foreach (explode(".", $argv[1]) as $k) $j = $j[$k] ?? null; echo is_array($j) ? json_encode($j) : $j;' "$1"; }
@@ -65,6 +67,8 @@ info=$(remote info 2>"$tmp/err") || fail "$(why "$tmp/err")"
 rfs=$(json "pools.$rpool.fs" <<<"$info")
 [ -n "$rfs" ] || fail "$server does not offer /mnt/$rpool to this server (or it is not mounted there)"
 [ "$rfs" = "$fs" ] || fail "/mnt/$rpool on $server is $rfs, not $fs"
+# shellcheck disable=SC2016 # PHP code, not shell
+rfree=$(php -r '$j = json_decode(stream_get_contents(STDIN), true); printf("%.0f", $j["pools"][$argv[1]]["free"] ?? 0);' "$rpool" <<<"$info")
 # The snapshots of <rel> the server has received.
 there=$(remote list "$rpool" "$rel" 2>"$tmp/err") || fail "$(why "$tmp/err")"
 declare -A have=()
@@ -101,7 +105,7 @@ if [ ${#after[@]} -eq 0 ]; then
         zfs snapshot "$src@$n" || fail "snapshot $src@$n"
         made="$src@$n"
     else
-        mkdir -p "$sdir" || fail "mkdir $sdir"
+        mkmirror "$spool" "$rel" || fail "mkdir $sdir"
         btrfs subvolume snapshot -r "$src" "$sdir/$n" >/dev/null || fail "snapshot $sdir/$n"
         made="$sdir/$n"
         btrfs filesystem sync "/mnt/$spool"
@@ -120,6 +124,10 @@ for n in "${after[@]}"; do
         send=(btrfs send -q)
         [ -n "$prev" ] && send+=(-p "$sdir/$prev")
         send+=("$sdir/$n")
+    fi
+    if [ -z "$prev" ]; then
+        if [ "$fs" = zfs ]; then need_space "$(zfs_size "$src@$n" "${raw[@]}")" "$rfree" "$server:$rpool"
+        else quota_on "/mnt/$spool"; need_space "$(btrfs_size "/mnt/$spool" "$sdir/$n")" "$rfree" "$server:$rpool"; fi
     fi
     if [ -n "$prev" ]; then say "Sending $n (changes since $prev)"; else say "Full send of $n"; fi
     # The server receives it and answers with the size and sha256 it got;

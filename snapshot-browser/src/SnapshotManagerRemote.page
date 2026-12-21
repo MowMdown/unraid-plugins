@@ -1,4 +1,4 @@
-Menu="SnapshotManager:3"
+Menu="SnapshotManager:4"
 Title="Remote"
 Tag="globe"
 Markdown="false"
@@ -77,7 +77,7 @@ Markdown="false"
 
 <div class="title"><span class="left"><i class="fa fa-undo title"></i>Restore from paired servers</span></div>
 <blockquote class="inline_help">
-<p>What a paired server received from this one, on each pool it offers. <b>Restore Snapshot</b> next to a server: choose the source (when it holds more than one), the snapshot and the pool here to fetch it into, of the same kind: btrfs into <b>/mnt/&lt;pool&gt;/.snapshots/&lt;name&gt;</b>, zfs as <b>&lt;pool&gt;/&lt;name&gt;</b> (read-only). Only the changes since the newest earlier snapshot the pool still has are sent. From there, the Snapshot Browser restores files or the whole thing.</p>
+<p>What a paired server received from this one, on each pool it offers. <b>Restore Snapshot</b> next to a server: choose the source, the snapshot and the target pool here, of the same kind. The snapshot is fetched (only the changes since the newest earlier snapshot the target still has), then <b>Action</b> picks what happens: <b>Restore</b> it where there is none, <b>Restore a copy next to it</b> (<b>&lt;name&gt;.restore</b>, or <b>.&lt;name&gt;</b> at the top of the pool so no share is made), <b>Roll back</b> or <b>Fast forward</b> the live one (cannot be undone on btrfs), or <b>Only fetch the snapshot</b> to look at first.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbm-inv"><tbody></tbody></table>
@@ -120,7 +120,7 @@ $(function(){
   // The pools a server offers this one, as its last test found them.
   var offer = function(o){
     var k = Object.keys(o || {});
-    return k.length ? k.map(function(p){ return esc(p)+' <span class="sbs-empty">('+esc(o[p])+')</span>'; }).join(', ') : '<span class="sbs-empty">test to find out</span>';
+    return k.length ? k.map(function(p){ return esc(pname(p))+' <span class="sbs-empty">('+esc(o[p])+')</span>'; }).join(', ') : '<span class="sbs-empty">test to find out</span>';
   };
   // changed: section k differs from what is saved. The list: rows added,
   // removed or edited; send and accept: a saved server's picks.
@@ -169,7 +169,7 @@ $(function(){
       $a.append('<tr data-i="'+i+'"'+(r.acc ? '' : ' class="off"')+'><td><input type="checkbox" class="on"'+(r.acc ? ' checked' : '')+'></td>'+
         '<td class="nm">'+n+'</td>'+
         '<td>'+Object.keys(pools).concat(r.pools.filter(function(p){ return !(p in pools); })).map(function(p){
-          return '<label class="pl"><input type="checkbox" class="pool" value="'+esc(p)+'"'+(r.pools.indexOf(p) >= 0 ? ' checked' : '')+'>'+esc(p)+' <span class="sbs-empty">('+esc(pools[p] || 'not mounted')+')</span></label>';
+          return '<label class="pl"><input type="checkbox" class="pool" value="'+esc(p)+'"'+(r.pools.indexOf(p) >= 0 ? ' checked' : '')+'>'+esc(pname(p))+' <span class="sbs-empty">('+esc(pools[p] || 'not mounted')+')</span></label>';
         }).join('')+'</td>'+
         '<td><input type="text" class="from" value="'+esc(r.from)+'" placeholder="any host"></td></tr>');
     });
@@ -282,6 +282,8 @@ $(function(){
   // source (only when it holds more than one), the date and snapshot
   // (newest first), and the pool here to fetch it into (same kind, its
   // source pool first).
+  // A pool shows by its name; a drive under /mnt/disks (Unassigned Devices) by its own.
+  function pname(p){ return String(p).replace(/^disks\//, ''); }
   // when: the day and time in an autosnap_ name, or '' for another name.
   var when = function(n){ var m = /^autosnap_(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/.exec(n); return m ? m[1]+'-'+m[2]+'-'+m[3]+' '+m[4]+':'+m[5] : ''; };
   $('#sbm').on('click', '.sbm-rs', function(){
@@ -297,38 +299,68 @@ $(function(){
       });
       if (!copies.length) { swal({title:'Nothing to restore', text:server+' holds no copies from this server yet.', type:'info'}); return; }
       copies.sort(function(a, b){ return a.from.localeCompare(b.from) || a.rp.localeCompare(b.rp); });
-      // Which source: picked only when the server holds more than one copy.
+      // Source always shows, so it is clear what is fetched.
       var one = copies.length == 1;
-      var body = 'Fetches '+(one ? '<b>'+esc(copies[0].from)+'</b> (on '+esc(copies[0].rp)+')' : 'a snapshot this server sent to <b>'+esc(server)+'</b>')+' back into a pool here. Only the changes since the newest earlier snapshot the pool still has are sent.<br><br>'+
-        '<table class="sbm-pick"><tr'+(one ? ' style="display:none"' : '')+'><td>Source:</td><td><select id="sbm-r-src">'+copies.map(function(c, i){
-          return '<option value="'+i+'">'+esc(c.from)+' (on '+esc(c.rp)+', '+c.snaps.length+')</option>'; }).join('')+'</select></td></tr>'+
+      var body = 'Fetches '+(one ? '<b>'+esc(server+':'+pname(copies[0].rp)+'/'+copies[0].n)+'</b>' : 'a snapshot this server sent to <b>'+esc(server)+'</b>')+' back into a pool here. Only the changes since the newest earlier snapshot the pool still has are sent.<br><br>'+
+        '<table class="sbm-pick"><tr><td>Source:</td><td><select id="sbm-r-src">'+copies.map(function(c, i){
+          return '<option value="'+i+'">'+esc(server+':'+pname(c.rp)+'/'+c.n)+'</option>'; }).join('')+'</select></td></tr>'+
+        '<tr><td>Target:</td><td><select id="sbm-r-to"></select></td></tr>'+
         '<tr><td>Date:</td><td><select id="sbm-r-day"></select></td></tr>'+
         '<tr><td>Snapshot:</td><td><select id="sbm-r-snap"></select></td></tr>'+
-        '<tr><td>Restore to:</td><td><select id="sbm-r-to"></select></td></tr></table>'+
+        '<tr><td>Action:</td><td><select id="sbm-r-act"></select></td></tr></table>'+
         '<p id="sbm-r-note" style="margin:0 0 12px"></p>';
       swal({title:'Restore from '+esc(server), text:body, html:true, type:'info', customClass:'sbm-pickw', showCancelButton:true, confirmButtonText:'Restore', closeOnConfirm:true}, function(ok){
         if (!ok) return;
-        var c = copies[$('#sbm-r-src').val()], snap = $('#sbm-r-snap').val(), to = $('#sbm-r-to').val();
+        var c = copies[$('#sbm-r-src').val()], snap = $('#sbm-r-snap').val(), to = $('#sbm-r-to').val(), act = $('#sbm-r-act').val();
         if (!snap || !to) { if (!to) oops('No '+c.fs+' pool here to restore into'); return; }
-        post({cmd:'restoreremote', server:server, rpool:c.rp, name:c.n, snap:snap, target:to}, function(x){ openPlugin(x.task, 'Restore '+c.n+'@'+snap+' from '+server, '', ''); });
+        var args = {csrf_token:csrf_token, cmd:'restoreremote', server:server, rpool:c.rp, name:c.n, snap:snap, target:to, action:act};
+        var go = function(){
+          $.post(url, args, function(x){
+            if (x && x.error) { oops(x.error); return; }
+            // Something uses it (a rollback): say what, then go on only if asked.
+            if (x && x.inuse) { setTimeout(function(){ swal({title:esc(x.title), text:x.inuse.map(esc).join('<br>')+'<br><br>'+esc(x.risk), type:'warning', html:true, showCancelButton:true, confirmButtonText:'Continue', cancelButtonText:'Abort', closeOnConfirm:true}, function(ok){ if (ok) { args.force = 1; go(); } }); }, 150); return; }
+            openPlugin(x.task, $('#sbm-r-act option:selected').text() || ('Restore '+c.n+'@'+snap+' from '+server), '', '');
+          }, 'json').fail(function(x){ oops('Request failed: '+x.status); });
+        };
+        go();
       });
+      // Action: what fits the pool picked. Live there: a copy next to it, or
+      // roll it back (or forward) to the snapshot. Not there: restore it.
+      // Either way the snapshot alone can be fetched, to look at first.
+      var fillAction = function(){
+        var c = copies[$('#sbm-r-src').val()], snap = $('#sbm-r-snap').val() || '', to = $('#sbm-r-to').val() || '', was = $('#sbm-r-act').val();
+        var live = ((r.live || {})[to] || {})[c.n], name = c.n.split('/').pop(), w = when(snap);
+        var fwd = live && live.taken && w && new Date(w.replace(' ', 'T')).getTime() / 1000 > live.taken;
+        var opts = live ? [['next', 'Restore a copy next to it'], ['roll', (fwd ? 'Fast forward ' : 'Roll back ')+name], ['keep', 'Only fetch the snapshot']]
+          : [['restore', 'Restore '+name], ['keep', 'Only fetch the snapshot']];
+        $('#sbm-r-act').html(opts.map(function(o){ return '<option value="'+o[0]+'"'+(o[0] == was ? ' selected' : '')+'>'+esc(o[1])+'</option>'; }).join(''));
+        var act = $('#sbm-r-act').val();
+        var note = !to ? '<span style="color:#e68a00">No '+esc(c.fs)+' pool here to restore into.</span>'
+          : (act == 'next' ? 'Creates a new copy next to existing data, nothing overwritten.'
+          : act == 'restore' ? 'Makes a writable <b>'+esc(c.n)+'</b> there.'
+          : act == 'keep' ? 'Only the snapshot is fetched, to browse or restore from later.'
+          : '<span style="color:#d44">Resets data to selected snapshot. '+(c.fs == 'zfs' ? 'Old data is kept as '+esc(name)+'.prev.' : 'This cannot be undone.')+'</span>');
+        $('#sbm-r-note').html(note);
+        $('.sweet-alert button.confirm').text(act == 'roll' ? (fwd ? 'Fast forward' : 'Roll back') : act == 'keep' ? 'Fetch' : 'Restore');
+      };
       var fillSnaps = function(){
         var c = copies[$('#sbm-r-src').val()], d = $('#sbm-r-day').val();
         // The replication base there: what the next send builds on.
         var base = ((r.bases || {})[c.from] || {})[c.rp];
         $('#sbm-r-snap').html(c.snaps.filter(function(x){ return !d || (when(x) || 'other').slice(0, 10) == d; }).map(function(x){ return '<option value="'+esc(x)+'">'+esc(x)+(x === base ? ' (replication base)' : '')+'</option>'; }).join(''));
+        fillAction();
       };
       var fillCopy = function(){
         var c = copies[$('#sbm-r-src').val()], days = [], cnt = {}, src = c.from.split('/')[0];
         c.snaps.forEach(function(x){ var d = (when(x) || 'other').slice(0, 10); if (!cnt[d]) { cnt[d] = 0; days.push(d); } cnt[d]++; });
         $('#sbm-r-day').html('<option value="">All</option>'+days.map(function(d){ return '<option value="'+esc(d)+'">'+esc(d)+' ('+cnt[d]+')</option>'; }).join(''));
         var to = (r.pools[c.fs] || []).slice().sort(function(a, b){ return (a != src) - (b != src) || a.localeCompare(b); });
-        $('#sbm-r-to').html(to.map(function(p){ return '<option value="'+esc(p)+'">'+esc('/mnt/'+p)+'</option>'; }).join(''));
-        $('#sbm-r-note').html(to.length ? '' : '<span class="sb-warn">No '+esc(c.fs)+' pool here to restore into.</span>');
+        $('#sbm-r-to').html(to.map(function(p){ return '<option value="'+esc(p)+'">'+esc(pname(p))+'</option>'; }).join(''));
         fillSnaps();
       };
       $('#sbm-r-src').on('change', fillCopy);
       $('#sbm-r-day').on('change', fillSnaps);
+      $('#sbm-r-snap, #sbm-r-to, #sbm-r-act').on('change', fillAction);
       fillCopy();
     }, 'json').fail(function(x){ $b.prop('disabled', false); $res.empty(); oops('Request failed: '+x.status); });
   });

@@ -4,37 +4,10 @@
 
 // zfs keeps newer snapshots by swapping datasets instead of zfs rollback:
 // a clone of the snapshot is promoted (it takes the older snapshots) and
-// takes the dataset's name; the dataset becomes <name>_prev_<stamp>, with
+// takes the dataset's name; the dataset becomes <name>.prev (see prev_of), with
 // its newer snapshots, unmounted and tagged snapshot-browser:prev=<rel>.
-// Revert trades the two again; deleting the _prev keeps the rollback.
+// Revert trades the two again; deleting the .prev keeps the rollback.
 // The pool's root dataset can't be renamed: it still uses zfs rollback.
-
-// slot puts the mount settings of a dataset's place (canmount, mountpoint
-// as they were on the live one) on $ds: local values are set, others inherited.
-function slot($ds, $slot) {
-  foreach ($slot as $p => [$v, $src]) run($src == 'local' ? ['zfs', 'set', "$p=$v", $ds] : ['zfs', 'inherit', $p, $ds]);
-}
-// zswap swaps $in (unmounted) into the place of the live dataset $live;
-// $live becomes $out, unmounted and tagged with $rel. Undoes what it did
-// when a step fails.
-function zswap($live, $in, $out, $rel) {
-  $slot = ['canmount' => zprop($live, 'canmount'), 'mountpoint' => zprop($live, 'mountpoint')];
-  run(['zfs', 'set', 'canmount=noauto', $live]);
-  [$rc, , $err] = run(array_merge(['zfs', 'unmount'], empty($_POST['force']) ? [] : ['-f'], [$live]));
-  if ($rc != 0) { slot($live, $slot); run(['zfs', 'mount', $live]); return 'Cannot unmount it, nothing changed: '.trim($err); }
-  [$rc, , $err] = run(['zfs', 'rename', $live, $out]);
-  if ($rc != 0) { slot($live, $slot); run(['zfs', 'mount', $live]); return 'Cannot rename it, nothing changed: '.trim($err); }
-  [$rc, , $err] = run(['zfs', 'rename', $in, $live]);
-  if ($rc != 0) { run(['zfs', 'rename', $out, $live]); slot($live, $slot); run(['zfs', 'mount', $live]); return 'Revert failed, nothing changed: '.trim($err); }
-  // Coming back from a _prev: it is a clone of the one going out, so it
-  // takes its older snapshots back.
-  if (strpos(zprop($live, 'origin')[0], "$out@") === 0) run(['zfs', 'promote', $live]);
-  run(['zfs', 'inherit', 'snapshot-browser:prev', $live]);
-  slot($live, $slot);
-  if ($slot['canmount'][0] != 'off') run(['zfs', 'mount', $live]);
-  run(['zfs', 'set', "snapshot-browser:prev=$rel", $out]);
-  return '';
-}
 
 switch ($cmd) {
 case 'rollback':
@@ -44,7 +17,8 @@ case 'rollback':
   // place, then the old one is deleted; its snapshots, newer ones included,
   // are kept. To a btrfs copy on another pool: it is received here first
   // (a task), then the same.
-  if (!settings()['destructive']) fail('Turn on Destructive mode first');
+  // A rollback from the Remote tab's restore popup warns there instead.
+  if (!settings()['destructive'] && empty($remoteRoll)) fail('Turn on Destructive mode first');
   if (!$isItem || (!$isSnap && !$aw)) fail('Unknown snapshot');
   if ($aw && $fs == 'zfs') fail('zfs rolls back only to its own snapshots. Restore the copy on '.$aw['pool'].' as a new dataset instead.');
   if (!empty($items[$rel]['recv'])) fail('This is a received copy: use Restore instead');
@@ -64,18 +38,8 @@ case 'rollback':
     // Child datasets would go with the renamed one.
     $kids = array_values(array_filter(array_map('strval', array_keys($items)), fn($k) => strpos($k, "$rel/") === 0));
     if ($kids) fail("$label has child datasets (".implode(', ', $kids)."): move them out first.");
-    $st = stamp();
-    $tmp = "{$ds}_rollback_$st"; $out = "{$ds}_prev_$st";
-    // The clone gets the dataset's own settings (compression, quota, ...);
-    // mount settings come with the swap, encryption ones with the clone.
-    $opt = ['-o', 'canmount=noauto'];
-    [, $props] = run(['zfs', 'get', '-H', '-p', '-s', 'local', '-o', 'property,value', 'all', $ds]);
-    foreach (array_filter(explode("\n", trim($props))) as $l) {
-      [$p, $v] = explode("\t", $l) + ['', ''];
-      if (in_array($p, ['mountpoint', 'canmount', 'keylocation', 'keyformat', 'pbkdf2iters', 'encryption']) || strpos($p, 'snapshot-browser:') === 0) continue;
-      array_push($opt, '-o', "$p=$v");
-    }
-    must(array_merge(['zfs', 'clone'], $opt, ["$ds@$snap", $tmp]));
+    $tmp = stage_path(dirname($ds)); $out = prev_of($ds, $z, fn($n) => zprop($n, 'type')[0] !== '');
+    must(array_merge(['zfs', 'clone'], zclone_opts($ds), ["$ds@$snap", $tmp]));
     [$rc, , $err] = run(['zfs', 'promote', $tmp]);
     if ($rc != 0) { run(['zfs', 'destroy', $tmp]); fail('Rollback failed, nothing changed: '.trim($err)); }
     if ($e = zswap($ds, $tmp, $out, $rel)) {
@@ -99,24 +63,30 @@ case 'rollback':
     $items[$rel]['snaps'][$snap] = ['path' => snapdir($top, $rel)."/$snap"];
     $done = 'Rolled back';
   }
+  // The new one is made under a staging name first, then swapped in.
+  $tmp = stage_path(dirname($path));
+  [$rc, , $err] = run(['btrfs', 'subvolume', 'snapshot', $items[$rel]['snaps'][$snap]['path'], $tmp]);
+  if ($rc != 0) fail('Rollback failed, nothing changed: '.trim($err));
   $old = dirname($path).'/.'.basename($path).'.rollback-'.stamp();
-  if (!@rename($path, $old)) fail("Cannot move $path aside");
-  [$rc, , $err] = run(['btrfs', 'subvolume', 'snapshot', $items[$rel]['snaps'][$snap]['path'], $path]);
-  if ($rc != 0) { @rename($old, $path); fail('Rollback failed, nothing changed: '.trim($err)); }
+  if (!@rename($path, $old)) { run(['btrfs', 'subvolume', 'delete', $tmp]); fail("Cannot move $path aside"); }
+  if (!@rename($tmp, $path)) { @rename($old, $path); run(['btrfs', 'subvolume', 'delete', $tmp]); fail('Rollback failed, nothing changed'); }
   [$rc, , $err] = run(['btrfs', 'subvolume', 'delete', $old]);
   if ($rc != 0) reply(['msg' => "$done $label to $snap, but the old copy could not be deleted: $old (".trim($err).')']);
   reply(['msg' => "$done $label to $snap"]);
 
 case 'revert':
-  // zfs: make a _prev (rel) the live dataset again; the live one becomes
-  // a _prev in its place.
+  // zfs: make a .prev (rel) the live dataset again; the live one becomes
+  // a .prev in its place. The .prev moves to a staging name first, so the
+  // live one can take its name.
   if (!settings()['destructive']) fail('Turn on Destructive mode first');
   $live = $items[$rel]['prev'] ?? null;
   if ($fs != 'zfs' || $live === null) fail('Not a dataset from before a rollback');
   if (!isset($items[$live]) || !empty($items[$live]['recv']) || $live === '') fail("$live is not here to revert");
   if (file_exists(STOPPING)) fail('The array is stopping');
   if ($items[$live]['mnt']) busy($items[$live]['mnt'], $live, 'Reverting while they run can crash them, and what they write during it can be lost.', true);
-  $out = "$z/{$live}_prev_".stamp();
-  if ($e = zswap("$z/$live", $ds, $out, $live)) fail($e);
+  $tmp = stage_path(dirname($ds));
+  must(['zfs', 'rename', $ds, $tmp]);
+  $out = prev_of("$z/$live", $z, fn($n) => zprop($n, 'type')[0] !== '');
+  if ($e = zswap("$z/$live", $tmp, $out, $live)) { run(['zfs', 'rename', $tmp, $ds]); fail($e); }
   reply(['msg' => "Reverted $live. What it was is kept as ".basename($out).'.']);
 }

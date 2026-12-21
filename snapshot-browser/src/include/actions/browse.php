@@ -73,8 +73,8 @@ if (in_array($cmd, ['versions', 'download', 'restore'])) {
   $mode = $_POST['mode'] ?? '';
   $kind = $fs == 'zfs' ? 'dataset' : 'subvolume';
   if ($mode == 'copy') {
-    $dest = "$live.restore_".($items[$crel]['away'][$snap]['name'] ?? $snap);
-    if (file_exists($dest)) fail(basename($dest).' already exists');
+    $dest = next_to($live, $top, $si['type'] == 'd');
+    if (file_exists($dest) || is_link($dest)) fail(basename($dest).' already exists');
   } elseif ($mode == 'replace') {
     if ($si['type'] == 'd') {
       if (file_exists($live) && !is_dir($live)) fail('A file is in the way');
@@ -92,26 +92,31 @@ if (in_array($cmd, ['versions', 'download', 'restore'])) {
   for ($d = dirname($live); !file_exists($d) && strpos($d, "$mnt/") === 0; $d = dirname($d)) array_unshift($miss, $d);
   foreach ($miss as $d) {
     if (!@mkdir($d)) fail("Cannot create $d");
-    $st = @stat(snappath($items, $crel, $snap, substr($d, strlen($mnt))));
-    if ($st) { chmod($d, $st['mode'] & 07777); chown($d, $st['uid']); chgrp($d, $st['gid']); }
+    like($d, snappath($items, $crel, $snap, substr($d, strlen($mnt))));
     out("Created folder $d\n");
   }
+  // A copy is made in a new private folder (.<hex>, 0700) beside it, then
+  // moved into place in one step. Only a folder that is still there is
+  // synced in place instead.
+  $inplace = $mode == 'replace' && $si['type'] == 'd' && (file_exists($live) || is_link($live));
+  if (!$inplace) {
+    $dir = stage_path(dirname($live));
+    if (!@mkdir($dir, 0700)) fail('Cannot create a folder for the restored copy');
+    $tmp = "$dir/item";
+    register_shutdown_function(function() use ($dir, $tmp) { if (file_exists($tmp)) run(['rm', '-rf', $tmp]); @rmdir($dir); });
+  }
   if ($mode == 'copy') {
-    must(['cp', '-a', '--reflink=auto', $src, $dest], true);
+    must(['cp', '-a', '-T', '--reflink=auto', $src, $tmp], true);
+    if (file_exists($dest) || is_link($dest) || !@rename($tmp, $dest)) fail('Cannot move it into place at '.$dest);
     reply(['msg' => 'Restored as '.$dest]);
   }
-  if ($si['type'] == 'd') {
+  if ($inplace) {
     // Make the folder match the snapshot exactly.
     must(['rsync', '-aHAX', '--delete', '--info=progress2', '--no-inc-recursive', "$src/", "$live/"], true);
   } else {
-    // Copy beside it, then swap in one step. The copy goes into a new private
-    // folder, so nothing already in the share can stand in for it.
-    $dir = dirname($live).'/.restoring-'.bin2hex(random_bytes(8));
-    if (!@mkdir($dir, 0700)) fail('Cannot create a folder for the restored copy');
-    $tmp = "$dir/file";
-    register_shutdown_function(function() use ($dir, $tmp) { @unlink($tmp); @rmdir($dir); });
+    // A file, or a deleted folder: copied whole, then swapped in.
     must(['cp', '-a', '-T', '--reflink=auto', $src, $tmp], true);
-    if (!@rename($tmp, $live)) fail('Replace failed');
+    if (!@rename($tmp, $live)) fail('Cannot move it into place at '.$live);
   }
   reply(['msg' => "Restored $live from $snap"]);
 }
@@ -171,7 +176,7 @@ if ($cmd == 'marks') {
   // is the snapshot a btrfs subvolume was made from (newer = fast forward).
   $at = [];
   foreach ($items as $it) if ($it['mnt'] && isset($it['at'])) $at[$it['mnt']] = $it['at'];
-  // zfs rollbacks' _prev datasets, by the live dataset they revert.
+  // zfs rollbacks' .prev datasets, by the live dataset they revert.
   $prevs = [];
   foreach ($items as $k => $it) if (isset($it['prev']) && !empty($items[$it['prev']]['mnt'])) $prevs[$items[$it['prev']]['mnt']][] = (string)$k;
   reply(['destructive' => settings()['destructive'], 'at' => (object)$at, 'prevs' => (object)$prevs, 'pool' => $pool, 'pools' => array_keys($pools), 'fs' => $fs, 'rels' => (object)$rels, 'targets' => $targets, 'remotes' => (object)remote_targets($fs), 'received' => (object)$recv, 'marks' => (object)($marks + $kinds), 'snapped' => $snapped, 'snaps' => (object)$snaps, 'away' => (object)$away, 'ro' => $ro]);
