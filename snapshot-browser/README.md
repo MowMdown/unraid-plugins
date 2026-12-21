@@ -101,17 +101,21 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   (read-only, unmounted; `<pool>/<server>` has canmount=off, so no share
   appears), tagged with where they came from (`<server>:<pool>/<rel>`). The
   receiving server's Snapshot Browser shows them like any received copy, as
-  `<server>/<rel>`, with `← server:pool/rel` in the Replication column; the
-  sending server shows `→ server:pool/rel` on the newest snapshot sent. Incremental after the first; encrypted zfs datasets
-  are sent raw. A copy counts only once the size and sha256 the receiver got
+  `<server>/<rel>`, with `← server` in the Replication column; the sending
+  server shows `→ server` on the newest snapshot sent. The tooltip gives the
+  full `server:pool/rel`. The newest copy received from a server is its
+  replication base on both ends. Incremental after the first; encrypted zfs
+  datasets are sent raw. A copy counts only once the size and sha256 the receiver got
   match what was sent; anything cut off is taken away. A copy only goes where
   that same source's copies are, or where nothing is yet: never next to a
   share of the receiving server's own (it would become that share's
   snapshot) nor among copies of something else. One replication of a source
   to a target runs at a time.
-- **Copies on paired servers** lists what a server received from this one.
-  **Restore** fetches a snapshot back into a pool of the same kind, as the
-  changes since the newest earlier snapshot both ends still have.
+- **Restore from paired servers**: **Restore Snapshot** next to a server
+  opens a popup with what it received from this one (source, date, snapshot,
+  the replication base marked) and the pool here to fetch it into, of the
+  same kind. Only the changes since the newest earlier snapshot both ends
+  still have are sent.
 - **Scheduled replication** (Schedules tab) can target `server/pool` too, with
   the same Mirror source or retention policy pruning as a local target. The
   copies there are pruned through the same forced command, which deletes only

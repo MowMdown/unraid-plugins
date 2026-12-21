@@ -230,18 +230,25 @@ function lock(it){ return it.ro ? ' <i class="fa fa-lock" title="Read-only" styl
 function browse(path){ return path ? '<a href="/Main/Browse?dir='+encodeURIComponent(path)+'" title="Browse"><i class="fa fa-folder-open-o"></i></a>' : ''; }
 function vol(r){ var it = data.items[r]; return !it.store && !it.recv; }
 // A replicated snapshot shows where it went (-> backup/appdata) or, on
-// the pool that received it, where it came from (<- cache/appdata). For a
-// paired server: -> tower:backup/appdata on the newest snapshot sent there
-// (its replication base), <- tower:cache/appdata on what it sent.
+// the pool that received it, where it came from (<- cache/appdata). A
+// paired server shows by name only (<- tower on what it sent, -> tower on
+// the newest snapshot sent there, its replication base), the full
+// tower:pool/path in the tooltip.
 // The replication base, the newest one shared with a pool, gets a badge.
 function remoteFrom(rel){ var f = (data.items[rel] || {}).from || ''; return f.indexOf(':') > 0 ? f : ''; }
+// remoteDir: '<- tower' or '-> tower, nas' with the full places as its tooltip.
+function remoteDir(arrow, servers, title){ return '<span class="sb-dir" title="'+esc(title)+'">'+esc(arrow+' '+servers.join(', '))+'</span>'; }
 function badge(sn, rel){
   var to = (sn.peers || []).map(function(q){ return q + '/' + rel; }), out = [];
   if (sn.recv) {
     var rf = remoteFrom(rel);
-    out.push('<span class="sb-dir" title="'+(rf ? 'Received from a paired server' : 'Received from another pool')+'">'+esc('\u2190 ' + (rf || to.join(', ') || 'another pool'))+'</span>');
+    if (rf) out.push(remoteDir('\u2190', [rf.split(':')[0]], 'Received from '+rf));
+    else out.push('<span class="sb-dir" title="Received from another pool">'+esc('\u2190 ' + (to.join(', ') || 'another pool'))+'</span>');
   } else if (to.length) out.push('<span class="sb-dir" title="Replicated to another pool">'+esc('\u2192 ' + to.join(', '))+'</span>');
-  if (sn.remote) out.push('<span class="sb-dir" title="The newest snapshot sent to this paired server">'+esc('\u2192 ' + sn.remote.map(function(t){ return t.replace('/', ':') + '/' + rel; }).join(', '))+'</span>');
+  if (sn.remote) {
+    var places = sn.remote.map(function(t){ return t.replace('/', ':') + '/' + rel; });
+    out.push(remoteDir('\u2192', sn.remote.map(function(t){ return t.split('/')[0]; }), 'The newest snapshot sent to '+places.join(', ')));
+  }
   return out.join(' ');
 }
 // Where a received item came from: the paired server and its pool, or the
@@ -346,7 +353,7 @@ function render(){
     var icon = '<i class="fa fa-database" style="color:#486dba"></i> ';
     var from = ghost ? received(rel) : '';
     var check = it.store ? '<td class="sb-cb"></td>' : ghost ? cb('sb-grp', rel, allSel(rel), 'Select all its snapshots') : cb('sb-vol', rel, vsel[rel]);
-    rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(root ? note() : '')+'</td><td class="sb-repl">'+(from ? '<span class="sb-dir">\u2190 '+esc(from)+'</span>' : '')+'</td><td></td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : prev ? '<span title="'+esc(it.prev)+' before a rollback">Previous</span>' : sub)+
+    rows.push('<tr data-rel="'+esc(rel)+'"'+(ghost ? ' class="sb-ghost" title="Received'+(from ? ' from '+esc(from) : '')+': not a writable '+kind()+' here. Restore makes one."' : '')+'>'+check+(root && !multi ? '<td'+pad(d)+'>' : '<td class="sb-toggle"'+pad(d)+'>'+caret(rel, n || root))+icon+'<b>'+esc(name)+'</b>'+lock(it)+(root ? note() : '')+'</td><td class="sb-repl">'+(!from ? '' : remoteFrom(rel) ? remoteDir('\u2190', [from.split(':')[0]], 'Received from '+from) : '<span class="sb-dir">\u2190 '+esc(from)+'</span>')+'</td><td></td><td>'+(root ? data.fs : '')+'</td><td>'+(root ? (/\//.test(pool) ? 'Drive' : 'Pool') : ghost ? 'Received' : prev ? '<span title="'+esc(it.prev)+' before a rollback">Previous</span>' : sub)+
       '</td><td>'+used(it.used)+'</td><td>'+(root ? total() : snaps.length)+'</td><td></td><td class="sb-act">'+acts.join('')+'</td></tr>');
     if (!open[rel]) return;
     if (it.store) held.forEach(function(r){

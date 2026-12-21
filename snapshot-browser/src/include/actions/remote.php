@@ -33,7 +33,12 @@ case 'remoteinv':
   // Where each could come back to: pools of its kind here.
   $to = [];
   foreach ($pools as $id => $p) $to[$p['fs']][] = $id;
-  reply(['there' => (object)($inv['pools'] ?? []), 'pools' => (object)$to]);
+  // The base kept for each copy there (the newest sent), to mark it:
+  // "<pool>/<rel>" => ["<its pool>" => snapshot].
+  $bases = [];
+  foreach (remote_bases() as $src => $there) foreach ((array)$there as $t => $n)
+    if (strpos($t, "$d[name]/") === 0) $bases[$src][substr($t, strlen($d['name']) + 1)] = $n;
+  reply(['there' => (object)($inv['pools'] ?? []), 'pools' => (object)$to, 'bases' => (object)$bases]);
 case 'restoreremote':
   // Fetch a copy (and what it builds on) back into a pool, as a task.
   $d = remote_send((string)($_POST['server'] ?? '')) ?? fail('No such paired server');

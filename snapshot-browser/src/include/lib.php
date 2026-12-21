@@ -332,6 +332,16 @@ function shares(&$items, $pools, $pool, $fs, $top) {
     foreach ((array)$there as $to => $n)
       if (isset($items[$rel]['snaps'][$n])) { $items[$rel]['snaps'][$n]['base'][] = $to; $items[$rel]['snaps'][$n]['remote'][] = $to; }
   }
+  // Copies received from a paired server (tagged <server>:<pool>/<rel>):
+  // the newest is what its next send builds on, and remote-serve never
+  // prunes it, so it is the base here too.
+  foreach ($items as &$it) {
+    $f = (string)($it['from'] ?? '');
+    if (empty($it['recv']) || !$it['snaps'] || strpos($f, ':') === false) continue;
+    $n = array_key_last($it['snaps']);
+    $it['snaps'][$n]['base'][] = explode(':', $f, 2)[0];
+  }
+  unset($it);
 }
 
 // away finds snapshots of this pool's subvolumes/datasets on other pools
