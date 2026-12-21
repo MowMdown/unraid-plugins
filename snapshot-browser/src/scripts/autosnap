@@ -40,7 +40,6 @@ if (stopping()) { say('the array is stopping; skipping'); exit(0); }
 $now = time();
 $jobs = schedules()['jobs'];
 $pools = pools();
-$snapmgr = snapmgr_jobs($pools);
 $set = settings();
 // A schedule of its own wins over a recursive one above it.
 $own = [];
@@ -53,7 +52,6 @@ foreach ($jobs as $j) {
   $ran++;
   if (stopping()) { say('stopping: '.$label.' and the rest skipped'); break; }
   try {
-    if (isset($snapmgr[$j['pool']."\n".$j['rel']])) throw new RuntimeException('snapmgr also schedules this one; skipped so the two do not prune each other\'s autosnaps');
     if (!isset($pools[$j['pool']])) throw new RuntimeException('pool not mounted');
     ['fs' => $fs, 'z' => $z] = $pools[$j['pool']];
     // Quiet policy: leave a pool whose disks sleep alone (Run now still runs).
@@ -65,13 +63,13 @@ foreach ($jobs as $j) {
       asleep_once("snap:$label", false);
     }
     $top = '/mnt/'.$j['pool'];
-    $items = listing($top, $z, $fs);
+    $items = listing($top, $z, $fs, false);
     $rel = $j['rel'];
     if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
     // What it covers: the one named, and with recursive everything nested
     // in it, except received copies (a snapshot would stop replication
     // into them), the .snapshots store, exclusions and children that
-    // snapmgr or a schedule of their own covers.
+    // a schedule of their own covers.
     $zname = fn($t) => $t === '' ? $z : "$z/$t";
     $show = fn($t) => $t === '' ? $j['pool'] : $t;
     $targets = [$rel];
@@ -79,7 +77,7 @@ foreach ($jobs as $j) {
       foreach ($items as $k => $it) {
         $k = (string)$k;
         if ($k === $rel || ($rel !== '' && strpos($k, "$rel/") !== 0) || $k === '.snapshots') continue;
-        if (!empty($it['recv']) || hidden($k, $set) || isset($snapmgr[$j['pool']."\n".$k]) || isset($own[$j['pool']."\n".$k])) continue;
+        if (!empty($it['recv']) || hidden($k, $set) || isset($own[$j['pool']."\n".$k])) continue;
         $targets[] = $k;
       }
 
@@ -109,15 +107,15 @@ foreach ($jobs as $j) {
 
     // Prune each one, keeping replication bases; received copies are their
     // replication schedule's to prune.
-    if (!$dry && $due) $items = listing($top, $z, $fs);
+    if (!$dry && $due) $items = listing($top, $z, $fs, false);
     shares($items, $pools, $j['pool'], $fs, $top);
     $pruned = 0;
     foreach ($targets as $t) {
       if (!isset($items[$t])) continue;
       $protect = [];
       foreach ($items[$t]['snaps'] as $n => $sn) if (!empty($sn['base']) || !empty($sn['holds'])) $protect[$n] = 1;
-      $own = array_keys(array_filter($items[$t]['snaps'], fn($sn) => empty($sn['recv'])));
-      foreach (autosnap_expired($j['keep'], $own, $protect) as $n) {
+      $mine = array_keys(array_filter($items[$t]['snaps'], fn($sn) => empty($sn['recv'])));
+      foreach (autosnap_expired($j['keep'], $mine, $protect) as $n) {
         say("$label: prune ".($t === $rel ? '' : $show($t).' @ ').$n);
         if ($dry) { $pruned++; continue; }
         if (stopping()) throw new RuntimeException("stopping, not finished ($pruned pruned)");

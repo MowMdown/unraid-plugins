@@ -219,7 +219,7 @@ function remote_learn($name, $offer) {
 // remote_targets: Replicate targets for a $fs source, "remote:<server>:<pool>" => label.
 function remote_targets($fs) {
   $t = [];
-  foreach (remotes()['send'] as $d) foreach ($d['pools'] as $p => $f) if ($f === $fs) $t["remote:$d[name]:$p"] = "$d[name]/$p";
+  foreach (remotes()['send'] as $d) foreach ($d['pools'] as $p => $f) if ($f === $fs) $t["remote:$d[name]:$p"] = "$d[name]:".preg_replace('#^disks/#', '', $p);
   return $t;
 }
 
@@ -272,16 +272,16 @@ function own_key() {
 // ssh_argv: the ssh command line to reach paired server $d, running
 // $request there, each argument URL-encoded (remote-serve reads it from
 // SSH_ORIGINAL_COMMAND).
-function ssh_argv($d, $request = []) {
+function ssh_argv($d, $request = [], $wait = 15) {
   return array_merge(['ssh', '-T', '-i', SSH_DIR.'/id_ed25519', '-p', (string)$d['port'],
     '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-o', 'LogLevel=ERROR', '-o', 'StrictHostKeyChecking=accept-new',
-    '-o', 'UserKnownHostsFile='.SSH_DIR.'/known_hosts', '-o', 'ConnectTimeout=15',
+    '-o', 'UserKnownHostsFile='.SSH_DIR.'/known_hosts', '-o', "ConnectTimeout=$wait",
     '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=4', 'root@'.$d['host']], $request ? [implode(' ', array_map('rawurlencode', $request))] : []);
 }
 // remote_ask runs one request that answers JSON; returns [data, error].
-function remote_ask($d, $request) {
+function remote_ask($d, $request, $wait = 15) {
   own_key();
-  [$rc, $out, $err] = run(ssh_argv($d, $request));
+  [$rc, $out, $err] = run(ssh_argv($d, $request, $wait));
   $j = json_decode($out, true);
   if ($rc != 0 || !is_array($j)) {
     $e = trim(preg_replace('/^snapshot-browser: /m', '', $err)) ?: "exit code $rc";

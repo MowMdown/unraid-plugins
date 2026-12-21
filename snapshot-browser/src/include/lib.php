@@ -14,8 +14,9 @@ function task($args) {
 // The task window inserts what it gets as HTML, and file names end up in it.
 function out($s) { publish('plugins', htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), 1, false); }
 function reply($data) {
-  // From the command line (scripts/autosnap) an error is an exception.
-  if (defined('SNAPSHOT_BROWSER_CLI')) { if (isset($data['error'])) throw new RuntimeException($data['error']); return; }
+  // From the command line (scripts/autosnap), or while try_listing runs, an
+  // error is an exception.
+  if (defined('SNAPSHOT_BROWSER_CLI') || !empty($GLOBALS['sb_throw'])) { if (isset($data['error'])) throw new RuntimeException($data['error']); return; }
   if (!TASK) { echo json_encode($data); exit; }
   if (isset($data['error'])) { out("Error: {$data['error']}\n"); out('_ERROR_'); out('_DONE_'); exit(1); }
   if (isset($data['msg'])) out($data['msg']."\n");
@@ -67,8 +68,7 @@ function must(array $argv, $stream = false) {
 }
 
 // pools returns mounted btrfs/zfs filesystems as id => [fs, zfs root dataset],
-// found the way snapmgr does: from /proc/mounts, not Unraid's pool list, so
-// pools, array disks and Unassigned Devices drives all count. The id is the
+// found from /proc/mounts, not Unraid's pool list, so pools, array disks and Unassigned Devices drives all count. The id is the
 // mountpoint under /mnt ("cache", "disk2", "disks/recon"). btrfs counts only
 // where its top level (subvolid=5) is mounted; zfs only a pool's root dataset.
 function pools() {
@@ -94,6 +94,14 @@ function pools() {
   }
   return $res;
 }
+// try_listing is listing for a page that shows many pools: one that cannot be
+// listed gives null instead of ending the request with its error.
+function try_listing($top, $z, $fs, $sizes = true) {
+  $GLOBALS['sb_throw'] = true;
+  try { return listing($top, $z, $fs, $sizes); }
+  catch (RuntimeException $e) { return null; }
+  finally { $GLOBALS['sb_throw'] = false; }
+}
 // pool_of finds the filesystem id holding an absolute path (deepest mount wins).
 function pool_of($pools, $path) {
   $best = '';
@@ -103,10 +111,90 @@ function pool_of($pools, $path) {
 }
 
 // store returns the btrfs snapshot folder at the top level, creating it
-// as a subvolume (like snapmgr) so snapshots of the top level skip it.
+// as a subvolume so snapshots of the top level skip it.
 function store($top) {
   if (!is_dir("$top/.snapshots")) must(['btrfs', 'subvolume', 'create', "$top/.snapshots"]);
   return "$top/.snapshots";
+}
+// A restore is made under a fresh hidden name, .<16 hex digits>, beside
+// where it goes, and renamed into place once complete: nothing half done is
+// ever at the final name, and nothing planted there can redirect it.
+function stage_path($dir) { return "$dir/.".bin2hex(random_bytes(8)); }
+// next_to: where "restore a copy next to it" puts $path. A folder at the
+// top of the pool becomes .<name>, so Unraid makes no share of it (rename
+// it to share it); another folder <name>.restore; a file <name>.restore.<ext>.
+function next_to($path, $top, $dir) {
+  if ($dir) return dirname($path) == $top ? "$top/.".basename($path) : "$path.restore";
+  $b = basename($path); $i = strrpos($b, '.');
+  return dirname($path).'/'.($i ? substr($b, 0, $i).'.restore'.substr($b, $i) : "$b.restore");
+}
+// prev_of: what a rollback or convert keeps of the one it replaces, as a
+// path or dataset name: <name>.prev beside it, .<name>.prev at the top of
+// the pool (no share); $taken says a name is in use, then .prev2, .prev3...
+function prev_of($rel, $top, $taken = null) {
+  $d = dirname($rel); $b = basename($rel);
+  for ($i = 1; ; $i++) {
+    $p = ($d == $top ? "$d/." : "$d/")."$b.prev".($i > 1 ? $i : '');
+    if (!$taken || !$taken($p)) return $p;
+  }
+}
+// snap_into makes a writable btrfs snapshot of $src at $dest by way of a
+// staging name; returns why not, or null.
+function snap_into($src, $dest) {
+  if (file_exists($dest) || is_link($dest)) return basename($dest).' already exists';
+  $tmp = stage_path(dirname($dest));
+  [$rc, , $err] = run(['btrfs', 'subvolume', 'snapshot', $src, $tmp]);
+  if ($rc != 0) return trim($err);
+  if (@rename($tmp, $dest)) return null;
+  run(['btrfs', 'subvolume', 'delete', $tmp]);
+  return 'Cannot move it into place at '.$dest;
+}
+// slot puts the mount settings of a dataset's place (canmount, mountpoint
+// as they were on the live one) on $ds: local values are set, others
+// inherited. canmount is always set: zfs refuses to inherit it, and left at
+// noauto the dataset would not mount at the next array start.
+function slot($ds, $slot) {
+  foreach ($slot as $p => [$v, $src]) run($src == 'local' || $p == 'canmount' ? ['zfs', 'set', "$p=$v", $ds] : ['zfs', 'inherit', $p, $ds]);
+}
+// zswap swaps $in (unmounted) into the place of the live dataset $live;
+// $live becomes $out, unmounted and tagged with $rel. Undoes what it did
+// when a step fails.
+function zswap($live, $in, $out, $rel) {
+  $slot = ['canmount' => zprop($live, 'canmount'), 'mountpoint' => zprop($live, 'mountpoint')];
+  // Only what was mounted is unmounted, and mounted again.
+  $mounted = zprop($live, 'mounted')[0] == 'yes';
+  $remount = function() use ($live, $slot, $mounted) { slot($live, $slot); if ($mounted) run(['zfs', 'mount', $live]); };
+  run(['zfs', 'set', 'canmount=noauto', $live]);
+  if ($mounted) {
+    [$rc, , $err] = run(array_merge(['zfs', 'unmount'], empty($_POST['force']) ? [] : ['-f'], [$live]));
+    if ($rc != 0) { $remount(); return 'Cannot unmount it, nothing changed: '.trim($err); }
+  }
+  [$rc, , $err] = run(['zfs', 'rename', $live, $out]);
+  if ($rc != 0) { $remount(); return 'Cannot rename it, nothing changed: '.trim($err); }
+  [$rc, , $err] = run(['zfs', 'rename', $in, $live]);
+  if ($rc != 0) { run(['zfs', 'rename', $out, $live]); $remount(); return 'Revert failed, nothing changed: '.trim($err); }
+  // Coming back from a .prev: it is a clone of the one going out, so it
+  // takes its older snapshots back.
+  if (strpos(zprop($live, 'origin')[0], "$out@") === 0) run(['zfs', 'promote', $live]);
+  run(['zfs', 'inherit', 'snapshot-browser:prev', $live]);
+  slot($live, $slot);
+  if ($mounted && $slot['canmount'][0] != 'off') run(['zfs', 'mount', $live]);
+  run(['zfs', 'set', "snapshot-browser:prev=$rel", $out]);
+  return '';
+}
+
+// zclone_opts: options for a clone that takes $ds's place: its own settings
+// (compression, quota, ...), unmounted; mount settings come with the swap
+// (zswap), encryption ones with the clone.
+function zclone_opts($ds) {
+  $opt = ['-o', 'canmount=noauto'];
+  [, $props] = run(['zfs', 'get', '-H', '-p', '-s', 'local', '-o', 'property,value', 'all', $ds]);
+  foreach (array_filter(explode("\n", trim($props))) as $l) {
+    [$p, $v] = explode("\t", $l) + ['', ''];
+    if (in_array($p, ['mountpoint', 'canmount', 'keylocation', 'keyformat', 'pbkdf2iters', 'encryption']) || strpos($p, 'snapshot-browser:') === 0) continue;
+    array_push($opt, '-o', "$p=$v");
+  }
+  return $opt;
 }
 // snapdir makes .snapshots/<rel> (or .snapshots/.root for the top level).
 // Each folder it creates takes the owner, group and mode of the matching
@@ -118,10 +206,27 @@ function snapdir($top, $rel) {
     if (is_dir($dir)) continue;
     if (!@mkdir($dir, 0755)) fail("Cannot create $dir");
     $src = $rel === '' ? $top : $top.'/'.implode('/', array_slice(explode('/', $rel), 0, $i + 1));
-    $st = @stat($src);
-    if ($st) { chmod($dir, $st['mode'] & 07777); chown($dir, $st['uid']); chgrp($dir, $st['gid']); }
+    like($dir, $src);
   }
   return $dir;
+}
+// like gives folder $dir the mode, owner and group of $src (if it is there).
+function like($dir, $src) {
+  $st = @stat($src);
+  if ($st) { chmod($dir, $st['mode'] & 07777); chown($dir, $st['uid']); chgrp($dir, $st['gid']); }
+}
+// parents makes the missing folders above $top/$rel, each like the matching
+// one in $store (a pool's .snapshots). A paired server's copies don't carry
+// that: with no $store they are made as Unraid makes a share's folder.
+function parents($top, $rel, $store) {
+  $sub = '';
+  foreach (array_slice(explode('/', $rel), 0, -1) as $part) {
+    $sub .= "/$part";
+    if (is_dir("$top$sub")) continue;
+    if (!@mkdir("$top$sub", 0755)) fail("Cannot create $top$sub");
+    if ($store !== null) like("$top$sub", "$store$sub");
+    else { chmod("$top$sub", 0777); chown("$top$sub", 'nobody'); chgrp("$top$sub", 'users'); }
+  }
 }
 
 // A relative name: path segments, no "..", nothing under a snapshot folder.
@@ -135,7 +240,9 @@ function valid_snap($s) { return (bool)preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.:+-
 // rel '' is the pool root; snapshots are oldest first. On btrfs, a
 // .snapshots/<rel> folder with no subvolume <rel> on this pool (snapshots
 // replicated from another pool) is an item with orphan set and no mnt.
-function listing($top, $z, $fs) {
+// $sizes false leaves out the btrfs qgroup sizes (used = null), for callers
+// that never show them.
+function listing($top, $z, $fs, $sizes = true) {
   $items = [];
   if ($fs == 'zfs') {
     foreach (explode("\n", trim(must(['zfs', 'list', '-H', '-p', '-o', 'name,used,mountpoint,readonly,mounted,snapshot-browser:from,snapshot-browser:prev', '-t', 'filesystem', '-r', $z]))) as $l) {
@@ -184,7 +291,7 @@ function listing($top, $z, $fs) {
     if (preg_match('/ path (.+)$/', $l, $m)) $ro[preg_replace('#^<FS_TREE>/#', '', $m[1])] = true;
   $items[''] = ['used' => $total !== false && $free !== false ? (int)($total - $free) : null, 'snaps' => [], 'mnt' => $top, 'ro' => false];
   // Per-subvolume sizes come from qgroups, which exist only with quotas on.
-  $qg = qgroups($top);
+  $qg = $sizes ? qgroups($top) : [];
   $snaps = [];
   $ids = [];
   foreach (explode("\n", trim(must(['btrfs', 'subvolume', 'list', $top]))) as $l) {
@@ -204,11 +311,12 @@ function listing($top, $z, $fs) {
   $tz = trim(must(['date', '+%z']));
   foreach (explode("\n", must(['btrfs', 'subvolume', 'list', '-s', $top])) as $l)
     if (preg_match('/ otime (\S+ \S+) path (.+)$/', $l, $m)) $otime[preg_replace('#^<FS_TREE>/#', '', $m[2])] = strtotime("$m[1] $tz");
-  // .snapshots/<rel>/<name> belongs to <rel>, matching snapmgr's layout;
+  // .snapshots/<rel>/<name> belongs to <rel>;
   // .snapshots/.root/<name> is the top level.
   foreach ($snaps as $s) {
     $rel = dirname(substr($s, strlen('.snapshots/')));
     if ($rel == '.root') $rel = '';
+    if ($rel == '.') continue;  // a subvolume right in .snapshots: not ours
     $name = basename($s);
     // A copy being received (or one that never finished:
     // scripts/clean-incomplete takes those away) has a marker beside it,
@@ -577,7 +685,7 @@ function hidden($rel, $set) {
 // ---- Scheduled snapshots (scripts/autosnap, run by cron every 15 min) ----
 // Each schedule names a subvolume/dataset and how many snapshots of each
 // period to keep. Only snapshots named autosnap_<stamp>_<period> are ever
-// taken or pruned, the names snapmgr and sanoid use, so manual snapshots
+// taken or pruned, the names sanoid uses too, so manual snapshots
 // are never touched; received copies (replication) are left to their
 // replication schedule, and a replication base is never pruned.
 // Set while the array is stopping (event/stopping), cleared once started.
@@ -715,7 +823,7 @@ function asleep_once($key, $on) {
 
 // stamp_time reads the time in a snapshot name: YYYYMMDD-HHMMSS (what
 // this plugin writes now), or the older YYYY-MM-DD_HH-MM-SS (colons too,
-// as snapmgr/sanoid write on zfs). null if it is neither.
+// as sanoid writes on zfs). null if it is neither.
 const STAMP = '(\d{8}-\d{6}|\d{4}-\d\d-\d\d_\d\d[-:]\d\d[-:]\d\d)';
 function stamp_time($s) {
   $d = preg_replace('/\D/', '', $s);
@@ -726,7 +834,7 @@ function stamp_time($s) {
 function stamp() { return date('Ymd-His'); }
 // autosnap_parse returns [time, period] for an autosnap name, or null.
 // New ones are autosnap_YYYYMMDD-HHMMSS_<suffix> (SUFFIX: h, d...);
-// older ones (and snapmgr/sanoid's, colons on zfs) spell the period
+// older ones (and sanoid's, colons on zfs) spell the period
 // out: autosnap_YYYY-MM-DD_HH-MM-SS_hourly. Both count the same.
 const SUFFIX = ['frequent' => 'f', 'hourly' => 'h', 'daily' => 'd', 'weekly' => 'w', 'monthly' => 'm', 'yearly' => 'y'];
 function autosnap_name($stamp, $period) { return "autosnap_{$stamp}_".SUFFIX[$period]; }
@@ -776,20 +884,4 @@ function autosnap_expired($keep, $names, $protect) {
   }
   asort($out);
   return array_keys($out);
-}
-// snapmgr_jobs names the subvolumes/datasets snapmgr also schedules
-// ("pool\nrel"): both taking and pruning autosnap_ ones would fight.
-function snapmgr_jobs($pools) {
-  $c = @json_decode(@file_get_contents('/boot/config/plugins/snapmgr/jobs.json'), true);
-  $res = [];
-  foreach ((array)($c['jobs'] ?? []) as $j) {
-    if (empty($j['enabled'])) continue;
-    foreach ($pools as $id => $p) {
-      if (($j['kind'] ?? '') == 'zfs' && $p['fs'] == 'zfs' && (($j['dataset'] ?? '') == $p['z'] || strpos($j['dataset'] ?? '', $p['z'].'/') === 0))
-        $res[$id."\n".(($j['dataset'] == $p['z']) ? '' : substr($j['dataset'], strlen($p['z']) + 1))] = 1;
-      if (($j['kind'] ?? '') == 'btrfs' && $p['fs'] == 'btrfs' && rtrim($j['mount'] ?? '', '/') == "/mnt/$id")
-        $res[$id."\n".trim($j['path'] ?? '', '/')] = 1;
-    }
-  }
-  return $res;
 }

@@ -86,7 +86,7 @@ function nested($dir, $fs, $z = null) {
   }
   if ($fs == 'btrfs') {
     // A subvolume root is inode 256.
-    [, $out] = run(['find', $dir, '-mindepth', '1', '-type', 'd', '-inum', '256']);
+    [, $out] = run(['find', $dir, '-xdev', '-mindepth', '1', '-type', 'd', '-inum', '256']);
     foreach (array_filter(explode("\n", trim($out))) as $p) $res[$p] = 1;
   } elseif ($z !== null) {
     [, $out] = run(['zfs', 'list', '-H', '-o', 'mountpoint', '-r', $z]);

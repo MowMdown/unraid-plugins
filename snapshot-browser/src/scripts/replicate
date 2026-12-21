@@ -22,6 +22,9 @@ fail() {
     exit 1
 }
 
+# shellcheck source-path=SCRIPTDIR source=space
+. "$(dirname "$0")/space"
+
 STOPPING=/var/run/snapshot-browser.stopping
 [ -e "$STOPPING" ] && fail "the array is stopping"
 
@@ -94,6 +97,7 @@ if [ "$fs" = zfs ]; then
     prev=$base
     for n in "${after[@]}"; do
         if [ -z "$prev" ]; then
+            need_space "$(zfs_size "$src@$n")" "$(zfs get -Hp -o value available "$tpool")" "$tpool"
             say "Full send of $n"
             partial=$dst
             send_recv zfs send "$src@$n" -- zfs recv -u -o canmount=noauto -o readonly=on "$dst@$n" || fail "send/recv of $n"
@@ -168,6 +172,10 @@ else
     prev=$base
     for n in "${after[@]}"; do
         [ -e "$tdir/$n" ] && fail "$tdir/$n already exists"
+        if [ -z "$prev" ]; then
+            quota_on "/mnt/$spool"
+            need_space "$(btrfs_size "/mnt/$spool" "$sdir/$n")" "$(df -B1 --output=avail "/mnt/$tpool" | tail -1 | tr -d ' ')" "$tpool"
+        fi
         # Marked while it is received (scripts/clean-incomplete takes away
         # a marked copy that never finished, and nothing else).
         : > "$tdir/.$n.receiving" || fail "cannot mark $tdir/$n as receiving"

@@ -3,9 +3,9 @@
 // Included by actions.php, which has checked the pool and listed it ($items).
 // btrfs: a new subvolume, filled with cp --reflink (no extra space). zfs: a
 // new dataset, filled with cp (free space as big as the folder, unless the
-// pool has block cloning). Then the folder becomes .<name>_old, kept until
-// the user deletes it (the dot: Unraid makes no share of a top-level dot
-// folder), and the new one takes its name. Runs as a task.
+// pool has block cloning). Then the folder becomes <name>.prev (.<name>.prev
+// at the top of the pool: Unraid makes no share of a dot folder), kept until
+// the user deletes it, and the new one takes its name. Runs as a task.
 switch ($cmd) {
 case 'convert':
   if (!$isItem || !empty($items[$rel]['recv']) || !$items[$rel]['mnt']) fail('Unknown '.($fs == 'zfs' ? 'dataset' : 'subvolume'));
@@ -17,8 +17,7 @@ case 'convert':
   $kid = $rel === '' ? $name : "$rel/$name";
   if (is_link($f) || !is_dir($f) || isset($items[$kid]) || isset(child_kinds($in)[$f])) fail("$f is not a plain folder");
   if ($fs == 'zfs' && !preg_match('/^[A-Za-z0-9_.: -]+$/', $name)) fail('zfs names take only letters, digits and _ . : - or space: rename the folder first');
-  $old = "$in/.{$name}_old";
-  if (file_exists($old)) fail("$old already exists: delete or rename it first");
+  $old = prev_of($f, "/mnt/$pool", fn($p) => file_exists($p) || is_link($p));
   if ($n = nested($f, $fs, $fs == 'zfs' ? $ds : null)) fail("$f holds other mounts, subvolumes or datasets (".implode(', ', array_slice($n, 0, 5))."): move them out first.");
   // Hard checks done; the rest the user may go past.
   if (!TASK) {
@@ -46,15 +45,14 @@ case 'convert':
     if ($need > $free) fail('Not enough free space, nothing changed');
   }
 
-  $st = stamp();
   if ($fs == 'zfs') {
-    $tmpds = "$ds/{$name}_convert_$st";
+    $tmpds = "$ds/".basename(stage_path(''));
     out("Creating dataset $tmpds\n");
     must(['zfs', 'create', $tmpds]);
     $tmp = zprop($tmpds, 'mountpoint')[0];
     $undo = function() use ($tmpds) { out("Undoing: destroying $tmpds\n"); run(['zfs', 'destroy', '-r', $tmpds]); };
   } else {
-    $tmp = "$in/.$name.convert-$st";
+    $tmp = stage_path($in);
     out("Creating subvolume $tmp\n");
     must(['btrfs', 'subvolume', 'create', $tmp]);
     $undo = function() use ($tmp) { out("Undoing: deleting $tmp\n"); run(['btrfs', 'subvolume', 'delete', $tmp]); };

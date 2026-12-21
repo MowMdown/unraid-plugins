@@ -264,10 +264,14 @@ case 'commit':
   if ($fs == 'zfs') {
     $got = zprop(ds($rel)."@$snap", 'snapshot-browser:pending')[0];
     if ($got === $want) { sh(['zfs', 'inherit', 'snapshot-browser:pending', ds($rel)."@$snap"]); answer(['ok' => true]); }
+    $waiting = $got !== '' && $got !== '-';
   } else {
     $got = @file_get_contents(sdir($rel)."/.$snap.receiving");
     if ($got === $want) { unlink(sdir($rel)."/.$snap.receiving"); answer(['ok' => true]); }
+    $waiting = $got !== false;
   }
+  // A copy already committed is not waiting: a repeated commit leaves it be.
+  if (!$waiting) bail("$rel@$snap is not waiting for a commit");
   drop($rel, $snap);
   bail('the copy did not arrive whole');
 case 'get':

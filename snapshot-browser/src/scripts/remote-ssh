@@ -13,6 +13,21 @@ remote() {
         -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$conf/ssh/known_hosts" \
         -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 "root@$host" "${a[*]}"
 }
+# mkmirror <pool> <rel>: makes .snapshots/<rel>, each new folder with the
+# owner and mode of the live one it stands for, or as Unraid makes a
+# share's folder when that is gone.
+mkmirror() {
+    local d="/mnt/$1/.snapshots" ref="/mnt/$1" part
+    [ -e "$d" ] || btrfs subvolume create "$d" >/dev/null || return 1
+    local IFS=/
+    for part in $2; do
+        d="$d/$part" ref="$ref/$part"
+        [ -d "$d" ] && continue
+        mkdir "$d" || return 1
+        if [ -d "$ref" ]; then chown --reference="$ref" "$d" && chmod --reference="$ref" "$d"
+        else chown nobody:users "$d" && chmod 777 "$d"; fi
+    done
+}
 # why <stderr file>: the reason the other end gave, or ssh's, readable.
 why() {
     if grep -qE 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed' "$1"; then
