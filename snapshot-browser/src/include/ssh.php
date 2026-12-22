@@ -1,10 +1,16 @@
 <?php
-// SSH between paired servers: keys, who may log in here, and requests to the
+// SSH between remote servers: keys, who may log in here, and requests to the
 // others. Part of lib.php; the lists of servers are in remote.php.
 
 const SSH_DIR = CONFIG.'/ssh';
 const SSH_KEY = SSH_DIR.'/id_ed25519';
 const KNOWN_HOSTS = SSH_DIR.'/known_hosts';
+// One login per server is shared by all requests to it and closes after 10
+// minutes without any, so the other end's log isn't full of logins. The socket
+// is our own: a shell opened by hand must never go over this connection, which
+// can only run remote-serve. scripts/remote-ssh has the same; scripts/stop-runs
+// closes them all.
+const SHARED_LOGIN = ['ControlMaster=auto', 'ControlPersist=10m', 'ControlPath=/var/run/snapshot-browser-ssh-%C'];
 // Spoken by scripts/remote-serve; both servers must have the same.
 const REMOTE_PROTOCOL = 4;
 const OTHER_VERSION = 'runs a different version of the plugin; update both';
@@ -45,6 +51,7 @@ function key_name($s) {
 
 // ---- authorized_keys ----
 
+// These lines find our block again, so their wording never changes.
 const AUTH_BEGIN = '# BEGIN snapshot-browser paired servers (managed by the plugin: Snapshot Browser > Remote)';
 const AUTH_END = '# END snapshot-browser paired servers';
 // sync_authorized_keys rewrites our block in root's authorized_keys to
@@ -85,7 +92,7 @@ function auth_line($a) {
 
 // ---- Requests ----
 
-// own_key is this server's public key for logging in to paired servers,
+// own_key is this server's public key for logging in to remote servers,
 // made on first use.
 function own_key() {
   if (!is_file(SSH_KEY)) {
@@ -97,12 +104,13 @@ function own_key() {
   return trim((string)@file_get_contents(SSH_KEY.'.pub'));
 }
 
-// ssh_argv: the ssh command line to reach paired server $d, running
+// ssh_argv: the ssh command line to reach remote server $d, running
 // $request there, each argument URL-encoded (remote-serve reads it from
 // SSH_ORIGINAL_COMMAND).
 function ssh_argv($d, $request = [], $wait = 15) {
   $options = ['BatchMode=yes', 'IdentitiesOnly=yes', 'LogLevel=ERROR', 'StrictHostKeyChecking=accept-new',
-    'UserKnownHostsFile='.KNOWN_HOSTS, "ConnectTimeout=$wait", 'ServerAliveInterval=30', 'ServerAliveCountMax=4'];
+    'UserKnownHostsFile='.KNOWN_HOSTS, "ConnectTimeout=$wait", 'ServerAliveInterval=30', 'ServerAliveCountMax=4',
+    ...SHARED_LOGIN];
   $argv = ['ssh', '-T', '-i', SSH_KEY, '-p', (string)$d['port']];
   foreach ($options as $o) array_push($argv, '-o', $o);
   $argv[] = "root@$d[host]";
@@ -120,7 +128,7 @@ function remote_ask($d, $request, $wait = 15) {
 }
 // ssh_error says what to do about a login that is refused.
 function ssh_error($d, $why) {
-  $servers = 'Remote > Paired servers';
+  $servers = 'Remote > Remote Servers';
   if (preg_match('/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed/', $why))
     return "$d[host] answers with a different SSH host key than when this server first logged in. "
       ."If it was reinstalled, remove it under $servers, Apply, then add it again";
@@ -139,8 +147,10 @@ function remote_info($d, $wait = 15) {
   return [$info, null];
 }
 // forget_host takes a server's host key out of known_hosts, so the next
-// login takes the key it answers with (a new address, or a reinstall).
+// login takes the key it answers with (a new address, or a reinstall), and
+// closes the login still open there.
 function forget_host($host, $port) {
+  run(['ssh', '-O', 'exit', '-o', SHARED_LOGIN[2], '-p', (string)$port, "root@$host"]);
   if (!is_file(KNOWN_HOSTS)) return;
   run(['ssh-keygen', '-R', $port == 22 ? $host : "[$host]:$port", '-f', KNOWN_HOSTS]);
   @unlink(KNOWN_HOSTS.'.old');

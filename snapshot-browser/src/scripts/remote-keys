@@ -1,6 +1,6 @@
 #!/usr/bin/php -q
 <?php
-// remote-keys [--remove]: puts the paired servers that may send here
+// remote-keys [--remove]: puts the remote servers that may send here
 // (Remote > Accept from) into root's authorized_keys, or takes them all
 // out (--remove, when the plugin goes). Run at install and boot.
 define('SNAPSHOT_BROWSER_CLI', 1);

@@ -1,7 +1,7 @@
 #!/usr/bin/php -q
 <?php
 // remote-serve <server name>: the receiving end of replication from a
-// paired server. sshd runs it, and only it, for that server's key (the
+// remote server. sshd runs it, and only it, for that server's key (the
 // forced command include/remote.php writes); what the sender asked for is
 // in SSH_ORIGINAL_COMMAND, each argument URL-encoded, and nothing else
 // runs:

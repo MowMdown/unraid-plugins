@@ -1,7 +1,7 @@
 #!/usr/bin/php -q
 <?php
 // Unraid task: snapshot-browser-task <base64url JSON> nchan
-// Runs a restore, replicate, rollback, convert or restore from a paired server started by openPlugin(); actions.php checks
+// Runs a restore, replicate, rollback, convert or restore from a remote server started by openPlugin(); actions.php checks
 // everything again before it touches anything.
 define('SNAPSHOT_BROWSER_TASK', 1);
 $docroot = '/usr/local/emhttp';

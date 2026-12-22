@@ -1,6 +1,6 @@
 #!/bin/bash
 # replicate-remote <zfs|btrfs> <pool> <zfs dataset|-> <rel> <server> <host> <port> <its pool> [<suffix> [<snapshot>]]
-# Sends <pool>/<rel> to a paired server, which receives it natively on
+# Sends <pool>/<rel> to a remote server, which receives it natively on
 # <its pool> (one it offers this server, see include/remote.php). Which
 # snapshots go is as in scripts/replicate: the autosnaps after the newest
 # snapshot both servers have (the base), oldest first, each as the changes

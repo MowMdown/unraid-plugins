@@ -23,7 +23,7 @@ $(() => {
   // disks/ included (label and repl_key in PHP).
   const jobKey = (job) => job.pool + (job.rel === '' ? '' : `/${job.rel}`);
   const replKey = (repl) => `${jobKey(repl)}>${repl.target}`;
-  // A target is a pool here, or remote:<server>:<pool> on a paired server.
+  // A target is a pool here, or remote:<server>:<pool> on a remote server.
   function targetName(target) {
     const m = /^remote:([^:]+):(.+)$/.exec(target);
     return m ? `${m[1]}:${poolName(m[2])}` : poolName(target);
@@ -40,7 +40,7 @@ $(() => {
   }
   const shorten = (text) => (text.length > 50 ? `${text.slice(0, 50)}…` : text);
 
-  // Pools of the same kind as this one, then those of the paired servers.
+  // Pools of the same kind as this one, then those of the remote servers.
   function targetsOf(pool) {
     const { pools, remotes } = server;
     const fs = pools[pool]?.fs;

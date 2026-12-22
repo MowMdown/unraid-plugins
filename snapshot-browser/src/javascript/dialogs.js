@@ -128,20 +128,20 @@
   // ---- Replicate ----
 
   // askReplicate asks where to: a pool of the same kind here (targets) or on a
-  // paired server, asked first what they offer now. snap: send this one
+  // remote server, asked first what they offer now. snap: send this one
   // instead of taking a new one. Gives send the target and how it shows.
   function askReplicate({ rel, snap, fs, targets }, send) {
     post({ cmd: 'remotetargets', fs }, (reply) => {
       const remotes = reply.targets || {};
       const remote = Object.keys(remotes);
       if (!targets.length && !remote.length) {
-        info('Nowhere to replicate to', 'No pool of the same kind here or on a paired server.');
+        info('Nowhere to replicate to', 'No pool of the same kind here or on a remote server.');
         return;
       }
       const options =
         targets.map((t) => option(t, poolName(t))).join('') +
         (remote.length
-          ? `<optgroup label="Paired servers">${remote.map((t) => option(t, remotes[t])).join('')}</optgroup>`
+          ? `<optgroup label="Remote Servers">${remote.map((t) => option(t, remotes[t])).join('')}</optgroup>`
           : '');
       const here =
         fs == 'zfs'

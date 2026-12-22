@@ -28,7 +28,7 @@ chmod +x &emhttp;/scripts/* &emhttp;/event/*
 find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete
 # Replication bases are found on the servers themselves now; drop the old record.
 rm -f /boot/config/plugins/&name;/remote-bases.json
-# Paired servers allowed to send here (Remote tab) into authorized_keys.
+# Remote servers allowed to send here (Remote tab) into authorized_keys.
 &emhttp;/scripts/remote-keys
 # Scheduled snapshots and replications: one check each every 15 minutes
 # (see the Schedules tab); each has its own lock.
@@ -52,10 +52,10 @@ echo "&name; &version; installed"
 rm -f /boot/config/plugins/&name;/&name;.cron
 /usr/local/sbin/update_cron
 [ -x &emhttp;/scripts/stop-runs ] &amp;&amp; &emhttp;/scripts/stop-runs 20
-# Paired servers can no longer log in; the list stays in remotes.json.
+# Remote servers can no longer log in; the list stays in remotes.json.
 [ -x &emhttp;/scripts/remote-keys ] &amp;&amp; &emhttp;/scripts/remote-keys --remove
 rm -rf &emhttp; /var/run/snapshot-browser.stopping /var/run/snapshot-browser-auto*
-# Settings, schedules, paired servers (*.json) and the ssh key
+# Settings, schedules, remote servers (*.json) and the ssh key
 # stay on the flash for a reinstall.
 rm -f /boot/config/plugins/&name;/&name;-*.tgz
 echo "&name; removed"

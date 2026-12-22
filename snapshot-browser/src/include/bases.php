@@ -1,5 +1,5 @@
 <?php
-// Replication bases on paired servers. Part of lib.php.
+// Replication bases on remote servers. Part of lib.php.
 //
 // The base for the next send is the newest copy there that is here too,
 // found by comparing what is on them, never by name and never from a
@@ -7,7 +7,7 @@
 // from: the zfs guid, or the btrfs received_uuid (remote-serve sends them).
 
 // snap_ids: the ids each snapshot in $snaps (from listing) can have on a
-// paired server: name => [ids]. btrfs: its uuid, and the received_uuid of
+// remote server: name => [ids]. btrfs: its uuid, and the received_uuid of
 // one received here, which a send of it carries on. $uuids: btrfs_ids($top).
 function snap_ids($snaps, $fs, $top, $uuids = []) {
   if ($fs == 'zfs') $ids = fn($sn) => array_filter([(string)($sn['guid'] ?? '')], 'strlen');
@@ -57,7 +57,7 @@ function remote_copies() {
   return $GLOBALS['sb_remote_copies'] = $got;
 }
 function remote_ask_again() { unset($GLOBALS['sb_remote_copies']); }
-// remote_shares marks the replication bases on paired servers in $items
+// remote_shares marks the replication bases on remote servers in $items
 // (a listing of $pool), as shares does for the pools here: base, and
 // remote => ["<server>/<its pool>"] for the Replication column. Returns
 // the servers with $fs pools that could not be asked: name => why.

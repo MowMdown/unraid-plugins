@@ -5,7 +5,7 @@
 # marker, .snapshots/<rel>/.<name>.receiving, removed once it is done and on
 # disk. So a marked copy is unfinished, even one that is read-only already
 # (after a power loss its files can be empty); nothing unmarked is ever
-# touched. A copy received from a paired server keeps its mark until the
+# touched. A copy received from a remote server keeps its mark until the
 # sender commits it, with the size and sha256 written in it.
 # Only runs while nothing is receiving (receives hold the lock shared).
 exec 9>/var/run/snapshot-browser-recv.lock
@@ -15,7 +15,7 @@ for mnt in "$@"; do
     while IFS= read -r -d '' mark; do
         name=${mark##*/}; name=${name#.}; name=${name%.receiving}
         copy="${mark%/*}/$name"
-        # A mark with "<size> <sha256>" in it is a copy from a paired server
+        # A mark with "<size> <sha256>" in it is a copy from a remote server
         # (scripts/remote-serve) that was never committed: taken away only
         # once it is 10 minutes old, as its sender may be about to commit it
         # (it has stopped receiving, so holds no lock). A newer send of that

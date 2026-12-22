@@ -15,7 +15,7 @@
 
   // ---- What the tables share ----
 
-  // Paired servers are asked for their copies after the tables show (cmd
+  // Remote servers are asked for their copies after the tables show (cmd
   // remotebases), so one that is off never holds the page up.
   const remote = {
     answer: null, // the last one, {bases, unknown}, or null before the first
@@ -74,11 +74,11 @@
         post({ cmd: 'remotebases' }, show, { quiet: true, failed: () => {} });
       }, 200);
     },
-    // What a delete popup adds when a paired server's bases are not known, as
+    // What a delete popup adds when a remote server's bases are not known, as
     // the snapshot could be one.
     remoteWarning(list) {
       if (!list.some((t) => t.hasRemotes)) return '';
-      if (!remote.answer) return 'The paired servers have not answered yet: this could be a replication base for one.';
+      if (!remote.answer) return 'The remote servers have not answered yet: this could be a replication base for one.';
       const silent = Object.keys(remote.answer.unknown);
       if (!silent.length) return '';
       return `Could not ask <b>${esc(silent.join(', '))}</b> which snapshots it has: this could be its

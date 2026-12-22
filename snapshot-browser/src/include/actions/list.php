@@ -18,7 +18,7 @@ reply([
   'store' => $fs == 'btrfs' && is_dir("$top/.snapshots") ? "$top/.snapshots" : null,
   'quota' => $fs == 'btrfs' ? quota_state($top) : null,
   'destructive' => $set['destructive'],
-  // Where Replicate can send to: pools here, and on paired servers.
+  // Where Replicate can send to: pools here, and on remote servers.
   'targets' => local_targets($pools, $pool),
   'remotes' => (object)remote_targets($fs),
 ]);

@@ -9,7 +9,7 @@
   const BASE_WARNING =
     'Deleting a replication base breaks incremental replication:<br>' +
     '<b>zfs:</b> to a pool here it fails until the target is fixed by hand; ' +
-    'a paired server gets a full copy and keeps the old one beside it, renamed.<br>' +
+    'a remote server gets a full copy and keeps the old one beside it, renamed.<br>' +
     '<b>btrfs:</b> falls back to an older shared snapshot or a full send.';
   const NO_UNDO = '<b>This cannot be undone.</b>';
 
