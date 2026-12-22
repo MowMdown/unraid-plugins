@@ -1,0 +1,74 @@
+/* Popups and pickers, on every page of the plugin. */
+
+/* Unraid task window: wrap long lines (paths) instead of scrolling sideways. */
+pre#swaltext {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* Popups with a snapshot picker: wide enough for long snapshot names. */
+.sweet-alert.sb-pickw,
+.sweet-alert.sb-wide {
+  max-width: 95vw !important;
+  left: 50% !important;
+  top: 50% !important;
+  margin: 0 !important;
+  transform: translate(-50%, -50%);
+}
+.sweet-alert.sb-pickw {
+  width: min(640px, 95vw) !important;
+  padding: 17px 24px !important;
+}
+.sweet-alert table.sb-pick {
+  margin: 0 auto 12px;
+  width: 100%;
+}
+.sweet-alert table.sb-pick td {
+  padding: 2px 4px;
+  text-align: left;
+  border: 0;
+}
+.sweet-alert table.sb-pick td:first-child {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+.sweet-alert table.sb-pick select {
+  display: inline-block !important;
+  width: 100% !important;
+  min-width: 0;
+  margin: 4px 0 !important;
+}
+.sweet-alert #sb-awaynote {
+  display: none;
+  margin: 0 0 12px;
+}
+
+/* Other fields in popups. */
+.sweet-alert select#sb-target,
+.sweet-alert select#sb-prev {
+  display: inline-block !important;
+  width: auto !important;
+  min-width: 240px;
+  margin: 8px 0 0;
+}
+.sweet-alert input.sb-name {
+  display: block;
+  width: 100%;
+  max-width: 440px;
+  margin: 8px auto 4px;
+}
+.sweet-alert .sb-snapopts label {
+  display: block;
+  margin: 6px 0;
+}
+.sweet-alert label.sb-force {
+  display: block;
+  margin-top: 12px;
+}
+.sweet-alert pre.sb-output {
+  text-align: left;
+  white-space: pre-wrap;
+  max-height: 50vh;
+  overflow: auto;
+}

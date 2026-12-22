@@ -1,0 +1,510 @@
+// The Schedules tab: scheduled snapshots (jobs), scheduled replication
+// (repls), retention policies and exclusions.
+$(() => {
+  const { esc, icon, option, poolName, two, later, info, success, ask, post } = sb;
+
+  const PERIODS = ['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'];
+  const EVERY = { frequent: 'every 15 min', hourly: 'hourly', daily: 'daily', weekly: 'weekly' };
+  // Each section is applied and reset on its own.
+  const SECTIONS = ['jobs', 'policies', 'repls'];
+
+  let server = null; // the last reply to cmd schedules
+  let saved = {}; // what is saved for each section
+  const edited = {}; // what the page shows, with unsaved changes
+
+  const copy = (value) => JSON.parse(JSON.stringify(value));
+  const changed = (section) => JSON.stringify(edited[section]) != JSON.stringify(saved[section]);
+  const defaultKeep = () => ({ ...server.defaults.default });
+
+  // ---- How things show ----
+
+  const label = (job) => poolName(job.pool) + (job.rel === '' ? '' : `/${job.rel}`);
+  // Names as the scripts know them (--job, replstate): the full pool id,
+  // disks/ included (label and repl_key in PHP).
+  const jobKey = (job) => job.pool + (job.rel === '' ? '' : `/${job.rel}`);
+  const replKey = (repl) => `${jobKey(repl)}>${repl.target}`;
+  // A target is a pool here, or remote:<server>:<pool> on a paired server.
+  function targetName(target) {
+    const m = /^remote:([^:]+):(.+)$/.exec(target);
+    return m ? `${m[1]}:${poolName(m[2])}` : poolName(target);
+  }
+  const keepOf = (job, policies) => (job.policy == 'custom' ? job.own : policies[job.policy] || {});
+  function keepText(keep) {
+    const kept = PERIODS.filter((p) => keep[p] > 0).map((p) => `${keep[p]} ${p}`);
+    return kept.join(', ') || 'nothing';
+  }
+  function ago(time) {
+    const d = new Date(time * 1000);
+    const date = d.toDateString() == new Date().toDateString() ? 'today' : d.toLocaleDateString();
+    return `${date} ${two(d.getHours())}:${two(d.getMinutes())}`;
+  }
+  const shorten = (text) => (text.length > 50 ? `${text.slice(0, 50)}…` : text);
+
+  // Pools of the same kind as this one, then those of the paired servers.
+  function targetsOf(pool) {
+    const { pools, remotes } = server;
+    const fs = pools[pool]?.fs;
+    const here = Object.keys(pools).filter((p) => p != pool && pools[p].fs == fs);
+    return [...here, ...Object.keys(remotes?.[fs] || {})];
+  }
+  // The snapshot schedule in jobs that a replication's source goes by, on or
+  // off (as schedule_of in schedules.php): its own, else the closest
+  // recursive one above it.
+  function scheduleOf(jobs, { pool, rel }) {
+    const covers = (job) => job.rel == rel || (job.recursive && (job.rel === '' || rel.startsWith(`${job.rel}/`)));
+    const closest = (a, b) => b.rel.length - a.rel.length;
+    return jobs.filter((job) => job.pool == pool && covers(job)).sort(closest)[0];
+  }
+
+  // ---- Tables ----
+
+  const checkbox = (field, on, title = '') =>
+    `<td><input type="checkbox" data-field="${field}"${on ? ' checked' : ''}${title && ` title="${title}"`}></td>`;
+  const button = (does, glyph, title) => icon(`${glyph} act`, `data-does="${does}" title="${title}"`);
+  const warning = (title, text = '') =>
+    ` <span class="sb-warn" title="${title}">${icon('exclamation-triangle')}${text && ` ${text}`}</span>`;
+  // of: whose counts these are, a policy's name or a job's index.
+  const countInputs = (keep, of) =>
+    PERIODS.map(
+      (p) => `<td><input class="n" type="number" min="0" max="10000" ${of} data-period="${p}" value="${keep[p]}"></td>`,
+    ).join('');
+
+  function policyRow(name) {
+    const used = edited.jobs.some((job) => job.policy == name);
+    const of = `data-policy="${esc(name)}"`;
+    return `<tr><td><input type="text" class="pn" value="${esc(name)}" ${of}></td>
+      ${countInputs(edited.policies[name], of)}
+      <td>${used ? '' : icon('trash act', `${of} title="Remove policy"`)}</td></tr>`;
+  }
+
+  function jobRow(job, i) {
+    const custom = job.policy == 'custom';
+    const policies = Object.keys(edited.policies).map((name) => option(name, name, name == job.policy));
+    const own = `<table class="sbs-own"><tr>${PERIODS.map((p) => `<td>${p}</td>`).join('')}</tr>
+      <tr>${countInputs(job.own, `data-job="${i}"`)}</tr></table>`;
+    const recursive =
+      'Also snapshots and prunes every child under it, except received copies, anything under Exclusions and what a ' +
+      'closer schedule covers';
+    return `<tr data-i="${i}">${checkbox('enabled', job.enabled)}
+      <td>${esc(label(job))}${missing(job)}</td>
+      ${checkbox('recursive', job.recursive, recursive)}
+      ${checkbox('quiet', job.quiet, "Skip while the pool's disks sleep")}
+      <td><select data-field="policy">${policies.join('')}${option('custom', 'custom…', custom)}</select></td>
+      <td>${custom ? own : esc(keepText(keepOf(job, edited.policies)))}</td>
+      <td>${button('preview', 'eye', 'Preview: what a run now would take and delete')}
+        ${button('run', 'play', 'Run now')}
+        ${button('remove', 'trash', 'Remove schedule (its snapshots stay)')}</td></tr>`;
+  }
+  function missing(job) {
+    const pool = server.pools[job.pool];
+    if (pool?.bad) return warning('This pool could not be read', 'pool unreadable');
+    return pool?.rels.includes(job.rel) ? '' : warning('Not mounted or no longer there', 'not found');
+  }
+
+  function replRow(repl, i) {
+    const targets = targetsOf(repl.pool);
+    if (!targets.includes(repl.target)) targets.unshift(repl.target);
+    const prune = ['mirror', ...Object.keys(edited.policies)];
+    if (!prune.includes(repl.dst)) prune.push(repl.dst);
+    const select = (field, options) => `<td><select data-field="${field}">${options.join('')}</select></td>`;
+    const recursive =
+      'Also every child under it, each sent on its own, except received copies and anything under Exclusions';
+    return `<tr data-i="${i}">${checkbox('enabled', repl.enabled)}
+      <td>${esc(label(repl))}${sourceNote(repl)}</td><td>${icon('long-arrow-right')}</td>
+      ${select(
+        'target',
+        targets.map((t) => option(t, targetName(t), t == repl.target)),
+      )}
+      ${checkbox('recursive', repl.recursive, recursive)}
+      ${checkbox('quiet', repl.quiet, 'Skip while the source or target disks sleep')}
+      ${select(
+        'every',
+        Object.keys(EVERY).map((e) => option(e, EVERY[e], e == repl.every)),
+      )}
+      ${select(
+        'dst',
+        prune.map((p) => option(p, p == 'mirror' ? 'Mirror source' : p, p == repl.dst)),
+      )}
+      <td>${lastRun(repl)}</td>
+      <td>${button('preview', 'eye', 'Preview: what a run now would send and delete')}
+        ${button('run', 'play', 'Run now')}
+        ${button('remove', 'trash', 'Remove replication schedule (the replications stay)')}</td></tr>`;
+  }
+  // What the source of a replication keeps when no snapshot schedule prunes it.
+  function sourceNote(repl) {
+    const job = scheduleOf(saved.jobs, repl);
+    if (job?.enabled) return '';
+    const name = esc(label(repl));
+    return warning(
+      job
+        ? `The snapshot schedule of ${name} is off: replication still takes and sends an autosnap each time, and none are deleted on the source until it is on again`
+        : `No snapshot schedule covers ${name}: the source keeps only the newest autosnap the target has`,
+    );
+  }
+  function lastRun(repl) {
+    const last = server.replstate?.[replKey(repl)];
+    if (server.replrunning && server.replrunning == replKey(repl)) return `${icon('spinner fa-spin')} running`;
+    if (!last) return '<span class="sbs-empty">never</span>';
+    const mark = last.ok ? icon('check', 'style="color:#3c3"') : icon('exclamation-triangle sb-warn');
+    const took = last.secs >= 60 ? `, ${Math.round(last.secs / 60)} min` : '';
+    return `${mark} ${esc(ago(last.time))}${took}
+      <span class="sbs-empty" title="${esc(last.msg)}">${esc(shorten(last.msg))}</span>`;
+  }
+
+  function draw() {
+    const empty = (columns, text) => `<tr><td colspan="${columns}" class="sbs-empty">${text}</td></tr>`;
+    const noJobs = 'No schedules yet. Pick a subvolume or dataset below and add one.';
+    const noRepls = 'No scheduled replications yet. Pick a source and target below and add one.';
+    $('#sbs-policies tbody').html(Object.keys(edited.policies).map(policyRow).join(''));
+    $('#sbs-jobs tbody').html(edited.jobs.map(jobRow).join('') || empty(7, noJobs));
+    $('#sbs-repls tbody').html(edited.repls.map(replRow).join('') || empty(10, noRepls));
+    fillPools($('#sbs-pool'));
+    fillJobRels();
+    fillPools($('#sbr-pool'));
+    fillReplRels();
+    showChanges();
+  }
+
+  // Apply and Reset light up once their section changes. Preview and Run now
+  // work with what is saved, so they are off until then.
+  function showChanges() {
+    SECTIONS.forEach((s) =>
+      $(`.sbs-save[data-section=${s}],.sbs-undo[data-section=${s}]`).prop('disabled', !changed(s)),
+    );
+    const runs = (table) => $(table).find('[data-does=run],[data-does=preview]');
+    runs('#sbs-jobs').toggleClass('off', changed('jobs') || changed('policies'));
+    runs('#sbs-repls').toggleClass('off', changed('repls'));
+  }
+
+  // ---- Add rows ----
+
+  function fillPools($select) {
+    const { pools } = server;
+    const was = $select.val();
+    const text = (id) => `${poolName(id)} (${pools[id].fs}${pools[id].bad ? ', unreadable' : ''})`;
+    $select.html(
+      Object.keys(pools)
+        .map((id) => option(id, text(id), id == was))
+        .join(''),
+    );
+  }
+  // What has no snapshot schedule yet.
+  function fillJobRels() {
+    const pool = $('#sbs-pool').val();
+    const taken = edited.jobs.filter((job) => job.pool == pool).map((job) => job.rel);
+    const rels = (server.pools[pool]?.rels || []).filter((rel) => !taken.includes(rel));
+    $('#sbs-rel').html(rels.map((rel) => option(rel, rel || '(whole pool)')).join(''));
+    $('#sbs-add').prop('disabled', !rels.length);
+  }
+  function fillReplRels() {
+    const pool = $('#sbr-pool').val();
+    const rels = (server.pools[pool]?.rels || []).filter((rel) => rel !== '');
+    const targets = targetsOf(pool);
+    $('#sbr-rel').html(rels.map((rel) => option(rel, rel)).join(''));
+    $('#sbr-target').html(targets.map((t) => option(t, targetName(t))).join(''));
+    $('#sbr-add').prop('disabled', !rels.length || !targets.length);
+  }
+  $('#sbs-pool').change(fillJobRels);
+  $('#sbr-pool').change(fillReplRels);
+
+  const NEW = { enabled: true, recursive: false, quiet: false };
+  $('#sbs-add').click(() => {
+    const policy = Object.keys(edited.policies)[0] || 'custom';
+    edited.jobs.push({ pool: $('#sbs-pool').val(), rel: $('#sbs-rel').val(), ...NEW, policy, own: defaultKeep() });
+    draw();
+  });
+  $('#sbr-add').click(() => {
+    const target = $('#sbr-target').val();
+    const repl = {
+      pool: $('#sbr-pool').val(),
+      rel: $('#sbr-rel').val(),
+      target,
+      ...NEW,
+      every: 'daily',
+      dst: 'mirror',
+    };
+    if (edited.repls.some((r) => replKey(r) == replKey(repl))) {
+      info('Already there', `${label(repl)} to ${targetName(target)} is already scheduled.`);
+      return;
+    }
+    edited.repls.push(repl);
+    draw();
+  });
+  $('#sbs-addpolicy').click(() => {
+    let i = 1;
+    while (edited.policies[`policy${i}`]) i++;
+    edited.policies[`policy${i}`] = defaultKeep();
+    draw();
+  });
+
+  // ---- Edits ----
+
+  // A row's fields go into its job or replication by name (data-field).
+  const rowIndex = (el) => +$(el).closest('tr[data-i]').attr('data-i');
+  ['jobs', 'repls'].forEach((section) =>
+    $(`#sbs-${section}`).on('change', '[data-field]', (e) => {
+      const { field } = e.target.dataset;
+      edited[section][rowIndex(e.target)][field] = e.target.type == 'checkbox' ? e.target.checked : e.target.value;
+      // Another policy keeps other counts.
+      if (field == 'policy') draw();
+      else showChanges();
+    }),
+  );
+  // Counts: a policy's, or a custom schedule's own.
+  $('#sbs-jobs,#sbs-policies').on('input change', '[data-period]', (e) => {
+    const { policy, job, period } = e.target.dataset;
+    const keep = policy === undefined ? edited.jobs[job].own : edited.policies[policy];
+    keep[period] = Math.max(0, Math.min(10000, parseInt(e.target.value, 10) || 0));
+    // The schedules above show their policy's counts.
+    if (policy !== undefined && e.type == 'change') draw();
+    else showChanges();
+  });
+
+  // Rename a policy: schedules and replications that use it follow.
+  $('#sbs-policies').on('change', '.pn', (e) => {
+    const old = e.target.dataset.policy;
+    const name = e.target.value.trim();
+    const reserved = ['custom', 'mirror'].includes(name);
+    if (!/^[A-Za-z0-9_.-]{1,32}$/.test(name) || reserved || (name != old && edited.policies[name])) {
+      e.target.value = old;
+      return;
+    }
+    const renamed = Object.entries(edited.policies).map(([n, keep]) => [n == old ? name : n, keep]);
+    edited.policies = Object.fromEntries(renamed);
+    edited.jobs.filter((job) => job.policy == old).forEach((job) => (job.policy = name));
+    edited.repls.filter((repl) => repl.dst == old).forEach((repl) => (repl.dst = name));
+    draw();
+  });
+  $('#sbs-policies').on('click', '.act', (e) => {
+    delete edited.policies[e.target.dataset.policy];
+    draw();
+  });
+
+  // ---- Run now and Preview ----
+
+  // showOutput: what the run or preview printed. type: the popup's when it
+  // went well.
+  function showOutput(title, type, reply) {
+    const text = `<pre class="sb-output">${esc(reply.out)}</pre>`;
+    later(() => swal({ title, type: reply.ok ? type : 'error', html: true, text }));
+  }
+  function runJob(job, preview) {
+    const args = { cmd: 'runschedule', job: jobKey(job) };
+    if (preview) {
+      post({ ...args, dry: 1 }, (reply) => showOutput(`Preview of ${esc(label(job))}`, 'info', reply));
+      return;
+    }
+    const text = `Takes the autosnap_ snapshots that are due and deletes the ones past the keep counts
+      (${esc(keepText(keepOf(job, edited.policies)))}).`;
+    ask({ title: `Run ${esc(label(job))} now?`, type: 'info', confirmButtonText: 'Run', text }, () =>
+      post(args, (reply) => showOutput(esc(label(job)), 'success', reply)),
+    );
+  }
+  function runRepl(repl, preview) {
+    const name = `${label(repl)} to ${targetName(repl.target)}`;
+    const args = { cmd: 'runrepl', job: replKey(repl) };
+    if (preview) {
+      post({ ...args, dry: 1 }, (reply) => showOutput(`Preview of ${esc(name)}`, 'info', reply));
+      return;
+    }
+    const keeps = repl.dst == 'mirror' ? `mirror ${poolName(repl.pool)}` : `policy ${repl.dst}`;
+    const text = `Sends the new autosnaps (taking one if there is none), then prunes ${esc(targetName(repl.target))}
+      to ${esc(keeps)} (never the replication base).`;
+    ask({ title: `Replicate ${esc(name)} now?`, type: 'info', confirmButtonText: 'Run', text }, () =>
+      post(args, () => {
+        const where = 'Its progress goes to the Log tab, and the result to Last run.';
+        success('Replication started', `${name} is running in the background. ${where}`);
+        reload();
+      }),
+    );
+  }
+  [
+    ['jobs', runJob],
+    ['repls', runRepl],
+  ].forEach(([section, run]) =>
+    $(`#sbs-${section}`).on('click', '[data-does]', (e) => {
+      const i = rowIndex(e.target);
+      const { does } = e.target.dataset;
+      if (does == 'remove') {
+        edited[section].splice(i, 1);
+        draw();
+      } else if ($(e.target).hasClass('off')) info('Apply first', 'Run now and Preview use the saved schedules.');
+      else run(edited[section][i], does == 'preview');
+    }),
+  );
+
+  // ---- Apply and Reset ----
+
+  const APPLY = { jobs: applyJobs, policies: applyPolicies, repls: applyRepls };
+  $('.sbs-save').click((e) => {
+    const { section } = e.target.dataset;
+    // What is saved, with only this section changed.
+    const next = { ...copy(saved), [section]: copy(edited[section]) };
+    const popup = APPLY[section](next);
+    if (!popup) return;
+    ask({ type: 'info', confirmButtonText: 'Apply', ...popup }, () => {
+      // A custom schedule's own counts are saved as its keep.
+      const jobs = next.jobs.map((job) => ({ keep: job.own, ...job }));
+      const args = { policies: next.policies, jobs, repls: next.repls };
+      const json = Object.fromEntries(Object.entries(args).map(([name, value]) => [name, JSON.stringify(value)]));
+      post({ cmd: 'saveschedules', ...json }, () => reload(section));
+    });
+  });
+  $('.sbs-undo').click((e) => {
+    const { section } = e.target.dataset;
+    edited[section] = copy(saved[section]);
+    if (section == 'policies') restorePolicies();
+    draw();
+  });
+  // A schedule whose policy is gone after a reset (it was renamed or added)
+  // goes back to its saved one, or the first policy.
+  function restorePolicies() {
+    const { policies } = edited;
+    edited.jobs
+      .filter((job) => job.policy != 'custom' && !policies[job.policy])
+      .forEach((job) => {
+        const was = saved.jobs.find((s) => jobKey(s) == jobKey(job));
+        job.policy = policies[was?.policy] ? was.policy : Object.keys(policies)[0] || 'custom';
+      });
+  }
+
+  // Each of these gives the popup that asks to apply its section, or nothing
+  // when it can't be applied yet. next is what would be saved.
+  const isSaved = (policy, next) => ['custom', 'mirror'].includes(policy) || !!next.policies[policy];
+  function applyPoliciesFirst(policy) {
+    info('Apply policies first', `Policy ${policy} is not saved yet: apply Retention policies first.`);
+  }
+  const flags = (item) => [item.enabled ? '' : 'off', item.quiet ? 'quiet' : ''].filter(Boolean);
+
+  function applyPolicies(next) {
+    // Saved schedules and replications follow a renamed policy.
+    next.jobs
+      .filter((job) => !isSaved(job.policy, next))
+      .forEach((job) => {
+        const now = edited.jobs.find((j) => jobKey(j) == jobKey(job));
+        if (now && next.policies[now.policy]) job.policy = now.policy;
+      });
+    next.repls
+      .filter((repl) => !isSaved(repl.dst, next))
+      .forEach((repl) => {
+        const now = edited.repls.find((r) => replKey(r) == replKey(repl));
+        if (now && isSaved(now.dst, next)) repl.dst = now.dst;
+      });
+    const lines = Object.entries(edited.policies).map(([name, keep]) => `<b>${esc(name)}</b>: ${esc(keepText(keep))}`);
+    return {
+      title: 'Apply retention policies?',
+      text: `${lines.join('<br>')}<br><br>Schedules using them delete autosnap_ snapshots past these counts at the next
+        check.`,
+    };
+  }
+
+  function applyJobs(next) {
+    const unsaved = edited.jobs.find((job) => !isSaved(job.policy, next));
+    if (unsaved) {
+      applyPoliciesFirst(unsaved.policy);
+      return null;
+    }
+    const lines = edited.jobs.map((job) => {
+      const keeps = keepText(keepOf(job, edited.policies));
+      const what = [...flags(job), job.policy == 'custom' ? keeps : `${job.policy} = ${keeps}`];
+      return `<b>${esc(label(job))}</b>${job.recursive ? ' (recursive)' : ''}: ${esc(what.join(', '))}`;
+    });
+    const text = `${lines.join('<br>') || 'none'}<br><br>The next check (every 15 minutes) takes what is due, then
+      deletes autosnap_ snapshots past these counts, never a replication base.`;
+    // Removing the schedule of a source that is still replicated deletes.
+    const lost = next.repls.filter((r) => r.enabled && scheduleOf(saved.jobs, r) && !scheduleOf(next.jobs, r));
+    return {
+      title: 'Apply scheduled snapshots?',
+      type: lost.length ? 'warning' : 'info',
+      text: text + (lost.length ? lostWarning(lost) : ''),
+    };
+  }
+  function lostWarning(repls) {
+    const lines = repls.map((repl) => {
+      const mirrors = repl.dst == 'mirror' ? ', and the target mirrors that' : '';
+      return `<b>${esc(label(repl))}</b> → <b>${esc(targetName(repl.target))}</b>: the next replication deletes its
+        ${EVERY[repl.every]} autosnaps on the source but the newest one sent${mirrors}`;
+    });
+    return `<br><br><b>These are still replicated, with no snapshot schedule left:</b><br>${lines.join('<br>')}<br>
+      To keep them, press Cancel, then Reset, and turn the schedule off instead of removing it.`;
+  }
+
+  function applyRepls(next) {
+    const unsaved = edited.repls.find((repl) => !isSaved(repl.dst, next));
+    if (unsaved) {
+      applyPoliciesFirst(unsaved.dst);
+      return null;
+    }
+    const lines = edited.repls.map((repl) => {
+      const prune = repl.dst == 'mirror' ? 'target mirrors source' : `target policy ${repl.dst}`;
+      const what = [...flags(repl), EVERY[repl.every], prune];
+      return `<b>${esc(label(repl))}</b> → <b>${esc(targetName(repl.target))}</b>${repl.recursive ? ' (recursive)' : ''}:
+        ${esc(what.join(', '))}`;
+    });
+    return {
+      title: 'Apply scheduled replication?',
+      text: `${lines.join('<br>') || 'none'}<br><br>The next check (every 15 minutes) sends what is due, then prunes,
+        never a replication base.`,
+    };
+  }
+
+  // ---- Exclusions ----
+
+  // Exclusions (settings.json) are kept apart from the schedules: excluded is
+  // what is saved.
+  let excluded = null;
+  const patterns = () =>
+    $('#sbx-hide')
+      .val()
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+  function showExclusions(settings) {
+    excluded = settings;
+    $('#sbx-docker').prop('checked', settings.hide_docker);
+    $('#sbx-hide').val(settings.hide.join('\n'));
+    $('#sbx-save,#sbx-undo').prop('disabled', true);
+  }
+  $('#sbx-docker,#sbx-hide').on('input change', () => {
+    if (!excluded) return;
+    const same =
+      $('#sbx-docker').prop('checked') == excluded.hide_docker && patterns().join('\n') == excluded.hide.join('\n');
+    $('#sbx-save,#sbx-undo').prop('disabled', same);
+  });
+  $('#sbx-undo').click(() => showExclusions(excluded));
+  $('#sbx-save').click(() => {
+    const docker = $('#sbx-docker').prop('checked');
+    const list = patterns();
+    const others = list.map((p) => `<b>${esc(p)}</b>`).join(', ') || 'nothing else';
+    const text = `Docker image layers: <b>${docker ? 'excluded' : 'included'}</b><br>Also excluded: ${others}<br><br>
+      Excluded ones are left out of the Snapshot Browser tree and recursive schedules. Nothing is deleted.`;
+    ask({ title: 'Apply exclusions?', type: 'info', confirmButtonText: 'Apply', text }, () =>
+      post({ cmd: 'settings', hide_docker: docker ? 1 : '', hide: list.join('\n') }, (reply) => {
+        showExclusions(reply.settings);
+        // The tables on the Snapshot Browser tab, and the pickers here.
+        Object.keys(window)
+          .filter((name) => /^sbReload\d+$/.test(name))
+          .forEach((name) => window[name]());
+        reload();
+      }),
+    );
+  });
+
+  // ---- Load ----
+
+  // applied: the section just saved. Others with unsaved changes keep them.
+  function reload(applied) {
+    post({ cmd: 'schedules' }, (reply) => {
+      const keep = server ? SECTIONS.filter((s) => s != applied && changed(s)) : [];
+      server = reply;
+      const job = ({ pool, rel, enabled, recursive, quiet, policy, own }) => {
+        return { pool, rel, enabled, recursive, quiet, policy, own };
+      };
+      saved = { policies: { ...reply.policies }, jobs: reply.jobs.map(job), repls: reply.repls };
+      SECTIONS.filter((s) => !keep.includes(s)).forEach((s) => (edited[s] = copy(saved[s])));
+      draw();
+      if (!excluded) showExclusions(reply.settings);
+    });
+  }
+  reload();
+});

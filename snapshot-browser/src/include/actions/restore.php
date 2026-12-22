@@ -13,7 +13,7 @@ case 'restorevol':
   if ($fs == 'zfs') {
     $new = trim($new, '/');
     if (!valid_rel($new)) fail('Bad name');
-    if ($h = held($items, $new)) fail($h);
+    if ($h = taken($items, $new)) fail($h);
     if (!$aw) {
       must(['zfs', 'clone', '-p', '-o', 'readonly=off', '-o', 'canmount=on', "$ds@$snap", "$z/$new"]);
       reply(['msg' => "Created $z/$new from $snap"]);

@@ -1,0 +1,65 @@
+/* The Diff tab. */
+#sbd .bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 36px;
+  margin: 0 0 20px;
+}
+#sbd .bar select,
+#sbd .bar input {
+  margin: 0;
+}
+#sbd .bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  max-width: 100%;
+  white-space: nowrap;
+  margin: 0;
+}
+/* Unraid makes a select 100% wide, over the text beside it. */
+#sbd .bar label select {
+  width: auto;
+  min-width: 12em;
+  max-width: 32em;
+  padding-right: 24px;
+}
+#sbd .bar label:has(.st) {
+  gap: 6px;
+}
+#sbd #sbd-find {
+  width: 16em;
+}
+#sbd td {
+  white-space: nowrap;
+  text-align: left;
+}
+#sbd td.nm {
+  white-space: normal;
+  word-break: break-all;
+}
+#sbd td.nm.dir {
+  cursor: pointer;
+}
+#sbd td.act a {
+  margin-right: 12px;
+  cursor: pointer;
+  font-size: 1.2em;
+}
+#sbd .old {
+  opacity: 0.6;
+}
+#sbd .A {
+  color: #3a3;
+}
+#sbd .M {
+  color: #e68a00;
+}
+#sbd .D {
+  color: #d44;
+}
+#sbd .R {
+  color: #48c;
+}

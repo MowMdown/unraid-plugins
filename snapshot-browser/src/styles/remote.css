@@ -1,0 +1,107 @@
+/* The Remote tab. */
+#sbm .sbs-sec {
+  margin: 0 0 28px;
+}
+#sbm .sbs-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 0;
+  margin: 10px 0 0;
+}
+#sbm .sbs-row input[type='button'] {
+  margin: 0 8px 0 0;
+}
+#sbm .sbs-empty {
+  opacity: 0.7;
+  font-style: italic;
+}
+#sbm .sb-warn {
+  color: #e68a00;
+}
+#sbm .ok {
+  color: #3c3;
+}
+
+#sbm table.unraid {
+  width: auto;
+  min-width: 0;
+  margin: 0 0 4px;
+}
+#sbm table.unraid td {
+  white-space: nowrap;
+  vertical-align: middle;
+  text-align: left;
+}
+#sbm table.unraid > thead > tr > td,
+#sbm table.unraid > tbody > tr > td {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+#sbm table.unraid input[type='checkbox'],
+#sbm table.unraid input[type='button'] {
+  margin: 0;
+}
+#sbm table.unraid input[type='text'] {
+  margin: 0;
+  min-width: 0;
+}
+#sbm td.nm {
+  font-weight: bold;
+  min-width: 8em;
+}
+#sbm tr.off td {
+  opacity: 0.6;
+}
+#sbm input.host,
+#sbm input.from {
+  width: 14em;
+}
+#sbm input.port {
+  width: 5em;
+}
+#sbm label.pl {
+  display: block;
+  white-space: nowrap;
+  margin: 0;
+}
+#sbm label.pl input {
+  margin: 0 4px 0 0;
+}
+#sbm i.act {
+  cursor: pointer;
+  margin: 0 6px;
+  font-size: 1.25em;
+}
+#sbm i.act:hover {
+  opacity: 0.7;
+}
+
+/* Keys: this server's own, and one for each paired server. */
+#sbm .k {
+  font-weight: bold;
+  min-width: 13em;
+  display: inline-block;
+}
+#sbm textarea.show {
+  width: 100%;
+  max-width: 720px;
+  height: 3.4em;
+  font-family: monospace;
+  font-size: 0.95em;
+  margin: 4px 0;
+  resize: none;
+}
+#sbm textarea.key {
+  width: 30em;
+  height: 3.2em;
+  font-family: monospace;
+  font-size: 0.9em;
+  margin: 0;
+  resize: vertical;
+}
+
+/* The Restore popup. */
+.sweet-alert #sbm-note {
+  margin: 0 0 12px;
+}

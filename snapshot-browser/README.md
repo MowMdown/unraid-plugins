@@ -10,18 +10,23 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
 - Datasets (zfs) or subvolumes (btrfs) as a collapsible tree, with snapshots
 - Add and rename; take and rename snapshots
 - zfs: **Hold** a snapshot (the pin; held ones show orange) so nothing deletes
-  it, not Prune, schedules or `zfs destroy`, until it is released. btrfs has no
-  holds.
+  it, not Prune, schedules or `zfs destroy`, until it is released. The hold is
+  tagged `snapshot-browser:manual`. btrfs has no holds.
 - **Destructive mode** (switch above the table, off by default) shows Delete,
-  and on each snapshot **Rollback**: zfs `zfs rollback` (newer snapshots are
-  deleted, held ones block it); btrfs swaps the subvolume for a writable copy
-  of the snapshot and keeps all snapshots. A btrfs subvolume made from one of
-  its snapshots (Restore, Rollback) gets **Fast forward** on newer ones, e.g.
-  newer replications received since the restore. Changes since are lost.
+  and on each snapshot **Rollback**. zfs keeps what the dataset was as
+  `<name>.prev`, with its newer snapshots, and **Revert** swaps the two back;
+  only a pool's root dataset uses `zfs rollback`, which deletes the newer
+  snapshots (held ones block it). btrfs swaps the subvolume for a writable copy
+  of the snapshot and keeps all snapshots; changes since are lost. A btrfs
+  subvolume made from one of its snapshots (Restore, Rollback) gets **Fast
+  forward** on newer ones, e.g. newer replications received since the restore.
 - Replicate to another pool of the same type, incrementally after the first run:
   - zfs: `pool/name@autosnap_<time>` → `target/name@autosnap_<time>` (read-only, not mounted)
   - btrfs: `pool/.snapshots/name/autosnap_<time>` → `target/.snapshots/name/autosnap_<time>`
   - copies keep their names, as btrfs and zfs receive them
+  - **Replicate** on a subvolume/dataset takes a new autosnap and sends it.
+    Snapshots you took yourself stay out of replication; the same icon on a
+    snapshot's row sends that one, and schedules never prune it on the target
 - Snapshots (take, or Snapshot for the selection) can include nested
   subvolumes / child datasets; received copies are never snapshotted
 - Snapshots are grouped by day; each day expands on its own. Scheduled ones
@@ -61,12 +66,11 @@ check every 15 minutes (`scripts/autosnap`, installed via the plugin's .cron
 file) takes what is due for each enabled schedule and prunes the oldest past
 its keep counts: frequent (15 min), hourly, daily, weekly, monthly, yearly.
 Schedules are set per subvolume/dataset (optionally recursive; the closest
-schedule wins, on or off) and use a named
-policy (default, frequent, archive, your own) or custom counts. Only
-`autosnap_` snapshots are deleted by them, and the replication base is always
-kept. A **Quiet** policy
-skips a pool while any of its hard drives is spun down (read without waking
-it), and takes what is due once it is awake.
+schedule wins, on or off) and use a named policy (default, frequent, archive,
+your own) or custom counts. Only `autosnap_` snapshots are deleted by them, and
+the replication base is always kept. A **Quiet** schedule skips a pool while
+any of its hard drives is spun down (read without waking it), and takes what is
+due once it is awake.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily or weekly, optionally
@@ -76,7 +80,10 @@ sends the source's new autosnaps, under the same names. The target's **Prune
 policy** keeps the copies the source still has (Mirror source) or its own
 counts per period; a snapshot schedule on the target never prunes received
 copies. The shared replication base is never deleted on either end, nor is a
-held snapshot. **Quiet** replications wait while either end's hard drives
+held snapshot. The source's snapshot schedule decides what the source keeps:
+with none, only the newest autosnap the target also has; one that is off
+deletes nothing. Removing the schedule of a source that is still replicated
+warns first. **Quiet** replications wait while either end's hard drives
 sleep, then send everything since the last one. Each section has its own
 Apply and Reset. Log (its own tab):
 `/var/log/snapshot-browser-autosnap.log`; config:
@@ -136,13 +143,16 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   by comparing the two servers' snapshots by zfs guid or btrfs uuid
   (received_uuid on the copy), never by name. No record of it is kept, so
   renaming or deleting snapshots outside the plugin can't put it out of step.
-  Before a schedule prunes anything on the source, it asks every server under
-  **Send to** (with pools of that kind) for its copies and keeps the bases. A
-  server that can't be asked could hold the only shared snapshot, so nothing is
-  pruned on those pools until it answers or is unticked; the log says so. When
-  nothing is shared any more, btrfs sends a full copy; zfs can't on top of an
-  existing copy, so the replication stops and says what to remove there. Both
-  servers need the same plugin version.
+  Both servers need the same plugin version.
+- **A server that is off** never holds up pruning here. zfs: the last autosnap
+  sent is held (`snapshot-browser:<server>/<pool>`, the lock by its name) until
+  the next one is sent, so the base outlives any schedule; unticking the server
+  releases it, and so does the lock. btrfs has no holds, so a long absence can
+  outlast the base.
+- **When no base is left**, the next replication sends a full copy by itself.
+  btrfs puts it with the other copies. zfs can't receive one on top of an
+  existing copy, so the old copy is renamed aside on the other server
+  (`<rel>.old-<time>`) and kept until you delete it there.
 
 ## File browser
 
@@ -152,7 +162,8 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   opens the Snapshot Browser there; in Destructive mode also **Roll back** and
   **Fast forward**
 - **Restore** (Action menu on a file or folder): pick a snapshot version, then
-  restore a copy next to it or replace the current one
+  restore a copy next to it or replace the current one. Replace takes a
+  snapshot first unless you untick it, and stops when that fails
 - **History** (Action menu on a file): its earlier versions as gray rows
   under the file, to download or restore; pick it again to hide them. Each
   version (by size and modified time) shows once, from the newest snapshot that
@@ -187,6 +198,20 @@ Community Applications, or Plugins → Install Plugin with
 `https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg`
 
 ## Build
+
+Where things are, in `src/`:
+
+| | |
+| --- | --- |
+| `*.page` | the tabs, as Unraid finds them: markup and help text only |
+| `javascript/`, `styles/` | one file for each page; `common.js` and `dialogs.js` are shared |
+| `include/actions.php`, `include/actions/` | what the pages post to, one file for each group of commands |
+| `include/lib.php` and the files it loads | pools, listings, replicated copies, holds, schedules, paired servers |
+| `include/checks.php` | what is asked before something in use is touched |
+| `include/cron.php`, `scripts/autosnap`, `scripts/autorepl` | the 15-minute checks |
+| `scripts/replicate`, `scripts/replicate-remote`, `scripts/restore-remote` | sending and fetching; `common` and `remote-ssh` are shared |
+| `scripts/remote-serve` | the one command a paired server may run here |
+| `event/`, `scripts/stop-runs`, `scripts/clean-incomplete` | array stop and start |
 
 From the repo root: `./lint.sh snapshot-browser` checks the PHP, shell scripts, page JavaScript and XML. `./build.sh snapshot-browser --local` builds the package; `./build.sh snapshot-browser` also publishes a GitHub release tagged `snapshot-browser-<version>`, versioned by date with the next free letter (2026.12.15, 2026.12.15a, ...), and adds its notes to the top of the .plg's CHANGES.
 

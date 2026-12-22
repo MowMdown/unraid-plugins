@@ -3,137 +3,79 @@
 // autosnap [-n|--dry-run] [--job pool/name] [--quiet]
 // Run by cron every 15 minutes (--quiet): takes the scheduled autosnap_
 // snapshots that are due and prunes the ones past their keep counts (see
-// lib.php). --job runs one saved schedule, even one that is off.
-// One run at a time; output goes to /var/log/snapshot-browser-autosnap.log
-// (and to the terminal or task window when run by hand).
-define('SNAPSHOT_BROWSER_CLI', 1);
-require_once __DIR__.'/../include/lib.php';
-require_once __DIR__.'/../include/remote.php';
-
-const LOG = '/var/log/snapshot-browser-autosnap.log';
-$opt = getopt('n', ['dry-run', 'job:', 'quiet']);
-$dry = isset($opt['n']) || isset($opt['dry-run']);
-$only = $opt['job'] ?? null;
-$quiet = isset($opt['quiet']);
+// include/schedules.php; the options are in include/cron.php). One run at a
+// time.
+require_once __DIR__.'/../include/cron.php';
 
 if (!$dry && @filesize(LOG) > 2 << 20) @rename(LOG, LOG.'.1');
-function say($msg) {
-  global $dry, $quiet;
-  $line = date('Y-m-d H:i:s').' '.$msg."\n";
-  if (!$dry) @file_put_contents(LOG, $line, FILE_APPEND);
-  if (!$quiet) echo $line;
-}
-
-$lock = fopen('/var/run/snapshot-browser-autosnap.lock', 'c');
-if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) { say('another autosnap run is still going; skipping'); exit(0); }
-
-// Stop between steps, never in the middle of one, when the array starts
-// stopping (event/stopping) or on SIGTERM (plugin removed). Each single
-// snapshot or delete is atomic, so nothing is left half done.
-$stop = false;
-if (function_exists('pcntl_async_signals')) {
-  pcntl_async_signals(true);
-  foreach ([SIGTERM, SIGINT, SIGHUP] as $sig) pcntl_signal($sig, function() use (&$stop) { $stop = true; });
-}
-function stopping() { global $stop; return $stop || file_exists(STOPPING); }
-if (stopping()) { say('the array is stopping; skipping'); exit(0); }
+start('snapshot-browser-autosnap', 'another autosnap run is still going; skipping');
 
 $now = time();
 $jobs = schedules()['jobs'];
 $pools = pools();
-$set = settings();
-$failed = 0; $ran = 0;
+$found = false;
+$failed = false;
 foreach ($jobs as $j) {
-  $label = $j['rel'] === '' ? $j['pool'] : $j['pool'].'/'.$j['rel'];
-  if ($only !== null) { if ($label !== $only) continue; }
-  elseif (!$j['enabled']) continue;
-  $ran++;
-  if (stopping()) { say('stopping: '.$label.' and the rest skipped'); break; }
+  $label = label($j['pool'], $j['rel']);
+  if ($only === null ? !$j['enabled'] : $label !== $only) continue;
+  $found = true;
+  if (stopping()) { say("stopping: $label and the rest skipped"); break; }
   try {
-    if (!isset($pools[$j['pool']])) throw new RuntimeException('pool not mounted');
-    ['fs' => $fs, 'z' => $z] = $pools[$j['pool']];
-    // Quiet policy: leave a pool whose disks sleep alone (Run now still runs).
-    if ($only === null && $j['quiet']) {
-      if ($zz = sleeping($pools, $j['pool'])) {
-        if (!asleep_once("snap:$label", true)) say("$label: skipped while ".implode(', ', $zz).' sleeps (quiet)');
-        continue;
-      }
-      asleep_once("snap:$label", false);
-    }
-    $top = '/mnt/'.$j['pool'];
-    $items = listing($top, $z, $fs, false);
-    $rel = $j['rel'];
-    if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
-    // What it covers: the one named, and with recursive everything nested
-    // in it, except received copies (a snapshot would stop replication
-    // into them), the .snapshots store, exclusions and what goes by a
-    // closer schedule.
-    $zname = fn($t) => $t === '' ? $z : "$z/$t";
-    $show = fn($t) => $t === '' ? $j['pool'] : $t;
-    $targets = [$rel];
-    if ($j['recursive'])
-      foreach ($items as $k => $it) {
-        $k = (string)$k;
-        if ($k === $rel || ($rel !== '' && strpos($k, "$rel/") !== 0) || $k === '.snapshots') continue;
-        if (!empty($it['recv']) || hidden($k, $set) || schedule_of($jobs, $j['pool'], $k)['rel'] !== $rel) continue;
-        $targets[] = $k;
-      }
-
-    // Take: what is due on the one named goes for all of them, one name.
-    $stamp = date('Ymd-His', $now);
-    $due = autosnap_due($j['keep'], array_keys($items[$rel]['snaps']), $now);
-    foreach ($due as $p) {
-      $name = autosnap_name($stamp, $p);
-      $todo = array_values(array_filter($targets, fn($t) => !isset($items[$t]['snaps'][$name])));
-      say("$label: take $name".(count($todo) > 1 ? ' ('.count($todo).' '.($fs == 'zfs' ? 'datasets' : 'subvolumes').')' : ''));
-      if ($dry) {  // so the prune below counts it
-        foreach ($todo as $t) $items[$t]['snaps'][$name] = [];
-        continue;
-      }
-      if (stopping()) throw new RuntimeException('stopping, not finished');
-      if ($fs == 'zfs') {
-        // All at once, like zfs snapshot -r but without received copies.
-        must(array_merge(['zfs', 'snapshot'], array_map(fn($t) => $zname($t)."@$name", $todo)));
-      } else {
-        foreach ($todo as $t) {
-          if (stopping()) throw new RuntimeException('stopping, not finished');
-          [$rc, , $err] = run(['btrfs', 'subvolume', 'snapshot', '-r', $t === '' ? $top : "$top/$t", snapdir($top, $t)."/$name"]);
-          if ($rc != 0) say("$label: take $name of ".$show($t).': '.trim($err));
-        }
-      }
-    }
-
-    // Prune each one, keeping replication bases; received copies are their
-    // replication schedule's to prune.
-    if (!$dry && $due) $items = listing($top, $z, $fs, false);
-    shares($items, $pools, $j['pool'], $fs, $top);
-    $expired = function($t) use (&$items, $j) {
-      if (!isset($items[$t])) return [];
-      $protect = [];
-      foreach ($items[$t]['snaps'] as $n => $sn) if (!empty($sn['base']) || !empty($sn['holds'])) $protect[$n] = 1;
-      $mine = array_keys(array_filter($items[$t]['snaps'], fn($sn) => empty($sn['recv'])));
-      return autosnap_expired($j['keep'], $mine, $protect);
-    };
-    // Paired servers are asked for their bases only when there is something
-    // to prune. One that is off never holds it up: zfs has the last autosnap
-    // sent there held, and btrfs falls back to a full send.
-    if (array_filter($targets, $expired)) remote_shares($items, $j['pool'], $fs, $top);
-    $pruned = 0;
-    foreach ($targets as $t) {
-      foreach ($expired($t) as $n) {
-        say("$label: prune ".($t === $rel ? '' : $show($t).' @ ').$n);
-        if ($dry) { $pruned++; continue; }
-        if (stopping()) throw new RuntimeException("stopping, not finished ($pruned pruned)");
-        $argv = $fs == 'zfs' ? ['zfs', 'destroy', $zname($t)."@$n"] : ['btrfs', 'subvolume', 'delete', $items[$t]['snaps'][$n]['path']];
-        [$rc, , $err] = run($argv);
-        if ($rc != 0) say("$label: prune $n: ".trim($err)); else $pruned++;
-      }
-    }
-    if (!$quiet || $due || $pruned) say("$label: ok, ".count($due).' taken, '.$pruned.' pruned');
+    run_job($j, $label);
   } catch (Throwable $e) {
     say("$label: ERROR ".$e->getMessage());
-    $failed++;
+    $failed = true;
   }
 }
-if ($only !== null && !$ran) { say("no schedule $only"); exit(1); }
+if ($only !== null && !$found) { say("no schedule $only"); exit(1); }
 exit($failed ? 1 : 0);
+
+function run_job($j, $label) {
+  global $pools, $jobs, $now, $dry, $quiet;
+  ['pool' => $pool, 'rel' => $rel, 'keep' => $keep] = $j;
+  if (!isset($pools[$pool])) throw new RuntimeException('pool not mounted');
+  if ($j['quiet'] && left_asleep("snap:$label", $label, $pools, [$pool])) return;
+  ['fs' => $fs, 'z' => $z] = $pools[$pool];
+  $items = listing("/mnt/$pool", $z, $fs, false);
+  if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
+  // What it covers: the one named and, with recursive, everything inside it
+  // that has no closer schedule. Received copies are left out: a snapshot
+  // would stop replication into them.
+  $rels = [$rel];
+  if ($j['recursive'])
+    foreach (nested_in($items, $rel, settings()) as $k) if (schedule_of($jobs, $pool, $k)['rel'] === $rel) $rels[] = $k;
+
+  // What is due on the one named is taken of all of them, under one name.
+  $due = autosnap_due($keep, array_keys($items[$rel]['snaps']), $now);
+  foreach ($due as $period) {
+    $name = autosnap_name(date('Ymd-His', $now), $period);
+    $todo = array_values(array_filter($rels, fn($r) => !isset($items[$r]['snaps'][$name])));
+    say("$label: take $name".(count($todo) > 1 ? ' ('.count($todo).' '.($fs == 'zfs' ? 'datasets' : 'subvolumes').')' : ''));
+    if (!$dry) take($name, $todo, $pool, $label);
+    // A dry run counts it as taken for the prune below.
+    else foreach ($todo as $r) $items[$r]['snaps'][$name] = [];
+  }
+
+  if ($due && !$dry) $items = listing("/mnt/$pool", $z, $fs, false);
+  // Received copies are their replication schedule's to prune.
+  $expired = fn($snaps, $kept) => autosnap_expired($keep, array_keys(array_filter($snaps, fn($sn) => empty($sn['recv']))), $kept);
+  $pruned = prune($items, $rels, $pools, $pool, $expired, $label);
+  if (!$quiet || $due || $pruned) say("$label: ok, ".count($due)." taken, $pruned pruned");
+}
+
+// take makes snapshot $name of each of $rels: on zfs all at once, like zfs
+// snapshot -r but without received copies.
+function take($name, $rels, $pool, $label) {
+  global $pools;
+  ['fs' => $fs, 'z' => $z] = $pools[$pool];
+  go_on();
+  if ($fs == 'zfs') {
+    must(array_merge(['zfs', 'snapshot'], array_map(fn($rel) => zname($z, $rel)."@$name", $rels)));
+    return;
+  }
+  foreach ($rels as $rel) {
+    go_on();
+    [$rc, , $err] = run(['btrfs', 'subvolume', 'snapshot', '-r', rtrim("/mnt/$pool/$rel", '/'), snapdir("/mnt/$pool", $rel)."/$name"]);
+    if ($rc != 0) say("$label: take $name of ".label($pool, $rel).': '.trim($err));
+  }
+}

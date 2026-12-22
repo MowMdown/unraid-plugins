@@ -6,7 +6,7 @@
 # For each plugin, over the files in its pkg_dir:
 #   php -l      .php files, PHP scripts, .page files and their Cond= lines
 #   ShellCheck  bash scripts (plus build.sh and this script)
-#   node        syntax of the <script> blocks in .page files
+#   node        syntax of .js files and the <script> blocks in .page files
 #   xmllint     template.plg, the committed .plg, its CA template
 #   tests/*.sh  any test scripts in the plugin folder, each must exit 0
 #   lint_extra  anything else the plugin's plugin.sh defines (Go tests, ...)
@@ -44,11 +44,12 @@ lint_plugin() { # in a subshell, from the plugin's folder
     [ -n "$pkg_dir" ] || { echo "FAIL  $name/plugin.sh: pkg_dir not set"; exit 1; }
 
     # Files in the package split by what they are (by extension, or by shebang).
-    local php_files=() sh_files=(plugin.sh) page_files=() f
+    local php_files=() sh_files=(plugin.sh) page_files=() js_files=() f
     while IFS= read -r -d '' f; do
         case "$f" in
             *.php) php_files+=("$f") ;;
             *.page) page_files+=("$f") ;;
+            *.js) js_files+=("$f") ;;
             *) case "$(head -c 64 "$f" | head -n1)" in
                    '#!'*php*) php_files+=("$f") ;;
                    '#!'*bash*|'#!'*/sh) sh_files+=("$f") ;;
@@ -71,6 +72,7 @@ lint_plugin() { # in a subshell, from the plugin's folder
     for f in "${sh_files[@]}"; do check "$name/$f" shellcheck -x "$f"; done
 
     echo "== $name: JavaScript"
+    for f in "${js_files[@]}"; do check "$name/$f" node --check "$f"; done
     for f in "${page_files[@]}"; do
         # Each <script> block on its own, with inline PHP (<?=...?>) as a placeholder.
         awk -v out="$tmp/$(basename "$f")" '

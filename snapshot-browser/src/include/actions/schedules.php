@@ -2,7 +2,6 @@
 // Schedules tab: list, save, run now / preview.
 // Included by actions.php before any pool is picked.
 if ($cmd == 'schedules') {
-  require_once dirname(__DIR__).'/remote.php';
   // The Schedules tab: policies and jobs, what can be scheduled on each
   // pool (not received copies or excluded ones), the exclusions and the
   // end of the log.
@@ -26,7 +25,9 @@ if ($cmd == 'schedules') {
   // Replication results (scripts/autorepl), and the one running now.
   $replstate = @json_decode(@file_get_contents('/var/run/snapshot-browser-autorepl.json'), true) ?: [];
   $running = '';
-  if (($l = @fopen('/var/run/snapshot-browser-autorepl.lock', 'r')) && !flock($l, LOCK_SH | LOCK_NB)) $running = trim((string)@file_get_contents('/var/run/snapshot-browser-autorepl.running'));
+  $lock = @fopen('/var/run/snapshot-browser-autorepl.lock', 'r');
+  if ($lock && !flock($lock, LOCK_SH | LOCK_NB))
+    $running = trim((string)@file_get_contents('/var/run/snapshot-browser-autorepl.running'));
   reply(schedules() + ['pools' => (object)$can,
     'defaults' => array_map('keep_counts', POLICIES), 'settings' => $set, 'log' => array_slice($log, -200),
     'replstate' => (object)$replstate, 'replrunning' => $running,
@@ -34,9 +35,8 @@ if ($cmd == 'schedules') {
     'remotes' => ['btrfs' => (object)remote_targets('btrfs'), 'zfs' => (object)remote_targets('zfs')]]);
 }
 if ($cmd == 'saveschedules') {
-  try {
-    save_schedules(json_decode($_POST['policies'] ?? '{}', true) ?: [], json_decode($_POST['jobs'] ?? '[]', true) ?: [], json_decode($_POST['repls'] ?? '[]', true) ?: []);
-  } catch (RuntimeException $e) { fail($e->getMessage()); }
+  $lists = array_map(fn($k) => json_decode($_POST[$k] ?? '[]', true) ?: [], ['policies', 'jobs', 'repls']);
+  try { save_schedules(...$lists); } catch (RuntimeException $e) { fail($e->getMessage()); }
   reply(['ok' => true] + schedules());
 }
 if ($cmd == 'runschedule') {
@@ -44,7 +44,7 @@ if ($cmd == 'runschedule') {
   $job = (string)($_POST['job'] ?? '');
   if (!in_array($job, array_map(fn($j) => label($j['pool'], $j['rel']), schedules()['jobs']), true)) fail("No saved schedule $job");
   if (file_exists(STOPPING)) fail('The array is stopping');
-  $argv = [dirname(__DIR__, 2).'/scripts/autosnap', '--job', $job];
+  $argv = [SCRIPTS.'/autosnap', '--job', $job];
   if (!empty($_POST['dry'])) $argv[] = '--dry-run';
   [$rc, $out, $err] = run($argv);
   reply(['ok' => $rc == 0, 'out' => trim($out."\n".$err)]);
@@ -53,9 +53,9 @@ if ($cmd == 'runrepl') {
   // Preview a saved replication schedule (waits for the answer), or start
   // it now in the background: a send can take hours.
   $job = (string)($_POST['job'] ?? '');
-  if (!in_array($job, array_map(fn($r) => label($r['pool'], $r['rel']).'>'.$r['target'], schedules()['repls']), true)) fail("No saved replication $job");
+  if (!in_array($job, array_map('repl_key', schedules()['repls']), true)) fail("No saved replication $job");
   if (file_exists(STOPPING)) fail('The array is stopping');
-  $script = dirname(__DIR__, 2).'/scripts/autorepl';
+  $script = SCRIPTS.'/autorepl';
   if (!empty($_POST['dry'])) {
     [$rc, $out, $err] = run([$script, '--job', $job, '--dry-run']);
     reply(['ok' => $rc == 0, 'out' => trim($out."\n".$err)]);

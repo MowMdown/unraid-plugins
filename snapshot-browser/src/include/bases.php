@@ -1,0 +1,80 @@
+<?php
+// Replication bases on paired servers. Part of lib.php.
+//
+// The base for the next send is the newest copy there that is here too,
+// found by comparing what is on them, never by name and never from a
+// record kept here. A copy goes by the id of the snapshot it was made
+// from: the zfs guid, or the btrfs received_uuid (remote-serve sends them).
+
+// snap_ids: the ids each snapshot in $snaps (from listing) can have on a
+// paired server: name => [ids]. btrfs: its uuid, and the received_uuid of
+// one received here, which a send of it carries on. $uuids: btrfs_ids($top).
+function snap_ids($snaps, $fs, $top, $uuids = []) {
+  if ($fs == 'zfs') $ids = fn($sn) => array_filter([(string)($sn['guid'] ?? '')], 'strlen');
+  else $ids = fn($sn) => array_values(array_diff($uuids[substr((string)($sn['path'] ?? ''), strlen($top) + 1)] ?? [], ['-']));
+  return array_map($ids, $snaps);
+}
+// shared_snaps: the snapshots of $here (snap_ids) that a server has too,
+// $there being its name => id: name here => name there, in the order they
+// arrived there, so the last one is the base. (The order here can differ:
+// a snapshot fetched back from there is dated when it came back.)
+function shared_snaps($here, $there) {
+  $named = [];  // id => name here
+  foreach ($here as $n => $ids) foreach ($ids as $id) $named[$id] = $n;
+  $res = [];
+  foreach ($there as $n => $id) {
+    if (!isset($named[$id])) continue;
+    unset($res[$named[$id]]);
+    $res[$named[$id]] = (string)$n;
+  }
+  return $res;
+}
+// remote_copies asks each server sent to for its copies of this one's
+// snapshots: ['copies' => ["<pool>/<rel>" => ["<server>/<its pool>" =>
+// [snapshot => id]]], 'unknown' => [server => [why, [kinds of its pools]]]]:
+// unknown ones did not answer, or not for every pool. An answer is reused
+// for a minute; remote_ask_again drops it (after a send).
+function remote_copies() {
+  $got = $GLOBALS['sb_remote_copies'] ?? null;
+  if ($got && time() - $got['time'] < 60) return $got;
+  $got = ['copies' => [], 'unknown' => []];
+  foreach (remotes()['send'] as $d) {
+    // Never offered a pool (not tested yet): nothing was sent there.
+    if (!$d['pools']) continue;
+    $kinds = array_values(array_unique($d['pools']));
+    [$inv, $err] = remote_ask($d, ['inventory'], 5);
+    if ($err === null && ($inv['protocol'] ?? 0) != REMOTE_PROTOCOL) $err = 'it '.OTHER_VERSION;
+    if ($err !== null) {
+      $got['unknown'][$d['name']] = [$err, $kinds];
+      continue;
+    }
+    if (!empty($inv['missing']))
+      $got['unknown'][$d['name']] = [implode(', ', $inv['missing']).' is not mounted there', ['btrfs', 'zfs']];
+    foreach ($inv['pools'] ?? [] as $rpool => $t)
+      foreach ($t['copies'] ?? [] as $c) $got['copies'][$c['from']]["$d[name]/$rpool"] = (array)($c['ids'] ?? []);
+  }
+  $got['time'] = time();
+  return $GLOBALS['sb_remote_copies'] = $got;
+}
+function remote_ask_again() { unset($GLOBALS['sb_remote_copies']); }
+// remote_shares marks the replication bases on paired servers in $items
+// (a listing of $pool), as shares does for the pools here: base, and
+// remote => ["<server>/<its pool>"] for the Replication column. Returns
+// the servers with $fs pools that could not be asked: name => why.
+function remote_shares(&$items, $pool, $fs, $top) {
+  $r = remote_copies();
+  $uuids = $fs == 'btrfs' && $r['copies'] ? btrfs_ids($top) : [];
+  foreach ($r['copies'] as $src => $there) {
+    if (strpos((string)$src, "$pool/") !== 0) continue;
+    $rel = substr($src, strlen($pool) + 1);
+    if (empty($items[$rel]['snaps'])) continue;
+    $here = snap_ids($items[$rel]['snaps'], $fs, $top, $uuids);
+    foreach ($there as $to => $ids) {
+      $n = array_key_last(shared_snaps($here, $ids));
+      if ($n === null) continue;
+      $items[$rel]['snaps'][$n]['base'][] = $to;
+      $items[$rel]['snaps'][$n]['remote'][] = $to;
+    }
+  }
+  return array_map(fn($u) => $u[0], array_filter($r['unknown'], fn($u) => in_array($fs, $u[1], true)));
+}

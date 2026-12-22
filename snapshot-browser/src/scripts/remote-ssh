@@ -1,57 +1,33 @@
 #!/bin/bash
-# Sourced by replicate-remote and restore-remote: requests to a paired
-# server, as include/remote.php makes them. Needs $host and $port.
-# shellcheck disable=SC2154 # host and port: set by the script that sources this
+# Sourced by replicate-remote and restore-remote, after common: requests to a
+# paired server, as include/remote.php makes them, and reading its answers.
+# Needs $server, $host and $port.
+# shellcheck disable=SC2154,SC2034 # set or used by the script that sources this
 conf=/boot/config/plugins/snapshot-browser
+tmp=$(mktemp -d /tmp/sb-remote.XXXXXX)
 
-# Every argument URL-encoded: remote-serve splits the request on spaces.
-enc() { local s=$1 o="" c i; for ((i = 0; i < ${#s}; i++)); do c=${s:i:1}; case $c in [A-Za-z0-9._~/@:-]) o+=$c ;; *) printf -v c '%%%02X' "'$c"; o+=$c ;; esac; done; printf '%s' "$o"; }
+# remote <request>: every argument URL-encoded, as remote-serve splits the
+# request on spaces.
 remote() {
-    local a=() x
-    for x in "$@"; do a+=("$(enc "$x")"); done
+    local args=() a
+    for a in "$@"; do args+=("$(enc "$a")"); done
     ssh -T -i "$conf/ssh/id_ed25519" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes -o LogLevel=ERROR \
         -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$conf/ssh/known_hosts" \
-        -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 "root@$host" "${a[*]}"
+        -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 "root@$host" "${args[*]}"
 }
-# snaps_there reads a list answer on stdin: "<id> <name>" per copy there,
-# oldest first. The id is that of the snapshot it copies: the zfs guid, or
-# the btrfs received_uuid.
-# shellcheck disable=SC2016 # PHP code, not shell
-snaps_there() { php -r '$j = json_decode(stream_get_contents(STDIN), true); foreach ($j["ids"] ?? [] as $n => $id) echo "$id $n\n";'; }
-# snaps_here zfs <dataset> | btrfs <mount> <rel>: the snapshots here,
-# oldest first, "<name> <id>...", with the ids one can have on a paired
-# server: its guid; or its uuid and, for one received here, the
-# received_uuid, which a send of it carries on.
-snaps_here() {
-    if [ "$1" = zfs ]; then
-        zfs list -H -p -o name,guid -t snapshot -d 1 -s createtxg "$2" | sed 's/^[^@]*@//' | tr '\t' ' '
-        return
-    fi
-    local l n re='received_uuid ([^ ]+) +uuid ([^ ]+) .*path (<FS_TREE>/)?(.*)$'
-    # Read-only ones right in .snapshots/<rel>, by path (a name can hold
-    # regex characters such as +).
-    while IFS= read -r l; do
-        [[ $l =~ $re ]] || continue
-        n=${BASH_REMATCH[4]#".snapshots/$3/"}
-        if [ "$n" = "${BASH_REMATCH[4]}" ] || [[ $n == */* ]]; then continue; fi
-        if [ "${BASH_REMATCH[1]}" = - ]; then echo "$n ${BASH_REMATCH[2]}"; else echo "$n ${BASH_REMATCH[2]} ${BASH_REMATCH[1]}"; fi
-    done < <(btrfs subvolume list -u -R -r "$2")
-}
-# mkmirror <pool> <rel>: makes .snapshots/<rel>, each new folder with the
-# owner and mode of the live one it stands for, or as Unraid makes a
-# share's folder when that is gone.
-mkmirror() {
-    local d="/mnt/$1/.snapshots" ref="/mnt/$1" part
-    [ -e "$d" ] || btrfs subvolume create "$d" >/dev/null || return 1
-    local IFS=/
-    for part in $2; do
-        d="$d/$part" ref="$ref/$part"
-        [ -d "$d" ] && continue
-        mkdir "$d" || return 1
-        if [ -d "$ref" ]; then chown --reference="$ref" "$d" && chmod --reference="$ref" "$d"
-        else chown nobody:users "$d" && chmod 777 "$d"; fi
+enc() {
+    local s=$1 out="" c i
+    for ((i = 0; i < ${#s}; i++)); do
+        c=${s:i:1}
+        case $c in
+            [A-Za-z0-9._~/@:-]) out+=$c ;;
+            *) printf -v c '%%%02X' "'$c"; out+=$c ;;
+        esac
     done
+    printf '%s' "$out"
 }
+# ask <request>: its JSON answer in answer, or fails with the reason.
+ask() { answer=$(remote "$@" 2>"$tmp/err") || fail "$(why "$tmp/err")"; }
 # why <stderr file>: the reason the other end gave, or ssh's, readable.
 why() {
     if grep -qE 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed' "$1"; then
@@ -61,4 +37,33 @@ why() {
     else
         sed 's/^snapshot-browser: //' "$1" | head -3
     fi
+}
+
+# field <name>...: reads a JSON answer on stdin, prints the field (each name
+# one level down; a number in full, nothing when it isn't there).
+# shellcheck disable=SC2016 # PHP code, not shell
+field() {
+    php -r '
+        $j = json_decode(stream_get_contents(STDIN), true);
+        foreach (array_slice($argv, 1) as $k) $j = $j[$k] ?? null;
+        echo is_float($j) ? sprintf("%.0f", $j) : $j;
+    ' -- "$@"
+}
+# read_theirs: asks for the copies of <rel> there, oldest first. Sets theirs
+# (their ids; a copy goes by the id of the snapshot here it was sent from),
+# and have and rank for find_base.
+declare -A have=() rank=()
+theirs=()
+# shellcheck disable=SC2016 # PHP code, not shell
+read_theirs() {
+    local id name
+    ask list "$rpool" "$rel"
+    [[ $answer == *'"ids":'* ]] || fail "$server runs a different version of the plugin; update both"
+    while read -r id name; do
+        have[$id]=$name rank[$id]=${#theirs[@]}
+        theirs+=("$id")
+    done < <(php -r '
+        $j = json_decode(stream_get_contents(STDIN), true);
+        foreach ($j["ids"] as $name => $id) echo "$id $name\n";
+    ' <<<"$answer")
 }

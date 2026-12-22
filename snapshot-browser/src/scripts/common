@@ -1,0 +1,189 @@
+# shellcheck shell=bash
+# common: sourced by replicate, replicate-remote and restore-remote: messages,
+# cleaning up when stopped, and which snapshots go. The script sets fs
+# (zfs or btrfs) and doing (what it does, for the syslog) first.
+# shellcheck disable=SC2154,SC2034 # set or used by the script that sources this
+tmp=""      # its folder for temporary files
+partial=""  # the copy being received here: a zfs dataset or snapshot, a btrfs path
+made=""     # the autosnap taken for this run, until it is sent
+
+say() { echo "$*"; }  # shown in Unraid's task window
+fail() {
+    say "FAILED: $*"
+    logger -t snapshot-browser "$doing failed: $*"
+    [ -n "$tmp" ] && rm -rf "$tmp"
+    exit 1
+}
+[ -e /var/run/snapshot-browser.stopping ] && fail "the array is stopping"
+
+# ---- Stopped part way ----
+# Array stopping, plugin removed or task closed: take back the half-received
+# copy, so it is never used as a base, and the autosnap taken for this run if
+# it never made it across. Sends run in the background (& and wait), so a
+# signal is handled at once, not when they end.
+abort() {
+    trap - TERM INT HUP
+    say "Stopping: cleaning up"
+    killtree $$
+    wait 2>/dev/null
+    drop_partial
+    if [ -n "$made" ]; then
+        # A send still letting go of it makes the delete fail for a moment.
+        for _ in {1..25}; do delete_snapshot "$made" && break; sleep 0.2; done
+    fi
+    fail "stopped before it finished; nothing was left half done"
+}
+trap abort TERM INT HUP
+killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; kill -TERM "$c" 2>/dev/null; done; }
+delete_snapshot() {
+    if [ "$fs" = zfs ]; then zfs destroy "$1" 2>/dev/null; else btrfs subvolume delete "$1" >/dev/null 2>&1; fi
+}
+drop_partial() {
+    [ -n "$partial" ] || return 0
+    if [ "$fs" = btrfs ]; then
+        [ -e "$partial" ] && btrfs subvolume delete "$partial" >/dev/null
+        rm -f "$(mark "$partial")"
+    elif zfs list -H "$partial" >/dev/null 2>&1; then
+        # A dataset made by this receive goes with what it holds.
+        if [[ $partial == *@* ]]; then zfs destroy "$partial"; else zfs destroy -r "$partial"; fi
+    fi
+    partial=""
+}
+# mark <copy>: the file beside a btrfs copy while it is received.
+# scripts/clean-incomplete deletes a marked copy that never finished.
+mark() { echo "${1%/*}/.${1##*/}.receiving"; }
+# start_receiving <pool mount>: cleans up after earlier runs, then keeps
+# clean-incomplete away until this script ends (it needs the lock alone).
+start_receiving() {
+    "$(dirname "$0")/clean-incomplete" "$1"
+    exec 9>/var/run/snapshot-browser-recv.lock
+    flock -s 9
+}
+
+# ---- Snapshots ----
+
+# snaps_here zfs <dataset> | btrfs <mount> <rel>: the read-only snapshots,
+# oldest first, "<name> <id>...". A copy is known by its ids, not its name:
+# the zfs guid, or on btrfs the uuid and, for one received, the received_uuid
+# (the uuid it was sent from; btrfs sets it at the very end).
+snaps_here() {
+    if [ "$1" = zfs ]; then
+        zfs list -H -p -o name,guid -t snapshot -d 1 -s createtxg "$2" | sed 's/^[^@]*@//' | tr '\t' ' '
+        return
+    fi
+    local line name re='received_uuid ([^ ]+) +uuid ([^ ]+) .*path (<FS_TREE>/)?(.*)$'
+    while IFS= read -r line; do
+        [[ $line =~ $re ]] || continue
+        name=${BASH_REMATCH[4]#".snapshots/$3/"}
+        # Only those right in .snapshots/<rel>.
+        if [ "$name" = "${BASH_REMATCH[4]}" ] || [[ $name == */* ]]; then continue; fi
+        echo "$name ${BASH_REMATCH[2]} ${BASH_REMATCH[1]#-}"
+    done < <(btrfs subvolume list -u -R -r "$2")
+}
+# mkmirror <pool> <rel>: makes .snapshots/<rel>, each new folder with the
+# owner and mode of the matching one under <like> (default: the pool itself),
+# or as Unraid makes a share's folder when there is none.
+mkmirror() {
+    local dir="/mnt/$1/.snapshots" ref="/mnt/${3:-$1}" part
+    [ -e "$dir" ] || btrfs subvolume create "$dir" >/dev/null || return 1
+    local IFS=/
+    for part in $2; do
+        dir="$dir/$part" ref="$ref/$part"
+        [ -d "$dir" ] && continue
+        mkdir "$dir" || return 1
+        if [ -d "$ref" ]; then chown --reference="$ref" "$dir" && chmod --reference="$ref" "$dir"
+        else chown nobody:users "$dir" && chmod 777 "$dir"; fi
+    done
+}
+
+# find_base: the newest snapshot the target has that is here too, which the
+# send builds on. Reads here (lines of snaps_here) and have and rank (id =>
+# name on the target, and its place there, oldest first). Sets base, its name
+# here, and there, its name on the target; both empty when there is none.
+find_base() {
+    local line name ids id best=-1
+    base="" there=""
+    for line in "${here[@]}"; do
+        read -r name ids <<<"$line"
+        for id in $ids; do
+            if [ -n "${have[$id]:-}" ] && [ "${rank[$id]}" -gt "$best" ]; then
+                best=${rank[$id]} base=$name there=${have[$id]}
+            fi
+        done
+    done
+}
+# pick_snaps <target>: sets after, the snapshots to send, oldest first: the
+# autosnaps after the base, and $want, the one snapshot picked to be sent
+# (if any), in its place among them. Other snapshots are not sent: the next
+# autosnap's changes cover them.
+pick_snaps() {
+    local line name ids id shared past="" wanted=""
+    after=()
+    [ -z "$base" ] && past=true
+    for line in "${here[@]}"; do
+        read -r name ids <<<"$line"
+        [ "$name" = "$base" ] && past=true
+        shared=""
+        for id in $ids; do [ -n "${have[$id]:-}" ] && shared=true; done
+        if [ "$name" = "$want" ]; then
+            [ -z "$shared" ] || { say "Done: $1 already has $want"; rm -rf "$tmp"; exit 0; }
+            wanted=true
+        fi
+        [ -z "$shared" ] && [ -n "$past" ] && { [[ $name == autosnap_* ]] || [ "$name" = "$want" ]; } && after+=("$name")
+    done
+    [ -n "$want" ] || return 0
+    [ -n "$wanted" ] || fail "no read-only snapshot $want of $src"
+    for name in "${after[@]}"; do [ "$name" = "$want" ] && return; done
+    # Older than the base: btrfs sends it on its own, as the changes from the
+    # base; zfs only takes newer ones.
+    [ "$fs" = btrfs ] || fail "$1 already has the newer snapshot $base, and zfs only takes snapshots newer than the ones it has: $want can't be sent any more"
+    after=("$want")
+}
+# take_autosnap <suffix>: takes one now, to be sent.
+take_autosnap() {
+    local name
+    name="autosnap_$(date +%Y%m%d-%H%M%S)_$1"  # as autosnap_name() in schedules.php
+    if [ "$fs" = zfs ]; then
+        zfs snapshot "$src@$name" || fail "snapshot $src@$name"
+        made="$src@$name"
+    else
+        btrfs subvolume snapshot -r "$src" "$sdir/$name" >/dev/null || fail "snapshot $sdir/$name"
+        made="$sdir/$name"
+        btrfs filesystem sync "/mnt/$spool"
+    fi
+    say "Took $name"
+    after=("$name")
+}
+
+# ---- Space ----
+# Only a first, full copy is checked: how big an incremental one is, is not
+# known before it is sent.
+
+# full_size <snapshot> [zfs send flags]: bytes a full send of it holds.
+full_size() {
+    local snap=$1 id; shift
+    if [ "$fs" = zfs ]; then
+        zfs send -nP "$@" "$src@$snap" 2>/dev/null | awk '$1 == "size" { print $2 }'
+        return
+    fi
+    id=$(btrfs subvolume show "$sdir/$snap" 2>/dev/null | awk '/Subvolume ID:/ { print $3 }')
+    [ -n "$id" ] && btrfs qgroup show --raw "/mnt/$spool" 2>/dev/null | awk -v q="0/$id" '$1 == q { print $2 }'
+}
+# quota_on <pool mount>: btrfs sizes come from quotas; turns them on if off
+# and waits for btrfs to finish counting.
+quota_on() {
+    if ! btrfs qgroup show "$1" >/dev/null 2>&1; then
+        say "Turning on btrfs quotas on $1 to size the copy (one-time count, can take a while)"
+        btrfs quota enable "$1" || return
+    fi
+    btrfs quota rescan -W "$1" >/dev/null 2>&1
+}
+# need_space <free bytes> <where> <snapshot> [zfs send flags]: fails when a
+# full copy of it would not fit.
+need_space() {
+    local free=$1 where=$2 size; shift 2
+    [ "$fs" = btrfs ] && quota_on "/mnt/$spool"
+    size=$(full_size "$@")
+    if [ -z "$size" ] || [ -z "$free" ] || [ "$free" = 0 ]; then say "Could not size the copy; sending anyway"; return; fi
+    [ "$size" -lt "$free" ] || fail "not enough space on $where: needs $(numfmt --to=iec "$size"), $(numfmt --to=iec "$free") free"
+}
