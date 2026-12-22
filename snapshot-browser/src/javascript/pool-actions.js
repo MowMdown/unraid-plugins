@@ -53,16 +53,6 @@
       );
     },
 
-    // The Diff tab, with the snapshot before it; the oldest one with Live.
-    diff(table, rel, snap) {
-      const snaps = Object.keys(table.items[rel].snaps);
-      const before = snaps[snaps.indexOf(snap) - 1];
-      const range = before === undefined ? { from: snap, to: '' } : { from: before, to: snap };
-      sessionStorage.setItem('sbDiff', JSON.stringify({ pool: table.pool, rel, ...range }));
-      if (window.sbDiffShow) sbDiffShow();
-      else location.href = '/Utilities/SnapshotManager';
-    },
-
     // snap: the one to send, or '' for a new one.
     replicate(table, rel, snap) {
       const { fs, targets } = table.data;

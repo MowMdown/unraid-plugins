@@ -42,7 +42,7 @@ Markdown="false"
 <div class="sbs-row"><input type="button" class="sbm-save" data-section="send" value="Apply" disabled><input type="button" class="sbm-undo" data-section="send" value="Reset" disabled></div>
 </div>
 
-<div class="title"><span class="left"><i class="fa fa-download title"></i>Accept from</span></div>
+<div class="title"><span class="left"><i class="fa fa-sign-in title"></i>Accept from</span></div>
 <blockquote class="inline_help">
 <p>Tick the servers allowed to replicate to this one, and the <b>pools or disks</b> each may send to. It picks one of them for each replication, of the same kind (btrfs or zfs) as what it sends. Each key is locked to one command: it can only receive copies onto those pools and send back the copies it sent. No shell, no terminal, no port forwarding. <b>Only from</b> limits it to those hosts or IP addresses, as this server sees them (comma separated; * and CIDR like 192.168.1.0/24 work); empty allows any. Unticking a server stops taking copies but keeps its pools picked; its copies stay.</p>
 </blockquote>

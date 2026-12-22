@@ -160,7 +160,7 @@ $(() => {
     const from = esc(copy.from.length ? `from ${copy.from.join(', ')}` : 'from another pool');
     const title = `Received ${from}: only its snapshots are on this pool. Restore makes a writable copy here.`;
     return $(`<tr class="sb-ghost sb-recv" title="${title}"><td></td><td>${icon('database')}</td>
-      <td><a class="sb-recv-restore" title="Restore">${icon('download')}</a>
+      <td><a class="sb-recv-restore" title="Restore">${icon('undo')}</a>
       <span>${esc(baseName(path))} <small>(received ${from}, ${count(copy.snaps.length, 'snapshot')})</small></span></td>
       <td colspan="${Math.max(1, columns - 3)}"></td></tr>`).attr({
       'data-path': path,
@@ -207,7 +207,7 @@ $(() => {
         add('Roll back', 'fa-backward red-text', (p) => goTo(p, older, copies, false));
       if (prevs?.[path]) add('Revert', 'fa-exchange red-text', revert);
     }
-    if (received?.[path]) add('Restore', 'fa-download', restoreReceived);
+    if (received?.[path]) add('Restore', 'fa-undo', restoreReceived);
     // A pool or drive's own folder opens the Snapshot Browser there.
     const pool = path.replace(/^\/mnt\//, '');
     if (pools?.includes(pool))

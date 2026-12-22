@@ -54,11 +54,10 @@ schedules.
 Shows what changed in a subvolume/dataset between two of its snapshots, or
 since one (**Live**): only the added, changed, deleted and renamed paths, as a
 tree. Pick two dates: it compares the first snapshot of the From day with the
-last one of the To day. The columns icon on a snapshot row compares that
-snapshot with the one before it.
-Entries can be restored from either side. It uses `zfs diff` and
-`btrfs send --no-data`; Live on btrfs compares every file's size, date and
-owner (an `rsync` dry run), which takes longer.
+last one of the To day.
+Files can be downloaded, and entries restored, from either side. It uses
+`zfs diff` and `btrfs send --no-data`; Live on btrfs compares every file's
+size, date and owner (an `rsync` dry run), which takes longer.
 
 ### Schedules tab
 

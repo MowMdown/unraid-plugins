@@ -2,7 +2,7 @@
 // or since one, as a tree of files with Restore.
 $(() => {
   const { esc, icon, option, count, poolName, baseName, parentOf, size, day, dayName, when } = sb;
-  const { browseLink, error, ask, post } = sb;
+  const { browseLink, error, ask, download, post } = sb;
   const CHANGES = { A: 'Added', M: 'Changed', D: 'Deleted', R: 'Renamed' };
 
   // What has snapshots, on every pool: "<pool>\n<rel>" => its item in the
@@ -78,7 +78,13 @@ $(() => {
     if (query && items[picked]) {
       fillDays(query.from, query.to);
       compare(query.from, query.to);
-    } else fillDays();
+    } else {
+      const days = ['#sbd-from', '#sbd-to'].map((id) => [id, $(id).val()]);
+      fillDays();
+      // The days picked stay, where they are still there.
+      if ($source.val() == picked)
+        days.filter(([id, d]) => $(id).children().is((i, el) => el.value == d)).forEach(([id, d]) => $(id).val(d));
+    }
   }
 
   // Compares the days picked, as two snapshots.
@@ -171,9 +177,12 @@ $(() => {
     // A deleted one is still in the older snapshot.
     const side = change?.s == 'D' ? result.a : result.b;
     const actions = [browseLink(`${side}/${folder ? path : parentOf(path)}`)];
-    // To restore, there must be live data and a snapshot holding it.
-    if (change && result.live && !(change.s == 'A' && result.query.to === ''))
-      actions.push(`<a class="res" data-i="${change.index}" title="Restore">${icon('download')}</a>`);
+    if (change && versionsOf(change).length) {
+      const button = (does, glyph, title) =>
+        `<a class="${does}" data-i="${change.index}" title="${title}">${icon(glyph)}</a>`;
+      if (change.t == 'f') actions.push(button('save', 'download', 'Download'));
+      actions.push(button('res', 'undo', 'Restore'));
+    }
     return `<tr><td class="nm${inside ? ' dir' : ''}" data-path="${esc(path)}" style="padding-left:${12 + depth * 22}px">
       ${caret} ${icon(folder ? 'folder-o' : 'file-o')} ${esc(name)}${was}</td>
       <td>${what.filter(Boolean).join(', ')}</td><td>${size(change?.z)}</td><td>${when(change?.m)}</td>
@@ -191,24 +200,54 @@ $(() => {
     $('#sbd-body').html(rowsUnder(buildTree(shown), '', 0).join('') || `<tr><td colspan="5">${none}</td></tr>`);
   }
 
-  // ---- Restore ----
+  // ---- Download and Restore ----
 
-  // Restores one entry, as the file browser does: a copy next to it, or in its
-  // place, from either snapshot that has it.
-  function restore(change) {
+  // The snapshots compared that have an entry, with its live path: restoring
+  // needs one, and live data to put it in.
+  function versionsOf(change) {
     const { query, live } = result;
     const versions = [];
-    if (query.to !== '' && change.s != 'D') versions.push({ snap: query.to, path: change.p });
-    if (change.s != 'A') versions.push({ snap: query.from, path: change.o || change.p });
-    const text = `Version: <select id="sbd-ver">${versions.map((v, i) => option(i, v.snap)).join('')}</select><br>
+    if (!live) return versions;
+    if (query.to !== '' && change.s != 'D') versions.push({ snap: query.to, path: `${live}/${change.p}` });
+    if (change.s != 'A') versions.push({ snap: query.from, path: `${live}/${change.o || change.p}` });
+    return versions;
+  }
+  const versionSelect = (versions) =>
+    `Version: <select id="sbd-ver">${versions.map((v, i) => option(i, v.snap)).join('')}</select>`;
+
+  function save(change) {
+    const { pool } = result.query;
+    const versions = versionsOf(change);
+    const get = ({ path, snap }) => download(pool, path, snap);
+    if (versions.length == 1) {
+      get(versions[0]);
+      return;
+    }
+    const title = `Download ${esc(baseName(change.p))}?`;
+    ask({ title, type: 'info', confirmButtonText: 'Download', text: versionSelect(versions) }, () =>
+      get(versions[$('#sbd-ver').val()]),
+    );
+  }
+
+  // As the file browser does it: a copy next to it, or in its place.
+  function restore(change) {
+    const { pool } = result.query;
+    const versions = versionsOf(change);
+    const text = `${versionSelect(versions)}<br>
       Action: <select id="sbd-mode">${option('copy', 'Restore a copy next to it')}
-      ${option('replace', 'Replace what is there now')}</select>`;
+      ${option('replace', 'Replace what is there now')}</select>
+      <div class="sb-snapopts" id="sbd-snapfirst" style="display:none">
+      <label><input type="checkbox" id="sbd-first" checked> Take a snapshot first</label></div>`;
     const title = `Restore ${esc(baseName(change.p))}?`;
     ask({ title, type: 'warning', confirmButtonText: 'Restore', text }, () => {
       const { snap, path } = versions[$('#sbd-ver').val()];
-      const args = { cmd: 'restore', pool: query.pool, path: `${live}/${path}`, snap, mode: $('#sbd-mode').val() };
-      post(args, (reply) => openPlugin(reply.task, `Restore ${baseName(path)} from ${snap}`, '', 'sbDiffDone'));
+      const mode = $('#sbd-mode').val();
+      const first = mode == 'replace' && $('#sbd-first').prop('checked') ? 1 : '';
+      post({ cmd: 'restore', pool, path, snap, mode, first }, (reply) =>
+        openPlugin(reply.task, `Restore ${baseName(path)} from ${snap}`, '', 'sbDiffDone'),
+      );
     });
+    $('#sbd-mode').on('change', (e) => $('#sbd-snapfirst').toggle(e.target.value == 'replace'));
   }
   // Unraid's task window calls this: Live has changed after a restore.
   window.sbDiffDone = () => {
@@ -221,6 +260,7 @@ $(() => {
   $('#sbd-go').click(comparePicked);
   $('#sbd-filter .st').change(render);
   $('#sbd-find').on('input', render);
+  $('#sbd-body').on('click', 'a.save', (e) => save(result.changes[e.currentTarget.dataset.i]));
   $('#sbd-body').on('click', 'a.res', (e) => restore(result.changes[e.currentTarget.dataset.i]));
   $('#sbd-body').on('click', 'td.dir', (e) => {
     const { path } = e.currentTarget.dataset;
@@ -228,21 +268,10 @@ $(() => {
     render();
   });
 
-  // The Diff icon on a snapshot's row (pool-actions.js) leaves what to compare
-  // in sbDiff, from this page or from a pool's own tab.
-  window.sbDiffShow = () => {
-    const query = JSON.parse(sessionStorage.getItem('sbDiff') || 'null');
-    sessionStorage.removeItem('sbDiff');
-    if (query) showTab();
-    load(query);
-  };
-  function showTab() {
-    // Unraid 7.2 has a button per tab, older ones a radio.
-    const panel = $('#sbd').closest('[id$="-panel"]').attr('id');
-    const tab = panel
-      ? document.getElementById(panel.replace(/-panel$/, ''))
-      : $('#sbd').closest('.tab').children('input')[0];
-    tab?.click();
-  }
-  sbDiffShow();
+  // Listed again each time the tab is opened, for snapshots taken since.
+  // Unraid 7.2 has a button per tab, older ones a radio.
+  const panel = $('#sbd').closest('[id$="-panel"]').attr('id');
+  const $tab = panel ? $(`#${panel.replace(/-panel$/, '')}`) : $('#sbd').closest('.tab').children('input');
+  $tab.on('click', () => load());
+  load();
 });

@@ -4,7 +4,7 @@
 // reloaded}. Returns what browse.js calls.
 window.sbFileHistory = (browser) => {
   const { esc, icon, option, poolName, baseName, parentOf, size, day, stamp, when } = sb;
-  const { browseUrl, browseLink, later, ask, sources } = sb;
+  const { browseUrl, browseLink, later, ask, download, sources } = sb;
   const FOLDER = '&lt;folder&gt;';
 
   const rowsFor = (path) => $('tr[data-for]').filter((i, tr) => tr.dataset.for == path);
@@ -72,12 +72,6 @@ window.sbFileHistory = (browser) => {
 
   // ---- What the icons of a version do ----
 
-  function download(path, snap) {
-    const fields = { cmd: 'download', pool: browser.info.pool, path, snap, csrf_token };
-    const $form = $('<form method="POST" style="display:none">').attr('action', sb.URL);
-    Object.entries(fields).forEach(([name, value]) => $('<input type="hidden">').attr({ name, value }).appendTo($form));
-    $form.appendTo('body').submit().remove();
-  }
   // How a copy next to it is named (next_to in place.php): a folder at the top
   // of the pool .<name>, so no share is made; another folder <name>.restore; a
   // file <name>.restore.<ext>.
@@ -119,7 +113,7 @@ window.sbFileHistory = (browser) => {
   $(document).on('click', '.sb-vact', (e) => {
     const does = e.currentTarget.dataset.a;
     const version = $(e.currentTarget).closest('tr')[0].dataset;
-    if (does == 'download') download(version.path, version.snap);
+    if (does == 'download') download(browser.info.pool, version.path, version.snap);
     else later(() => restore(does, version));
   });
 

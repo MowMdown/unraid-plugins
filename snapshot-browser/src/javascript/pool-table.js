@@ -330,7 +330,7 @@
       // renaming it would break the next incremental receive. A zfs
       // rollback's .prev is only reverted to or deleted.
       const live = !it.store && !it.recv && !prev;
-      if (it.recv) acts.push(action('restorevol', 'download', 'Restore'));
+      if (it.recv) acts.push(action('restorevol', 'undo', 'Restore'));
       if (prev && this.data.destructive)
         acts.push(action('revert', 'exchange', `Revert ${it.prev} to this`, 'sb-danger'));
       if (live) acts.push(action('snapshot', 'camera', 'Snapshot'));
@@ -379,7 +379,7 @@
           depth,
           name:
             `${this.caret(key, snaps)}${icon('folder-o')} <b>${esc(rel === '' ? this.pool : rel)}</b>` +
-            (it.orphan ? ` ${icon('download', `title="${esc(why)}" style="opacity:.7"`)}` : ''),
+            (it.orphan ? ` ${icon('sign-in', `title="${esc(why)}" style="opacity:.7"`)}` : ''),
           type: it.orphan ? 'Received' : 'Folder',
           snaps,
           actions: browseLink(`${this.data.store}/${rel === '' ? '.root' : rel}`),
@@ -463,11 +463,8 @@
     snapActions(rel, snap) {
       const it = this.items[rel];
       const sn = it.snaps[snap];
-      const order = Object.keys(it.snaps);
       const live = !it.recv && !it.orphan && !it.prev;
       const acts = [browseLink(sn.path)];
-      if (sn.path && (it.mnt || order[0] != snap))
-        acts.push(action('diff', 'columns', 'Diff: what changed since the snapshot before'));
       if (this.zfs) {
         const holds = otherHolds(sn);
         acts.push(
