@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.22">
-<!ENTITY md5       "93df3ed0234900760573926382278b3d">
+<!ENTITY version   "2026.12.22a">
+<!ENTITY md5       "b6e344728dd7590c9144fd629de97bdc">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,13 @@
 
 <CHANGES>
 ###&version;
+- Fixed: the gaps between the icons in the Actions column are equal. They grew to the right, as the icons differ in width
+- Added: a server says in its syslog what other servers ask of it, and why: "snapshot-browser: PlexRAID: refresh snapshots", a check before pruning, a copy received, sent back or pruned
+- Changed: opening a page no longer logs in to the remote servers. The Replication column goes by their last answer; Refresh asks them again, as does the first page opened after a replication or a change to the servers sent to
+- Changed: everything asked of a remote server (opening the pages, the check before pruning, replication, restores) goes over one SSH login, which stays open until 10 minutes after the last request. Its syslog no longer fills with logins
+- Changed: "Paired servers" is called "Remote Servers" everywhere
+
+###2026.12.22
 - Fixed: the icons in the Actions column line up. Each action has a place of its own on every row, evenly spaced, left empty where it doesn't apply, and the column has room for all of them, those of Destructive mode included
 - Fixed: what was received from a paired server didn't show in the file browser. It is there now as &lt;server&gt;/&lt;name&gt;, with the restore arrow, and says which server and pool it came from
 - Changed: a subvolume or dataset to restore is only listed on the pools that have snapshots of it. Copies on another pool alone no longer make it show up here
@@ -217,7 +224,7 @@ chmod +x &emhttp;/scripts/* &emhttp;/event/*
 find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete
 # Replication bases are found on the servers themselves now; drop the old record.
 rm -f /boot/config/plugins/&name;/remote-bases.json
-# Paired servers allowed to send here (Remote tab) into authorized_keys.
+# Remote servers allowed to send here (Remote tab) into authorized_keys.
 &emhttp;/scripts/remote-keys
 # Scheduled snapshots and replications: one check each every 15 minutes
 # (see the Schedules tab); each has its own lock.
@@ -241,10 +248,10 @@ echo "&name; &version; installed"
 rm -f /boot/config/plugins/&name;/&name;.cron
 /usr/local/sbin/update_cron
 [ -x &emhttp;/scripts/stop-runs ] &amp;&amp; &emhttp;/scripts/stop-runs 20
-# Paired servers can no longer log in; the list stays in remotes.json.
+# Remote servers can no longer log in; the list stays in remotes.json.
 [ -x &emhttp;/scripts/remote-keys ] &amp;&amp; &emhttp;/scripts/remote-keys --remove
-rm -rf &emhttp; /var/run/snapshot-browser.stopping /var/run/snapshot-browser-auto*
-# Settings, schedules, paired servers (*.json) and the ssh key
+rm -rf &emhttp; /var/run/snapshot-browser.stopping /var/run/snapshot-browser-auto* /var/run/snapshot-browser-remote*
+# Settings, schedules, remote servers (*.json) and the ssh key
 # stay on the flash for a reinstall.
 rm -f /boot/config/plugins/&name;/&name;-*.tgz
 echo "&name; removed"
