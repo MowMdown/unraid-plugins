@@ -103,17 +103,17 @@
 
   // askRestore makes a writable one from a snapshot in list; gives restore the
   // key of the snapshot and, on zfs, the new dataset's name.
-  // place: where it is created on btrfs. kept: it has snapshots here.
-  function askRestore({ rel, pool, fs, place, list, kept }, restore) {
+  // place: where it is created on btrfs.
+  function askRestore({ rel, pool, fs, place, list }, restore) {
     const zfs = fs == 'zfs';
     const text = `Makes a writable ${kindOf(fs)} on <b>${esc(poolName(pool))}</b> from the snapshot below.
-      ${kept ? 'The received snapshots are left as they are, so replication into them keeps working.' : ''}
+      The received snapshots are left as they are, so replication into them keeps working.
       <br><br>${picker(list, pool)}`;
     const title = `Restore ${esc(rel)}`;
     const common = { customClass: 'sb-pickw', confirmButtonText: 'Restore' };
     if (zfs) {
-      const about = `New dataset name (from a snapshot here it is a zfs clone: that snapshot cannot be
-        pruned while the clone exists, until you run <b>zfs promote</b> on it):`;
+      const about = `New dataset name (it is a zfs clone: the snapshot cannot be pruned while the clone exists,
+        until you run <b>zfs promote</b> on it):`;
       ask({ ...common, title, type: 'input', inputValue: `${rel}_restored`, text: text + about }, (name) => {
         const snap = picked();
         if (name.trim()) restore(snap, name.trim());

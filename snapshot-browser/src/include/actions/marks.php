@@ -26,12 +26,12 @@ foreach ($items as $rel => $it) {
   }
   if (!$mnt) {
     $place = $fs == 'zfs' ? $it['mp'] ?? null : "$top/$rel";
-    if ($place && !empty($it['recv']) && ($it['snaps'] || !empty($it['away']))) $received[$place] = ghost($rel, $it, $pool);
+    if ($place && !empty($it['recv']) && $it['snaps']) $received[$place] = ghost($rel, $it, $pool, $place);
     continue;
   }
   if ($rel !== '') $marks[$mnt] = $fs == 'zfs' ? 'dataset' : 'subvolume';
   if (!empty($it['ro'])) $ro[] = $mnt;
-  if ($fs == 'btrfs' && !empty($it['away'])) $away[$mnt] = copies_away($it);
+  if (!empty($it['away'])) $away[$mnt] = copies_away($it);
   if (empty($it['recv']) && $rel !== '.snapshots') $rels[$mnt] = $rel;
   if (isset($it['at'])) $at[$mnt] = $it['at'];
 }
@@ -69,12 +69,18 @@ function copies_away($it) {
   }
   return $list;
 }
-// ghost: a received subvolume/dataset with nothing writable at its place.
-function ghost($rel, $it, $pool) {
-  $from = $list = [];
+// ghost: a received subvolume/dataset with nothing writable at $place, its
+// place. in is the folder that shows it: the one it would be in, or the closest
+// above that is there. Copies from a paired server are in a folder of that
+// server's name, which is often only there once something is restored.
+function ghost($rel, $it, $pool, $place) {
+  $in = dirname($place);
+  while (!is_dir($in)) $in = dirname($in);
+  $peers = $list = [];
   foreach ($it['snaps'] as $n => $sn) {
-    foreach ($sn['peers'] ?? [] as $peer) $from["$peer/$rel"] = 1;
+    foreach ($sn['peers'] ?? [] as $peer) $peers["$peer/$rel"] = 1;
     $list[] = ['key' => (string)$n, 'name' => $n, 'pool' => $pool, 'created' => $sn['created'], 'taken' => $sn['taken']];
   }
-  return ['rel' => $rel, 'from' => array_keys($from), 'snaps' => array_merge($list, copies_away($it)), 'gone' => !$it['snaps']];
+  $from = empty($it['from']) ? array_keys($peers) : [$it['from']];
+  return ['rel' => $rel, 'in' => $in, 'from' => $from, 'snaps' => array_merge($list, copies_away($it))];
 }

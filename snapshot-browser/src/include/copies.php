@@ -55,9 +55,9 @@ function shares(&$items, $pools, $pool, $fs, $top) {
   // The newest copy received from a paired server is what its next send
   // builds on, and remote-serve never prunes it: a base here too.
   foreach ($items as &$it) {
-    $from = explode(':', $it['from'] ?? '', 2);
-    if (empty($it['recv']) || !$it['snaps'] || !isset($from[1])) continue;
-    $it['snaps'][array_key_last($it['snaps'])]['base'][] = $from[0];
+    $server = server_of($it['from'] ?? '');
+    if (empty($it['recv']) || !$it['snaps'] || $server === null) continue;
+    $it['snaps'][array_key_last($it['snaps'])]['base'][] = $server;
   }
   unset($it);
 }
@@ -91,56 +91,39 @@ function local_targets($pools, $pool) {
   return array_keys(array_diff_key($same, [$pool => 1]));
 }
 
-// away finds snapshots of this pool's subvolumes/datasets on other pools
-// (replicated copies, mostly), so Restore, History and Roll back can use
-// them too: rel => ["<snapshot>@<pool>" => [name, pool, created, path
-// (btrfs) or ds (zfs)]], oldest first. Names this pool also has are listed
-// too, so a restore can still read the other pool's copy.
-function away($items, $pools, $pool, $fs) {
+// away finds more snapshots of a btrfs pool's subvolumes on the other btrfs
+// pools (replicated copies, mostly), so Restore, History and Roll back can use
+// them too: rel => ["<snapshot>@<pool>" => [name, pool, created, path]], oldest
+// first. Names this pool also has are listed too, so a restore can still read
+// the other pool's copy. One with no snapshots here nor a subvolume is left
+// out: it is restored on the pool that has them.
+function away($items, $pools, $pool) {
   $away = [];
-  foreach ($pools as $peer => $p) {
-    if ($peer == $pool || $p['fs'] != $fs) continue;
-    foreach ($fs == 'zfs' ? zfs_away($p['z'], $pool) : btrfs_away("/mnt/$peer", $items) as $rel => $copies)
-      foreach ($copies as $n => $copy) $away[$rel]["$n@$peer"] = $copy + ['name' => $n, 'pool' => $peer];
+  foreach (local_targets($pools, $pool) as $peer) {
+    foreach (btrfs_subvols("/mnt/$peer", ['-r', '-R'], false) as $p => $sv) {
+      if (!preg_match('#^\.snapshots/(.+)/([^/]+)$#', $p, $m)) continue;
+      $rel = $m[1] == '.root' ? '' : $m[1];
+      if (!isset($items[$rel])) continue;
+      // Ones taken there are of a subvolume there: used only when it is here too.
+      if ($sv['received_uuid'] == '-' && ($rel === '' || !$items[$rel]['mnt'])) continue;
+      // Two pools can hold the same name from different pools of a paired server.
+      $from = btrfs_from("/mnt/$peer", $rel);
+      if (server_of($from) !== null && $from != btrfs_from("/mnt/$pool", $rel)) continue;
+      $path = "/mnt/$peer/$p";
+      $away[$rel]["$m[2]@$peer"] = ['name' => $m[2], 'pool' => $peer, 'path' => $path,
+        'created' => autosnap_parse($m[2])[0] ?? (int)@filectime($path)];
+    }
   }
   foreach ($away as &$copies) uasort($copies, fn($a, $b) => $a['created'] <=> $b['created']);
   return $away;
 }
-// zfs_away: rel => [snapshot => entry] of the datasets on $z tagged as
-// copies from $pool.
-function zfs_away($z, $pool) {
-  $copies = [];
-  [$rc, $out] = run(['zfs', 'get', '-H', '-o', 'name,value', '-s', 'local,received', '-r', 'snapshot-browser:from', $z]);
-  foreach ($rc == 0 ? lines($out) : [] as $l) {
-    [$ds, $from] = explode("\t", $l) + ['', ''];
-    if (strpos($from, "$pool/") !== 0 || strpos($ds, '@') !== false) continue;
-    [$rc2, $snaps] = run(['zfs', 'list', '-H', '-p', '-o', 'name,creation', '-t', 'snapshot', '-d', '1', $ds]);
-    foreach ($rc2 == 0 ? lines($snaps) : [] as $s)
-      if (preg_match('/^[^@\t]+@([^\t]+)\t(\d+)$/', $s, $m))
-        $copies[rel_of($pool, $from)][$m[1]] = ['ds' => $ds, 'created' => (int)$m[2]];
-  }
-  return $copies;
-}
-// btrfs_away: the same for $top: every snapshot in .snapshots/<rel> there
-// when <rel> is a subvolume here ($items), and received ones even when it is
-// not (to restore a deleted one).
-function btrfs_away($top, $items) {
-  $copies = [];
-  foreach (btrfs_subvols($top, ['-r', '-R'], false) as $p => $sv) {
-    if (!preg_match('#^\.snapshots/(.+)/([^/]+)$#', $p, $m)) continue;
-    $rel = $m[1] == '.root' ? '' : $m[1];
-    if ($sv['received_uuid'] == '-' && ($rel === '' || empty($items[$rel]['mnt']))) continue;
-    $copies[$rel][$m[2]] = ['path' => "$top/$p", 'created' => autosnap_parse($m[2])[0] ?? (int)@filectime("$top/$p")];
-  }
-  return $copies;
-}
 
 // snapkeys: every snapshot of $rel to restore from, newest first: this
-// pool's, then copies on other pools (btrfs: zfs copies aren't mounted).
-function snapkeys($items, $rel, $fs) {
+// pool's and copies on other pools.
+function snapkeys($items, $rel) {
   // By when each was taken: a received copy is created when it arrives.
   $all = array_map(fn($sn) => $sn['taken'], $items[$rel]['snaps']);
-  if ($fs == 'btrfs') $all += array_map(fn($a) => $a['created'], $items[$rel]['away'] ?? []);
+  $all += array_map(fn($a) => $a['created'], $items[$rel]['away'] ?? []);
   arsort($all);
   return array_map('strval', array_keys($all));
 }

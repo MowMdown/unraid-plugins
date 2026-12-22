@@ -2,7 +2,7 @@
 // tree, each with its snapshots grouped by day. What the icons on the rows do
 // is in pool-actions.js; the toolbar around the tables in pools.js.
 (() => {
-  const { esc, icon, count, poolName, baseName, kindOf, size, day, dayName, when, browseLink } = sb;
+  const { esc, icon, count, poolName, placeName, baseName, kindOf, size, day, dayName, when, browseLink } = sb;
 
   // Holds of the replication, on the last autosnap sent to a paired server:
   // snapshot-browser:<server>/<pool> (hold_tag in holds.php).
@@ -20,8 +20,6 @@
   const sentTo = (sn) => (sn.holds || []).filter((h) => SENT.test(h)).map((h) => h.replace(SENT, ''));
   const otherHolds = (sn) => (sn.holds || []).filter((h) => !SENT.test(h));
 
-  // A place on a paired server, server:pool/rel, with its pool shown by name.
-  const placeName = (place) => place.replace(/^([^:]+):disks\//, '$1:');
   const direction = (text, title = '') =>
     `<span class="sb-dir"${title && ` title="${esc(title)}"`}>${esc(text)}</span>`;
   const LEFT = '\u2190';
@@ -321,16 +319,14 @@
       const it = this.items[rel];
       const root = rel === '';
       const prev = it.prev !== undefined;
-      // An orphan opens its folder in .snapshots, only there when it has
-      // snapshots on this pool (not just copies on another, e.g. after the
-      // pool was erased): those it is restored from.
-      const stored = it.orphan && this.data.store && Object.keys(it.snaps).length;
+      // An orphan opens its folder in .snapshots, with those it is restored from.
+      const stored = it.orphan && this.data.store;
       const acts = [browseLink(it.mnt || (stored ? `${this.data.store}/${rel}` : null))];
       // A received copy is only restored (or, zfs, deleted): snapshotting or
       // renaming it would break the next incremental receive. A zfs
       // rollback's .prev is only reverted to or deleted.
       const live = !it.store && !it.recv && !prev;
-      if (it.recv) acts.push(action('restorevol', 'undo', 'Restore'));
+      if (it.recv && Object.keys(it.snaps).length) acts.push(action('restorevol', 'undo', 'Restore'));
       if (prev && this.data.destructive)
         acts.push(action('revert', 'exchange', `Revert ${it.prev} to this`, 'sb-danger'));
       if (live) acts.push(action('snapshot', 'camera', 'Snapshot'));

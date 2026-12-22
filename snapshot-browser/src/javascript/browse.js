@@ -4,7 +4,7 @@
 //   dataset or subvolume its snapshots, Take snapshot, Replicate, Roll back
 // - rows for received copies, and for deleted files still in a snapshot
 $(() => {
-  const { esc, icon, option, count, baseName, prevName, parentOf, trimSlash, size, stamp } = sb;
+  const { esc, icon, option, count, placeName, baseName, prevName, trimSlash, size, stamp } = sb;
   const { browseLink, later, success, ask, askSnapshot, askRestore, askReplicate, picker, picked, wirePicker } = sb;
 
   const dir = new URLSearchParams(location.search).get('dir') || '';
@@ -135,36 +135,40 @@ $(() => {
     $left.html(links.join(icon('chevron-right')));
   }
 
-  // Received copies (replicated here from another pool) with nothing writable
-  // at their place: a ghost row each, with Restore. Where the browser already
-  // lists the folder (an empty zfs mountpoint), that row goes ghost instead
-  // and gets Restore in its Action menu.
+  // Received copies (replicated here from another pool or server) with nothing
+  // writable at their place: a ghost row each, with Restore, named by its path
+  // from here (its own folder may not be there yet). Where the browser already
+  // lists the folder (an empty zfs mountpoint), that row goes ghost instead and
+  // gets Restore in its Action menu.
   function drawReceived() {
-    // The folder rows' tbody: Parent Directory has one of its own.
-    const $list = $('table.indexer tbody').not('.sb-hist,.tablesorter-infoOnly').first();
-    if (!$list.find('tr').length) return;
-    Object.entries(browser.info.received || {})
-      .filter(([path]) => parentOf(path) == browser.here)
-      .forEach(([path, copy]) => {
-        const $links = $('a[id^="name_"]').filter((i, link) => linkPath(link) == path);
-        if ($links.length) {
-          $links.closest('tr').addClass('sb-ghost');
-          return;
-        }
-        const $row = $('tr.sb-recv').filter((i, tr) => tr.dataset.path == path);
-        history.placeRow($list, $row.length ? $row : receivedRow(path, copy));
-      });
+    const copies = Object.entries(browser.info.received || {}).filter(([, copy]) => copy.in == browser.here);
+    const $foot = $('table.indexer tfoot'); // last on the list: it is loaded
+    if (!copies.length || !$foot.length) return;
+    // The folder rows' tbody: Parent Directory has one of its own. An empty
+    // folder has none, like a pool with only received datasets (not mounted).
+    let $list = $('table.indexer tbody').not('.sb-hist,.tablesorter-infoOnly').first();
+    if (!$list.length) $list = $('<tbody>').insertBefore($foot);
+    copies.forEach(([path, copy]) => {
+      const $links = $('a[id^="name_"]').filter((i, link) => linkPath(link) == path);
+      if ($links.length) {
+        $links.closest('tr').addClass('sb-ghost');
+        return;
+      }
+      const $row = $('tr.sb-recv').filter((i, tr) => tr.dataset.path == path);
+      history.placeRow($list, $row.length ? $row : receivedRow(path, copy));
+    });
   }
   function receivedRow(path, copy) {
     const columns = $('table.indexer thead tr').first().children().length || 9;
-    const from = esc(copy.from.length ? `from ${copy.from.join(', ')}` : 'from another pool');
+    const from = esc(copy.from.length ? `from ${copy.from.map(placeName).join(', ')}` : 'from another pool');
+    const name = path.slice(browser.here.length + 1);
     const title = `Received ${from}: only its snapshots are on this pool. Restore makes a writable copy here.`;
     return $(`<tr class="sb-ghost sb-recv" title="${title}"><td></td><td>${icon('database')}</td>
       <td><a class="sb-recv-restore" title="Restore">${icon('undo')}</a>
-      <span>${esc(baseName(path))} <small>(received ${from}, ${count(copy.snaps.length, 'snapshot')})</small></span></td>
+      <span>${esc(name)} <small>(received ${from}, ${count(copy.snaps.length, 'snapshot')})</small></span></td>
       <td colspan="${Math.max(1, columns - 3)}"></td></tr>`).attr({
       'data-path': path,
-      'data-name': baseName(path),
+      'data-name': name,
       'data-dir': '1',
     });
   }
@@ -324,8 +328,8 @@ $(() => {
 
   function restoreReceived(path) {
     const { fs, pool, received } = browser.info;
-    const { rel, snaps, gone } = received[path];
-    askRestore({ rel, pool, fs, place: path, list: snaps, kept: !gone }, (snap, name) =>
+    const { rel, snaps } = received[path];
+    askRestore({ rel, pool, fs, place: path, list: snaps }, (snap, name) =>
       browser.post({ cmd: 'restorevol', rel, snap, name }, (reply) => {
         if (reply.task) runTask(reply.task, `Restore ${baseName(path)}`);
         else success('Restored', reply.msg || '', reloadList);

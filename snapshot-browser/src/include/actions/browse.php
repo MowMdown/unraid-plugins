@@ -3,7 +3,7 @@
 // restore. Included by actions.php, which has checked the pool and listed it
 // ($items).
 $live = livepath($top, $_POST['path'] ?? '');
-if ($cmd == 'history') reply(deleted_in($live, $items, $fs));
+if ($cmd == 'history') reply(deleted_in($live, $items));
 
 if ($live === false) fail('Not a path on this pool');
 $kind = $fs == 'zfs' ? 'dataset' : 'subvolume';
@@ -17,7 +17,7 @@ if ($cmd == 'versions') {
   $same = fn($v) => $now && $v['type'] != 'd'
     && $v['type'] == $now['type'] && $v['size'] === $now['size'] && $v['mtime'] == $now['mtime'];
   $versions = [];
-  foreach (snapkeys($items, $own, $fs) as $s) {
+  foreach (snapkeys($items, $own) as $s) {
     $path = snappath($items, $own, $s, $inner);
     $version = $path === null ? null : info($path);
     if (!$version) continue;
@@ -34,7 +34,7 @@ if ($cmd == 'versions') {
   reply(['path' => $live, 'current' => $now, 'versions' => $versions]);
 }
 
-$src = in_array($snap, snapkeys($items, $own, $fs), true) ? snappath($items, $own, $snap, $inner) : null;
+$src = in_array($snap, snapkeys($items, $own), true) ? snappath($items, $own, $snap, $inner) : null;
 if ($src === null) fail('Unknown snapshot');
 $version = info($src) ?? fail('Not in that snapshot');
 $folder = $version['type'] == 'd';
@@ -83,14 +83,14 @@ reply(['msg' => $copy ? "Restored as $dest" : "Restored $live from $snap"]);
 // deleted_in: what is in a snapshot of folder $live but not there any more,
 // or all of it when the folder itself is gone. The newest 50 snapshots, newest
 // first, so each name shows its latest copy.
-function deleted_in($live, $items, $fs) {
+function deleted_in($live, $items) {
   $gone = $live !== false && !file_exists($live);
   $in = $live !== false && (is_dir($live) || $gone) ? container($items, $live) : null;
   if (!$in) return ['entries' => [], 'gone' => false];
   [$own, $inner] = $in;
   $seen = ['.' => 1, '..' => 1];
   $entries = [];
-  foreach (array_slice(snapkeys($items, $own, $fs), 0, 50) as $s) {
+  foreach (array_slice(snapkeys($items, $own), 0, 50) as $s) {
     $dir = snappath($items, $own, $s, $inner);
     if ($dir === null || is_link($dir) || !is_dir($dir)) continue;
     foreach (scandir($dir) ?: [] as $e) {

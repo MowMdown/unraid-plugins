@@ -73,12 +73,8 @@
         here: Object.keys(it.snaps).find((s) => it.snaps[s].as?.[copy.pool] === copy.name),
       }));
       const list = [...here, ...away];
-      if (!list.length) {
-        error('No snapshots to restore from');
-        return;
-      }
       const place = `${poolName(pool)}/${rel}`;
-      askRestore({ rel, pool, fs: table.data.fs, place, list, kept: here.length > 0 }, (snap, name) =>
+      askRestore({ rel, pool, fs: table.data.fs, place, list }, (snap, name) =>
         table.post({ cmd: 'restorevol', rel, snap, name }, (reply) => {
           if (reply.task) {
             runTask(table, reply, `Restore ${rel}`);

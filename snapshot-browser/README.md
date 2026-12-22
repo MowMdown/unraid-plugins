@@ -36,8 +36,10 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   came from (`← cache/appdata`); the newest shared one, the **replication
   base**, is blue with a link icon, and Prune keeps it unless you tick *Also
   delete replication bases*
-- Snapshots received from another pool show as a ghost row with **Restore**,
-  which makes a writable subvolume (btrfs) or a clone (zfs) from one of them
+- Snapshots received from another pool or server, or left by a deleted btrfs
+  subvolume, show as a ghost row with **Restore**, which makes a writable
+  subvolume (btrfs) or a clone (zfs) from one of them. The row is only on the
+  pools that hold such snapshots
 
 ## Snapshot Browser (Settings → User Utilities)
 
@@ -171,8 +173,8 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - Deleted files and folders still in a snapshot show as gray rows where they
   were, and can be restored in place (newest 50 snapshots checked); a deleted
   folder opens its copy in the snapshot
-- Subvolumes/datasets replicated in from another pool show as ghost rows with
-  **Restore**
+- The same ghost rows as in the Snapshot Browser, with **Restore**, in the folder
+  they would be in; one from a paired server shows as `<server>/<rel>`
 
 Restores and replicates run as Unraid background tasks, so they can't time out.
 

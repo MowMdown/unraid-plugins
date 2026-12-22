@@ -124,7 +124,7 @@ function btrfs_listing($top, $sizes) {
   foreach ($items as $rel => &$it) {
     uasort($it['snaps'], fn($a, $b) => $a['taken'] <=> $b['taken']);
     if (!empty($it['orphan'])) {
-      $from = trim((string)@file_get_contents("$top/.snapshots/$rel/.snapshot-browser-from"));
+      $from = btrfs_from($top, $rel);
       if ($from !== '') $it['from'] = $from;
     }
     // Made from one of its own snapshots (Restore, Rollback): going to a
@@ -139,6 +139,12 @@ function btrfs_listing($top, $sizes) {
 // orphan is the item for a name with only snapshots here: received ones, or
 // those of a deleted subvolume.
 function orphan() { return ['used' => null, 'snaps' => [], 'mnt' => null, 'ro' => false, 'orphan' => true, 'recv' => true]; }
+
+// btrfs_from: where the copies in .snapshots/<rel> came from ('' when that was
+// never noted), as zfs keeps in snapshot-browser:from.
+function btrfs_from($top, $rel) { return trim((string)@file_get_contents("$top/.snapshots/$rel/.snapshot-browser-from")); }
+// server_of: the paired server in a from, null when it is a pool here.
+function server_of($from) { return preg_match('#^([^/:]+):#', $from, $m) ? $m[1] : null; }
 
 // children: the subvolumes/datasets inside $rel, at any depth.
 function children($items, $rel) {

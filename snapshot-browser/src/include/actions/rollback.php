@@ -12,7 +12,6 @@ switch ($cmd) {
 case 'rollback':
   if (!$isItem || (!$isSnap && !$aw)) fail('Unknown snapshot');
   $it = $items[$rel];
-  if ($aw && $fs == 'zfs') fail("zfs rolls back only to its own snapshots. Restore the copy on $aw[pool] as a new dataset instead.");
   if (!empty($it['recv'])) fail('This is a received copy: use Restore instead');
   if (isset($it['prev'])) fail('Revert it first');
   $label = $rel === '' ? $pool : $rel;
