@@ -185,6 +185,9 @@ function save_remotes_now($servers, $send, $accept, $pools) {
     $now = $byName[$v['name']] ?? null;
     if (!$now || "$now[host]:$now[port]" !== "$v[host]:$v[port]") forget_host($v['host'], $v['port']);
   }
+  // No longer sent to: its holds on the last autosnaps sent go too.
+  foreach (array_diff(array_column($old['send'], 'name'), array_column($out['send'], 'name')) as $n)
+    foreach ($pools as $p) if ($p['fs'] == 'zfs') release_sent($p['z'], $n);
   if (!sync_authorized_keys($out['accept'])) throw new RuntimeException('Saved, but cannot update '.AUTH_KEYS);
   return $out;
 }
@@ -344,15 +347,4 @@ function remote_shares(&$items, $pool, $fs, $top) {
     }
   }
   return array_map(fn($u) => $u[0], array_filter($r['unknown'], fn($u) => in_array($fs, $u[1], true)));
-}
-// remote_unsure says (once, until it clears) that snapshots of $label are
-// kept because $unknown servers (remote_shares) could not be asked: one of
-// them may be the only base there. True when there are any.
-function remote_unsure($label, $unknown, $say) {
-  $had = asleep_once("prune:$label", (bool)$unknown);
-  if ($unknown && !$had) {
-    $why = implode('; ', array_map(fn($n, $w) => "$n: $w", array_keys($unknown), $unknown));
-    $say("$label: nothing pruned, cannot tell which snapshots are replication bases ($why). Pruning goes on once it answers, or is unticked under Remote > Send to");
-  }
-  return (bool)$unknown;
 }

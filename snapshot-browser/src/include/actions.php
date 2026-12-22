@@ -93,7 +93,7 @@ function held($items, $n) {
 $aw = $items[$rel]['away'][$snap] ?? null;
 if ($cmd == 'diff') require __DIR__.'/actions/diff.php';
 $group = ['create' => 'subvol', 'rename' => 'subvol', 'delete' => 'subvol', 'quota' => 'subvol',
-  'snapshot' => 'snapshot', 'snapshots' => 'snapshot', 'renamesnap' => 'snapshot', 'hold' => 'snapshot', 'release' => 'snapshot', 'deletesnap' => 'snapshot', 'deletesnaps' => 'snapshot',
+  'snapshot' => 'snapshot', 'snapshots' => 'snapshot', 'renamesnap' => 'snapshot', 'hold' => 'snapshot', 'release' => 'snapshot', 'releasesent' => 'snapshot', 'deletesnap' => 'snapshot', 'deletesnaps' => 'snapshot',
   'restorevol' => 'restore', 'rollback' => 'rollback', 'revert' => 'rollback', 'replicate' => 'replicate', 'convert' => 'convert'][$cmd] ?? null;
 if (!$group) fail('Unknown command');
 require __DIR__."/actions/$group.php";

@@ -1,0 +1,25 @@
+# shellcheck shell=bash
+# picked: sourced by replicate and replicate-remote. Which snapshots go:
+# the autosnaps, and the one picked to be sent ($want, empty when none).
+# Uses fs, src, want, after, say and fail from the script that sources it.
+# shellcheck disable=SC2154 # set by the script that sources this
+wanted=""  # what became of $want: "here", or "shared" (the target has it)
+
+# found <snapshot> [shared]: called for each one here, oldest first; true
+# when it is one to send.
+found() {
+    [ -n "$want" ] && [ "$1" = "$want" ] && wanted=${2:-here}
+    [ -z "${2:-}" ] && { [ "$1" = "$want" ] || [[ $1 == autosnap_* ]]; }
+}
+# picked <base> <target>: once after holds what comes after the base. A
+# picked one that is not in it is older than the base: btrfs sends it on
+# its own, as the changes from the base; zfs only takes newer ones.
+picked() {
+    [ -n "$want" ] || return 0
+    [ "$wanted" = shared ] && { say "Done: $2 already has $want"; rm -rf "${tmp:-}"; exit 0; }
+    [ "$wanted" = here ] || fail "no read-only snapshot $want of $src"
+    local n
+    for n in "${after[@]}"; do [ "$n" = "$want" ] && return; done
+    [ "$fs" = btrfs ] || fail "$2 already has the newer snapshot $1, and zfs only takes snapshots newer than the ones it has: $want can't be sent any more"
+    after=("$want")
+}

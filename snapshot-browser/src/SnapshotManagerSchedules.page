@@ -46,9 +46,9 @@ Markdown="false"
 
 <div class="title"><span class="left"><i class="fa fa-exchange title"></i>Scheduled replication</span></div>
 <blockquote class="inline_help">
-<p>Each row sends a subvolume or dataset to the same name on another pool or drive of the same kind (btrfs to btrfs, zfs to zfs), on its own schedule: <b>every 15 minutes</b>, <b>hourly</b>, <b>daily</b> or <b>weekly</b> (from Monday). The same 15-minute check starts a replication once its period has begun and nothing was sent in it yet. It sends the source's new autosnap_ snapshots, oldest first, each as the changes since the one before; on the target each keeps its name, as btrfs and zfs receive it. With no new autosnap it first takes one, marked with the replication's period. Manual snapshots are not sent: the next autosnap carries their changes. A replication still running when the next check comes is left to finish; it is never started twice. With <b>Recursive</b>, every child is sent too, each on its own (not received copies or anything under Exclusions).</p>
-<p>A target can also be a pool on a paired server (<b>server:pool</b>, set up on the Remote tab). It is pruned the same way, through the locked-down SSH command, which deletes only copies this server sent there and never the newest one. Quiet then only looks at this server's disks.</p>
-<p>The source's snapshot schedule decides what the source keeps. Without one (a <i class="fa fa-exclamation-triangle"></i> by the source), the source keeps only the newest autosnap the target also has, so a mirrored target keeps just that one too.</p>
+<p>Each row sends a subvolume or dataset to the same name on another pool or drive of the same kind (btrfs to btrfs, zfs to zfs), on its own schedule: <b>every 15 minutes</b>, <b>hourly</b>, <b>daily</b> or <b>weekly</b> (from Monday). The same 15-minute check starts a replication once its period has begun and nothing was sent in it yet. It sends the source's new autosnap_ snapshots, oldest first, each as the changes since the one before; on the target each keeps its name, as btrfs and zfs receive it. With no new autosnap it first takes one, marked with the replication's period. Manual snapshots are not sent, as the next autosnap carries their changes; send one with the Replicate icon on its row. A replication still running when the next check comes is left to finish; it is never started twice. With <b>Recursive</b>, every child is sent too, each on its own (not received copies or anything under Exclusions).</p>
+<p>A target can also be a pool on a paired server (<b>server:pool</b>, set up on the Remote tab). While that server is off, the source is pruned as usual; zfs holds the last autosnap sent until the next one is, and when nothing is shared any more a full copy goes. It is pruned the same way, through the locked-down SSH command, which deletes only copies this server sent there and never the newest one. Quiet then only looks at this server's disks.</p>
+<p>The source's snapshot schedule decides what the source keeps. Without one (a <i class="fa fa-exclamation-triangle"></i> by the source), the source keeps only the newest autosnap the target also has, so a mirrored target keeps just that one too. A schedule that is off deletes nothing: the autosnaps replication takes then stay on the source.</p>
 <p><b>Prune policy</b> is what the target keeps. <b>Mirror source</b> keeps the copies of the autosnaps the source still has, so the target matches it. A retention policy keeps its own counts per period (e.g. 30 dailies, 12 monthlies), so the target can hold more history than the source.</p>
 <p>The newest snapshot both ends share (the replication base) is never deleted on either end, so the next send can always be incremental. A target that is not mounted (an unplugged Unassigned Devices drive) is skipped and shown under Last run. Stopping the array stops a running replication within seconds and removes its unfinished copy.</p>
 <p><b>Quiet</b> skips a replication while any hard drive of its source or target is spun down, so it never wakes them; it runs once both are awake. <b>Run now</b> still runs.</p>
@@ -165,9 +165,23 @@ $(function(){
     var hm = ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
     return (d.toDateString() == now.toDateString() ? 'today ' : d.toLocaleDateString()+' ')+hm;
   };
-  // A saved, enabled snapshot schedule covers r's source (as autorepl checks).
-  var covered = function(r){
-    return JSON.parse(saved.j || "[]").some(function(j){ return j.enabled && j.pool == r.pool && (j.rel == r.rel || (j.recursive && (j.rel === '' || r.rel.indexOf(j.rel+'/') === 0))); });
+  // The snapshot schedule in js that r's source goes by, on or off (as
+  // schedule_of in lib.php): its own, else the closest recursive one above.
+  var schedOf = function(js, r){
+    var best = null;
+    js.forEach(function(j){
+      if (j.pool != r.pool) return;
+      if (j.rel == r.rel) { best = j; return; }
+      if (j.recursive && (j.rel === '' || r.rel.indexOf(j.rel+'/') === 0) && (!best || best.rel != r.rel && j.rel.length > best.rel.length)) best = j;
+    });
+    return best;
+  };
+  // What the source of r keeps when no snapshot schedule prunes it.
+  var srcNote = function(r){
+    var j = schedOf(JSON.parse(saved.j || "[]"), r);
+    if (j && j.enabled) return '';
+    return ' <i class="fa fa-exclamation-triangle sb-warn" style="margin:0" title="'+(j ? 'The snapshot schedule of '+esc(label(r))+' is off: replication still takes and sends an autosnap each time, and none are deleted on the source until it is on again'
+      : 'No snapshot schedule covers '+esc(label(r))+': the source keeps only the newest autosnap the target has')+'"></i>';
   };
   var drawRepls = function(){
     var $b = $('#sbs-repls tbody').empty();
@@ -181,7 +195,7 @@ $(function(){
       var tg = targetsOf(r.pool);
       if (tg.indexOf(r.target) < 0) tg.unshift(r.target);
       $b.append('<tr data-i="'+i+'"><td><input type="checkbox" class="ron"'+(r.enabled ? ' checked' : '')+'></td>'+
-        '<td>'+esc(label(r))+(covered(r) ? '' : ' <i class="fa fa-exclamation-triangle sb-warn" style="margin:0" title="No snapshot schedule covers '+esc(label(r))+': the source keeps only the newest autosnap the target has"></i>')+'</td><td><i class="fa fa-long-arrow-right"></i></td>'+
+        '<td>'+esc(label(r))+srcNote(r)+'</td><td><i class="fa fa-long-arrow-right"></i></td>'+
         '<td><select class="rtarget pol">'+tg.map(function(q){ return '<option value="'+esc(q)+'"'+(q == r.target ? ' selected' : '')+'>'+esc(tname(q))+'</option>'; }).join('')+'</select></td>'+
         '<td><input type="checkbox" class="rrec"'+(r.recursive ? ' checked' : '')+' title="Also every child under it, each sent on its own, except received copies and anything under Exclusions"></td>'+
         '<td><input type="checkbox" class="rquiet"'+(r.quiet ? ' checked' : '')+' title="Skip while the source or target disks sleep"></td>'+
@@ -391,6 +405,11 @@ $(function(){
       text = (jobs.length ? jobs.map(function(j){
         return '<b>'+esc(label(j))+'</b>'+(j.recursive ? ' (recursive)' : '')+': '+(j.enabled ? '' : 'off, ')+(j.quiet ? 'quiet, ' : '')+esc(j.policy == 'custom' ? keepText(j.own) : j.policy+' = '+keepText(pols[j.policy]));
       }).join('<br>') : 'none')+'<br><br>The next check (every 15 minutes) takes what is due, then deletes autosnap_ snapshots past these counts, never a replication base.';
+      // Removing the schedule of a source that is still replicated deletes.
+      var lost = out.r.filter(function(r){ return r.enabled && schedOf(JSON.parse(saved.j), r) && !schedOf(out.j, r); });
+      if (lost.length) text += '<br><br><b>These are still replicated, with no snapshot schedule left:</b><br>'+lost.map(function(r){
+        return '<b>'+esc(label(r))+'</b> → <b>'+esc(tname(r.target))+'</b>: the next replication deletes its '+esc(EVERY[r.every])+' autosnaps on the source but the newest one sent'+(r.dst == 'mirror' ? ', and the target mirrors that' : '');
+      }).join('<br>')+'<br>To keep them, press Cancel, then Reset, and turn the schedule off instead of removing it.';
     } else {
       var rmiss = repls.filter(function(r){ return r.dst != 'mirror' && !out.p[r.dst]; });
       if (rmiss.length) { swal({title:'Apply policies first', text:'Policy '+rmiss[0].dst+' is not saved yet: apply Retention policies first.', type:'info'}); return; }
@@ -399,7 +418,7 @@ $(function(){
         return '<b>'+esc(label(r))+'</b> → <b>'+esc(tname(r.target))+'</b>'+(r.recursive ? ' (recursive)' : '')+': '+(r.enabled ? '' : 'off, ')+(r.quiet ? 'quiet, ' : '')+EVERY[r.every]+', target '+(r.dst == 'mirror' ? 'mirrors source' : 'policy '+esc(r.dst));
       }).join('<br>') : 'none')+'<br><br>The next check (every 15 minutes) sends what is due, then prunes, never a replication base.';
     }
-    swal({title:title, type:'info', html:true, showCancelButton:true, confirmButtonText:'Apply', closeOnConfirm:true, text:text}, function(ok){
+    swal({title:title, type:lost && lost.length ? 'warning' : 'info', html:true, showCancelButton:true, confirmButtonText:'Apply', closeOnConfirm:true, text:text}, function(ok){
       if (!ok) return;
       // A custom schedule's own counts are saved as its keep.
       post({cmd:'saveschedules', policies:JSON.stringify(out.p), jobs:JSON.stringify(out.j.map(function(j){ return $.extend({keep:j.own}, j); })), repls:JSON.stringify(out.r)}, function(r){

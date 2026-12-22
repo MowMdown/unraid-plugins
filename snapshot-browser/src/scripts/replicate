@@ -1,16 +1,17 @@
 #!/bin/bash
-# replicate <zfs|btrfs> <source pool> <relative name> <target pool> [<suffix>]
+# replicate <zfs|btrfs> <source pool> <relative name> <target pool> [<suffix> [<snapshot>]]
 # Sends the source's autosnap_ snapshots that came after the newest one
 # both sides share, oldest first, each as the changes since the one before.
 # On the target each keeps its name, as btrfs and zfs receive it. With
 # no autosnap newer than the shared one, it first takes
 # autosnap_<now>_<suffix> (default d). Other snapshots (manual ones) are
-# never sent: the next autosnap's changes cover them.
+# not sent, as the next autosnap's changes cover them, except <snapshot>,
+# when one is picked: it goes in its place among the autosnaps.
 #   zfs:   pool/rel@autosnap_X  ->  target/rel@autosnap_X (unmounted,
 #          read-only, tagged snapshot-browser:from=pool/rel)
 #   btrfs: pool/.snapshots/rel/autosnap_X  ->  target/.snapshots/rel/autosnap_X
 set -uo pipefail
-fs=$1 spool=$2 rel=$3 tpool=$4 sfx=${5:-d}
+fs=$1 spool=$2 rel=$3 tpool=$4 sfx=${5:-d} want=${6:-}
 [[ $sfx =~ ^[a-z]+$ ]] || { echo "FAILED: bad suffix $sfx"; exit 1; }
 # Output goes to the Unraid task window (actions.php streams it).
 
@@ -24,6 +25,8 @@ fail() {
 
 # shellcheck source-path=SCRIPTDIR source=space
 . "$(dirname "$0")/space"
+# shellcheck source-path=SCRIPTDIR source=picked
+. "$(dirname "$0")/picked"
 
 STOPPING=/var/run/snapshot-browser.stopping
 [ -e "$STOPPING" ] && fail "the array is stopping"
@@ -78,10 +81,11 @@ if [ "$fs" = zfs ]; then
     # autosnaps after it are what to send.
     base=""
     while read -r n g; do
-        if [ -n "${have[$g]:-}" ]; then base=$n after=(); continue; fi
-        case ${n#*@} in autosnap_*) after+=("${n#*@}") ;; esac
+        if [ -n "${have[$g]:-}" ]; then base=$n after=(); found "${n#*@}" shared; continue; fi
+        found "${n#*@}" && after+=("${n#*@}")
     done < <(zfs list -H -p -o name,guid -t snapshot -d 1 -s createtxg "$src")
     $exists && [ -z "$base" ] && fail "$dst exists but shares no snapshot with $src"
+    picked "${base#*@}" "$tpool"
     if [ ${#after[@]} -eq 0 ]; then
         n="autosnap_${ts}_$sfx"
         zfs snapshot "$src@$n" || fail "snapshot $src@$n"
@@ -159,9 +163,10 @@ else
     # here, or received here from there) is the base.
     base=""
     while read -r ru u n; do
-        if [ -n "${got[$u]:-}" ] || { [ "$ru" != - ] && [ -n "${got[$ru]:-}" ]; }; then base=$n after=(); continue; fi
-        case $n in autosnap_*) after+=("$n") ;; esac
+        if [ -n "${got[$u]:-}" ] || { [ "$ru" != - ] && [ -n "${got[$ru]:-}" ]; }; then base=$n after=(); found "$n" shared; continue; fi
+        found "$n" && after+=("$n")
     done < <(snaps "/mnt/$spool")
+    picked "$base" "$tpool"
     if [ ${#after[@]} -eq 0 ]; then
         n="autosnap_${ts}_$sfx"
         btrfs subvolume snapshot -r "$src" "$sdir/$n" >/dev/null || fail "snapshot $sdir/$n"

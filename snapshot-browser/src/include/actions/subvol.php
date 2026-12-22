@@ -40,6 +40,11 @@ case 'delete':
     $prev = isset($items[$rel]['prev']);
     if ($items[$rel]['snaps'] && !$prev) fail("$rel contains snapshots: delete them first");
     foreach ($items as $k => $it) if (strpos((string)$k, "$rel/") === 0) fail("$rel contains $k: delete or move it first");
+    if ($prev) {
+      foreach ($items[$rel]['snaps'] as $n => $sn)
+        if (count($sn['holds'] ?? []) > count(sent_holds($sn['holds'] ?? []))) fail("$rel@$n is held: release it first");
+      release_sent($ds);
+    }
     must(array_merge(['zfs', 'destroy'], $prev ? ['-r'] : [], [$ds]));
   } else {
     // btrfs snapshots in .snapshots/<rel> are subvolumes of their own and

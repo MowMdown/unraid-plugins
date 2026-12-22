@@ -64,17 +64,20 @@ case 'renamesnap':
 
 case 'hold':
 case 'release':
+case 'releasesent':
   // zfs only: a held snapshot can't be destroyed. Release removes every
-  // hold on it, whoever put it there (the page names them first).
+  // hold on it, whoever put it there (the page names them first), but the
+  // replication's: those go with releasesent.
   if ($fs != 'zfs') fail('Only zfs snapshots can be held');
   if (!$isSnap) fail('Unknown snapshot');
   if ($cmd == 'hold') must(['zfs', 'hold', HOLD_TAG, "$ds@$snap"]);
-  else foreach ($items[$rel]['snaps'][$snap]['holds'] ?? [] as $t) must(['zfs', 'release', $t, "$ds@$snap"]);
+  else foreach ($items[$rel]['snaps'][$snap]['holds'] ?? [] as $t)
+    if ((bool)sent_holds([$t]) === ($cmd == 'releasesent')) must(['zfs', 'release', $t, "$ds@$snap"]);
   break;
 
 case 'deletesnap':
   if (!$isSnap) fail('Unknown snapshot');
-  if (!empty($items[$rel]['snaps'][$snap]['holds'])) fail('This snapshot is held: release it first');
+  if ($h = $items[$rel]['snaps'][$snap]['holds'] ?? []) fail('This snapshot is '.held_why($h));
   if ($fs == 'zfs') must(['zfs', 'destroy', "$ds@$snap"]);
   else {
     must(['btrfs', 'subvolume', 'delete', $items[$rel]['snaps'][$snap]['path']]);
@@ -92,7 +95,7 @@ case 'deletesnaps':
     $r = (string)($x['rel'] ?? ''); $s = (string)($x['snap'] ?? '');
     $label = ($r === '' ? $pool : $r)." @ $s";
     if (!isset($items[$r]['snaps'][$s])) { $failed[] = "$label: unknown snapshot"; continue; }
-    if (!empty($items[$r]['snaps'][$s]['holds'])) { $failed[] = "$label: held, release it first"; continue; }
+    if ($h = $items[$r]['snaps'][$s]['holds'] ?? []) { $failed[] = "$label: ".held_why($h); continue; }
     $argv = $fs == 'zfs' ? ['zfs', 'destroy', ($r === '' ? $z : "$z/$r")."@$s"] : ['btrfs', 'subvolume', 'delete', $items[$r]['snaps'][$s]['path']];
     [$rc, , $err] = run($argv);
     if ($rc != 0) $failed[] = "$label: ".trim($err);

@@ -1,5 +1,5 @@
 #!/bin/bash
-# replicate-remote <zfs|btrfs> <pool> <zfs dataset|-> <rel> <server> <host> <port> <its pool> [<suffix>]
+# replicate-remote <zfs|btrfs> <pool> <zfs dataset|-> <rel> <server> <host> <port> <its pool> [<suffix> [<snapshot>]]
 # Sends <pool>/<rel> to a paired server, which receives it natively on
 # <its pool> (one it offers this server, see include/remote.php), as a
 # replication between local pools would. Like scripts/replicate it sends the
@@ -7,10 +7,14 @@
 # base, found by zfs guid or btrfs uuid, not by name),
 # oldest first, each as the changes since the one before; with none newer
 # it first takes autosnap_<now>_<suffix> (default d). The first send, or
-# one with nothing in common, is a full copy.
+# one with nothing in common, is a full copy. zfs also needs one when the
+# newest copy there is gone here; the server then keeps the old copy beside
+# the new one, renamed. On zfs the last autosnap sent is held here (zfs hold,
+# tag snapshot-browser:<server>/<its pool>) until the next one is. <snapshot>, when one is picked,
+# goes in its place among the autosnaps, as in scripts/replicate.
 # An encrypted zfs dataset is sent raw (-w): it is never decrypted here.
 set -uo pipefail
-fs=$1 spool=$2 ds=$3 rel=$4 server=$5 host=$6 port=$7 rpool=$8 sfx=${9:-d}
+fs=$1 spool=$2 ds=$3 rel=$4 server=$5 host=$6 port=$7 rpool=$8 sfx=${9:-d} want=${10:-}
 [[ $sfx =~ ^[a-z]+$ ]] || { echo "FAILED: bad suffix $sfx"; exit 1; }
 [[ $server =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "FAILED: bad server name"; exit 1; }
 
@@ -30,6 +34,8 @@ fail() {
 . "$(dirname "$0")/remote-ssh"
 # shellcheck source-path=SCRIPTDIR source=space
 . "$(dirname "$0")/space"
+# shellcheck source-path=SCRIPTDIR source=picked
+. "$(dirname "$0")/picked"
 # json <field path>: reads a JSON answer on stdin, prints the field.
 # shellcheck disable=SC2016 # PHP code, not shell
 json() { php -r '$j = json_decode(stream_get_contents(STDIN), true); foreach (explode(".", $argv[1]) as $k) $j = $j[$k] ?? null; echo is_array($j) ? json_encode($j) : $j;' "$1"; }
@@ -99,19 +105,35 @@ for l in "${local[@]}"; do
     for id in $ids; do
         [ -n "${have[$id]:-}" ] || continue
         if [ -z "$baseid" ] || [ "${rank[$id]}" -gt "${rank[$baseid]}" ]; then base=$s there=${have[$id]} baseid=$id after=(); fi
+        found "$s" shared
         continue 2
     done
-    case $s in autosnap_*) after+=("$s") ;; esac
+    found "$s" && after+=("$s")
 done
-# zfs only takes changes on top of its newest snapshot, and a full copy
-# only where there is none. Say so before anything is taken or sent.
+# zfs only takes changes on top of its newest snapshot. With that one gone
+# here, a full copy goes, with every autosnap here; the old copy is renamed
+# there once the new one has arrived.
+aside=""
 if [ "$fs" = zfs ] && [ -n "$newest" ] && [ "$baseid" != "$newest" ]; then
-    if [ -z "$base" ]; then fail "the copy on $server/$rpool shares no snapshot with $name any more. Remove the copy on $server to send it in full again"
-    else fail "the newest snapshot of the copy on $server/$rpool, ${have[$newest]}, is gone here, and zfs only takes changes on top of it. On $server, delete the snapshots newer than $there, or the whole copy to send it in full again"; fi
+    say "The newest snapshot on $server/$rpool, ${have[$newest]}, is gone here, so changes can't be added to that copy: sending a full one"
+    aside=aside base="" there="" named=() after=()
+    for l in "${local[@]}"; do s=${l%% *}; found "$s" && after+=("$s"); done
 fi
+picked "$base" "$server/$rpool"
 for n in "${after[@]}"; do
     [ -z "${named[$n]:-}" ] || fail "$server already has a different snapshot named $n (not a copy of this one). Rename or delete one of them"
 done
+# hold_sent <snapshot>: holds the autosnap just sent, then lets go of the one
+# before, so there is always one. Holds with other tags are left alone.
+hold_sent() {
+    [ "$fs" = zfs ] && [[ $1 == autosnap_* ]] || return 0
+    local tag="snapshot-browser:$server/$rpool" refs s
+    has() { zfs holds -H "$1" | cut -f2 | grep -qxF -- "$tag"; }
+    has "$src@$1" || zfs hold "$tag" "$src@$1" || { say "Could not hold $1"; return 0; }
+    while IFS=$'\t' read -r refs s; do
+        [ "$refs" = 0 ] || [ "$s" = "$src@$1" ] || ! has "$s" || zfs release "$tag" "$s"
+    done < <(zfs list -H -p -o userrefs,name -t snapshot -d 1 "$src")
+}
 if [ ${#after[@]} -eq 0 ]; then
     n="autosnap_${ts}_$sfx"
     if [ "$fs" = zfs ]; then
@@ -148,7 +170,7 @@ for n in "${after[@]}"; do
     # In the background so a signal is handled at once; each part's exit
     # code goes to a file, as a failed send still ends the stream cleanly.
     (
-        "${send[@]}" 2>"$tmp/send.err" | tee >(sha256sum >"$tmp/sum") | remote recv "$rpool" "$rel" "$n" "$fs" "${there:--}" "$name" >"$tmp/put" 2>"$tmp/err"
+        "${send[@]}" 2>"$tmp/send.err" | tee >(sha256sum >"$tmp/sum") | remote recv "$rpool" "$rel" "$n" "$fs" "${there:--}" "$name" $aside >"$tmp/put" 2>"$tmp/err"
         echo "${PIPESTATUS[*]}" >"$tmp/st"
     ) &
     wait $!
@@ -165,8 +187,10 @@ for n in "${after[@]}"; do
     if [ -z "$got" ] || [ "$got" != "$sum" ]; then
         fail "send of $n did not arrive whole $(why "$tmp/err")"
     fi
-    remote commit "$rpool" "$rel" "$n" "$size" "$sum" >/dev/null 2>"$tmp/err" || fail "$(why "$tmp/err")"
+    remote commit "$rpool" "$rel" "$n" "$size" "$sum" >"$tmp/put" 2>"$tmp/err" || fail "$(why "$tmp/err")"
     say "  received $n on $server ($(numfmt --to=iec "$size" 2>/dev/null || echo "$size bytes"))"
+    if [ -n "$aside" ]; then say "  the old copy is kept on $server as $(json aside <"$tmp/put")"; aside=""; fi
+    hold_sent "$n"
     [ "$made" = "$src@$n" ] || [ "$made" = "${sdir:-}/$n" ] && made=""
     prev=$n there=$n
     rm -f "$tmp/sum"

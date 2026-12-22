@@ -647,8 +647,33 @@ function zprop($ds, $p) {
   [$rc, $out] = run(['zfs', 'get', '-H', '-p', '-o', 'value,source', $p, $ds]);
   return $rc == 0 ? explode("\t", trim($out)) + ['', ''] : ['', ''];
 }
-// The tag the Hold action puts on a zfs snapshot.
-const HOLD_TAG = 'snapshot-browser';
+// zfs holds are told apart by their tag. manual: put on by the Hold action
+// (older versions left out the :manual). snapshot-browser:<server>/<pool>:
+// put by scripts/replicate-remote on the autosnap last sent there, until the
+// next one is sent, so it is still here to build on however long that server
+// is off. Any other tag is someone else's.
+const HOLD_TAG = 'snapshot-browser:manual';
+// sent_holds: the servers' pools (<server>/<pool>) among the hold tags $tags.
+function sent_holds($tags) {
+  return array_values(array_filter(array_map(fn($t) => preg_match('#^snapshot-browser:([^/]+/.+)$#', $t, $m) ? $m[1] : null, $tags ?? [])));
+}
+// release_sent releases those holds on the snapshots of $ds and all in it:
+// every one, or only $server's.
+function release_sent($ds, $server = null) {
+  [, $out] = run(['zfs', 'list', '-H', '-p', '-o', 'userrefs,name', '-t', 'snapshot', '-r', $ds]);
+  $held = [];
+  foreach (explode("\n", trim($out)) as $l) if ((int)$l > 0) $held[] = explode("\t", $l, 2)[1];
+  if (!$held) return;
+  foreach (explode("\n", trim(run(array_merge(['zfs', 'holds', '-H'], $held))[1])) as $l) {
+    [$n, $tag] = explode("\t", $l) + ['', ''];
+    if (($to = sent_holds([$tag])) && ($server === null || strpos($to[0], "$server/") === 0)) run(['zfs', 'release', $tag, $n]);
+  }
+}
+// held_why: why a held snapshot can't be deleted, for the user.
+function held_why($tags) {
+  $to = sent_holds($tags);
+  return $to ? 'held as the last one sent to '.implode(', ', $to).': release that first' : 'held: release it first';
+}
 // docker_dir is Docker's folder (directory mode) relative to pool $pool,
 // from Unraid's Docker settings: everything under it is image layers
 // (docker/btrfs/subvolumes/*, zfs datasets, ...). A /mnt/user/<share>

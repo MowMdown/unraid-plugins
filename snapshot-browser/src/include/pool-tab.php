@@ -100,7 +100,7 @@ function snapVals(){ return {name:$.trim($('#sb-name').val() || ''), recursive:$
 function snapFocus(){ setTimeout(function(){ $('#sb-name').focus(); }, 50); }
 function baseWarn(){
   return 'Deleting a replication base breaks incremental replication:<br>'+
-    '<b>zfs:</b> fails until the target is fixed by hand.<br>'+
+    '<b>zfs:</b> to a pool here it fails until the target is fixed by hand; a paired server gets a full copy and keeps the old one beside it, renamed.<br>'+
     '<b>btrfs:</b> falls back to an older shared snapshot or a full send.';
 }
 // Paired servers are asked for their copies after the tables show (cmd
@@ -144,6 +144,7 @@ function dayName(k){
 }
 var PERIOD = {f:'Frequent', h:'Hourly', d:'Daily', w:'Weekly', m:'Monthly', y:'Yearly'};
 var LONG = {frequent:'f', freq:'f', hourly:'h', daily:'d', weekly:'w', monthly:'m', yearly:'y'};
+var SENT = /^snapshot-browser:(?=[^\/]+\/)/;
 function interval(n){
   var m = /^autosnap_.+_([a-z]+)$/.exec(n);
   return m ? PERIOD[LONG[m[1]] || m[1]] || '' : '';
@@ -258,6 +259,9 @@ function used(b){
   if ((b === null || b === undefined) && data.quota == 'off') return '<span title="Sizes need btrfs quotas: use Show sizes (the pie icon) on the pool row">—</span>';
   return size(b);
 }
+// sentTo: the paired servers' pools a zfs snapshot is held for, as the last
+// autosnap sent there (lib.php sent_holds).
+function sentTo(sn){ return (sn.holds || []).filter(function(h){ return SENT.test(h); }).map(function(h){ return h.replace(SENT, ''); }); }
 function lock(it){ return it.ro ? ' <i class="fa fa-lock" title="Read-only" style="opacity:.7"></i>' : ''; }
 function browse(path){ return path ? '<a href="/Main/Browse?dir='+encodeURIComponent(path)+'" title="Browse"><i class="fa fa-folder-open-o"></i></a>' : ''; }
 function vol(r){ var it = data.items[r]; return !it.store && !it.recv; }
@@ -448,14 +452,19 @@ function render(){
     function daySnaps(list, d){ list.forEach(function(s){
       var sn = it.snaps[s];
       var sp = sn.path;
+      // Holds: the replication's (the last autosnap sent to a paired server)
+      // show as a lock, all others by the pin.
+      var sent = sentTo(sn), mine = (sn.holds || []).length > sent.length;
       var held = sn.holds && sn.holds.length;
       var nm = held ? '<span class="sb-held" title="Held by '+esc(sn.holds.join(', '))+': zfs will not delete it until released">'+esc(s)+'</span>' : esc(s);
       // Replication base: blue, with a link icon.
       if (sn.base) nm = (held ? nm : '<span class="sb-base">'+nm+'</span>')+' <i class="fa fa-link sb-base" title="Replication base: the newest snapshot shared with '+esc(sn.base.join(', '))+'. The next replication sends changes from it. Keep it."></i>';
+      if (sent.length) nm += ' <a data-a="releasesent" title="Held as the last autosnap sent to '+esc(sent.join(', '))+', until the next one is sent. Click to release it."><i class="fa fa-lock sb-held"></i></a>';
       var acts = browse(sp);
       if (sp && (it.mnt || order[0] != s)) acts += '<a data-a="diff" title="Diff: what changed since the snapshot before"><i class="fa fa-columns"></i></a>';
-      if (data.fs == 'zfs') acts += held ? '<a data-a="release" class="sb-held" title="Release (held by '+esc(sn.holds.join(', '))+')"><i class="fa fa-thumb-tack"></i></a>'
+      if (data.fs == 'zfs') acts += mine ? '<a data-a="release" class="sb-held" title="Release (held by '+esc(sn.holds.filter(function(h){ return !SENT.test(h); }).join(', '))+')"><i class="fa fa-thumb-tack"></i></a>'
         : '<a data-a="hold" title="Hold: zfs will not delete it until released"><i class="fa fa-thumb-tack"></i></a>';
+      if (sn.ro && !sn.recv && !it.recv && !it.orphan && !it.prev && rel !== '' && (data.targets.length || Object.keys(data.remotes || {}).length)) acts += '<a data-a="replicate" title="Send this snapshot to another pool or a paired server"><i class="fa fa-clone"></i></a>';
       acts += '<a data-a="renamesnap" title="Rename"><i class="fa fa-pencil"></i></a>';
       // Delete and Rollback only in Destructive mode, last so the other
       // icons stay put when it turns on.
@@ -594,11 +603,14 @@ $body.on('click', 'a[data-a]', function(){
       // Three lines: what it does, where it goes, then the follow-ups.
       var local = data.fs == 'zfs' ? '<b>&lt;pool&gt;/'+esc(rel)+'</b> (read-only, not mounted)' : '<b>/mnt/&lt;pool&gt;/.snapshots/'+esc(rel)+'</b>';
       var remote = local + ' on that server';
-      swal({title:'Replicate '+esc(rel), text:'Takes a new snapshot and sends it to:<br><span id="sb-where">'+(data.targets.length ? local : remote)+'</span><br>Future replications only send the incremental changes.<br><br>Target: '+sel,
+      // On a snapshot's row (snap): that one goes, with the autosnaps still to send.
+      var what = snap ? rel+' @ '+snap : rel, how = !snap ? 'Takes a new snapshot and sends it to:'
+        : 'Sends this snapshot, and any autosnaps not sent yet, to:';
+      swal({title:'Replicate '+esc(what), customClass:snap ? 'sb-pickw' : '', text:how+'<br><span id="sb-where">'+(data.targets.length ? local : remote)+'</span><br>'+(snap && !interval(snap) ? 'Schedules never prune it there: it stays until you delete it.' : 'Future replications only send the incremental changes.')+'<br><br>Target: '+sel,
         type:'info', html:true, showCancelButton:true, confirmButtonText:'Replicate', closeOnConfirm:true}, function(ok){
         if (!ok) return;
         var target = $('#sb-target').val(), to = rem[target] || target;
-        post({cmd:'replicate', rel:rel, target:target}, function(r){ openPlugin(r.task, 'Replicate '+rel+' to '+to, '', 'sbReload'+idx); });
+        post({cmd:'replicate', rel:rel, target:target, snap:snap || ''}, function(r){ openPlugin(r.task, 'Replicate '+what+' to '+to, '', 'sbReload'+idx); });
       });
       $('#sb-target').on('change', function(){ $('#sb-where').html(this.value.indexOf('remote:') === 0 ? remote : local); });
     });
@@ -672,6 +684,11 @@ $body.on('click', 'a[data-a]', function(){
   case 'release':
     post({cmd:'release', rel:rel, snap:snap}, load);
     break;
+  case 'releasesent':
+    var to = sentTo(data.items[rel].snaps[snap]).join(', ');
+    confirmBox('Release for replication?', '<b>'+esc(snap)+'</b> is the last autosnap sent to <b>'+esc(to)+'</b>. The hold keeps it here until the next one is sent, even while that server is off.<br><br>'+
+      'Once released, a schedule or you can delete it. If it is gone at the next replication, that sends a full copy.', function(){ post({cmd:'releasesent', rel:rel, snap:snap}, load); });
+    break;
   case 'rollback':
     var it = data.items[rel], all = Object.keys(it.snaps), newer = all.slice(all.indexOf(snap) + 1);
     var fwd = it.at && all.indexOf(snap) > all.indexOf(it.at);
@@ -694,7 +711,7 @@ $body.on('click', 'a[data-a]', function(){
     break;
   case 'deletesnap':
     var sn = data.items[rel].snaps[snap];
-    if (sn.holds) { oops('This snapshot is held: release it first.'); break; }
+    if (sn.holds) { oops(sentTo(sn).length ? 'This snapshot is held as the last one sent to '+sentTo(sn).join(', ')+': release that first (the lock by its name).' : 'This snapshot is held: release it first.'); break; }
     confirmBox(sn.base ? 'Delete replication base?' : 'Delete snapshot?', esc(label)+' @ '+esc(snap)+
       (sn.base ? '<br><br>This is the newest snapshot shared with <b>'+esc(sn.base.join(', '))+'</b>. '+baseWarn()+'<br>Do not delete it until you are sure.' : remoteWarn([{data:function(){ return data; }}])), function(){ post({cmd:'deletesnap', rel:rel, snap:snap}, load); });
     break;

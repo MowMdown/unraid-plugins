@@ -6,8 +6,8 @@
 // runs scripts/replicate, which sends the source's new autosnaps (taking
 // one if there is none), received under the same names. Then it prunes,
 // never a replication base: the target's received autosnaps (mirror: those
-// the source no longer has; a policy: past its counts), and when no
-// snapshot schedule covers the source, its autosnaps of this period but
+// the source no longer has; a policy: past its counts), and when the source
+// has no snapshot schedule, on or off, its autosnaps of this period but
 // the base. A target remote:<server>:<pool> is a paired server's pool
 // (scripts/replicate-remote); its copies are pruned there with
 // remote-serve's delete, which takes only copies this server sent and
@@ -73,8 +73,9 @@ function prune($pools, $pool, $rel, $pick, $label) {
     return $pick($items[$rel]['snaps'], $protect);
   };
   // Paired servers are asked for their bases only when there is something
-  // to prune; with one not answering, nothing is.
-  if (!$drop() || remote_unsure("$label: ".label($pool, $rel), remote_shares($items, $pool, $fs, $top), 'say')) return 0;
+  // to prune (one that is off never holds it up, as in autosnap).
+  if (!$drop()) return 0;
+  remote_shares($items, $pool, $fs, $top);
   $n = 0;
   foreach ($drop() as $snap) {
     say("$label: prune ".label($pool, $rel)." @ $snap");
@@ -85,14 +86,6 @@ function prune($pools, $pool, $rel, $pick, $label) {
     if ($rc != 0) say("$label: prune $snap: ".trim($err)); else $n++;
   }
   return $n;
-}
-
-// covered: an enabled snapshot schedule takes (and prunes) autosnaps of
-// $rel on $pool, itself or recursively.
-function covered($jobs, $pool, $rel) {
-  foreach ($jobs as $j)
-    if ($j['enabled'] && $j['pool'] === $pool && ($j['rel'] === $rel || ($j['recursive'] && ($j['rel'] === '' || strpos($rel, $j['rel'].'/') === 0)))) return true;
-  return false;
 }
 
 // remote_repl runs replication $r to a paired server's pool: send, prune
@@ -158,7 +151,7 @@ function remote_repl($r, $server, $rpool, $pools, $sch, $set, $label, $key) {
       $sent++;
       if ($t === $rel && preg_match_all('/^  received (\S+) on /m', $out, $m)) $upto = autosnap_parse(end($m[1]))[0] ?? $upto;
     }
-    if (!covered($sch['jobs'], $r['pool'], $t))
+    if (!schedule_of($sch['jobs'], $r['pool'], $t))
       $pruned += prune($pools, $r['pool'], $t, function($snaps, $protect) use ($r) {
         $mine = array_filter(array_keys($snaps), fn($n) => empty($snaps[$n]['recv']) && (autosnap_parse($n)[1] ?? '') === $r['every']);
         return autosnap_expired(keep_counts([]), $mine, $protect);
@@ -263,9 +256,10 @@ foreach ($repls as $r) {
         }
         $sent++;
       }
-      // Once this send is through. Source: when no snapshot schedule prunes
-      // its autosnaps, those of this period but the base.
-      if (!covered($sch['jobs'], $r['pool'], $t))
+      // Once this send is through. Source: its autosnaps of this period but
+      // the base, when it has no snapshot schedule. One that is off keeps
+      // what it took: turning it off must never delete anything.
+      if (!schedule_of($sch['jobs'], $r['pool'], $t))
         $pruned += prune($pools, $r['pool'], $t, function($snaps, $protect) use ($r) {
           $mine = array_filter(array_keys($snaps), fn($n) => empty($snaps[$n]['recv']) && (autosnap_parse($n)[1] ?? '') === $r['every']);
           return autosnap_expired(keep_counts([]), $mine, $protect);
