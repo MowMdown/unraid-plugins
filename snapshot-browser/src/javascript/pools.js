@@ -56,7 +56,7 @@
       this.widths[pool] = Math.ceil(width / 40) * 40;
       const widest = Math.max(400, ...Object.values(this.widths));
       $find('col.c-name').css('width', `${widest}px`);
-      $find('.sb-table').css('width', `${widest + 987}px`);
+      $find('.sb-table').css('width', `${widest + 999}px`);
     },
 
     remoteBases: () => remote.answer?.bases || {},

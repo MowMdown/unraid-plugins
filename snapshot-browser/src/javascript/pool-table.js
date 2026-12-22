@@ -29,6 +29,11 @@
   const lock = (it) => (it.ro ? ` ${icon('lock', 'title="Read-only" style="opacity:.7"')}` : '');
   const action = (name, glyph, title, cls = '') =>
     `<a data-a="${name}"${cls && ` class="${cls}"`} title="${esc(title)}">${icon(glyph)}</a>`;
+  // An icon is always in the slot of its kind, empty on a row without it, so
+  // they line up from row to row. main is what a row is mostly for: snapshot,
+  // restore, hold or convert. back is roll back, fast forward or revert.
+  const SLOTS = ['browse', 'main', 'send', 'rename', 'delete', 'back'];
+  const slots = (icons) => SLOTS.map((slot) => `<span>${icons[slot] || ''}</span>`).join('');
   const checkbox = (cls, attrs, checked, title = '') =>
     `<td class="sb-cb"><input type="checkbox" class="${cls}" ${attrs}${checked ? ' checked' : ''}` +
     `${title && ` title="${title}"`}></td>`;
@@ -321,26 +326,27 @@
       const prev = it.prev !== undefined;
       // An orphan opens its folder in .snapshots, with those it is restored from.
       const stored = it.orphan && this.data.store;
-      const acts = [browseLink(it.mnt || (stored ? `${this.data.store}/${rel}` : null))];
+      const icons = { browse: browseLink(it.mnt || (stored ? `${this.data.store}/${rel}` : null)) };
       // A received copy is only restored (or, zfs, deleted): snapshotting or
       // renaming it would break the next incremental receive. A zfs
       // rollback's .prev is only reverted to or deleted.
       const live = !it.store && !it.recv && !prev;
-      if (it.recv && Object.keys(it.snaps).length) acts.push(action('restorevol', 'undo', 'Restore'));
-      if (prev && this.data.destructive)
-        acts.push(action('revert', 'exchange', `Revert ${it.prev} to this`, 'sb-danger'));
-      if (live) acts.push(action('snapshot', 'camera', 'Snapshot'));
+      if (it.recv && Object.keys(it.snaps).length) icons.main = action('restorevol', 'undo', 'Restore');
+      if (live) icons.main = action('snapshot', 'camera', 'Snapshot');
+      // The pool itself is never sent: what is next to its camera is free.
       if (root && this.data.quota == 'off')
-        acts.push(action('quota', 'pie-chart', 'Turn on btrfs quotas to see sizes'));
-      if (live && !root && this.canReplicate) acts.push(action('replicate', 'clone', 'Replicate'));
-      if (live && !root) acts.push(action('rename', 'pencil', 'Rename'));
-      // Delete only in Destructive mode, last so nothing else moves. Grayed
-      // while snapshots or others are inside it.
+        icons.send = action('quota', 'pie-chart', 'Turn on btrfs quotas to see sizes');
+      if (live && !root && this.canReplicate) icons.send = action('replicate', 'clone', 'Replicate');
+      if (live && !root) icons.rename = action('rename', 'pencil', 'Rename');
+      // Delete and Revert only in Destructive mode. Delete is grayed while
+      // snapshots or others are inside it.
       if (this.data.destructive && !root && !it.store && !it.orphan) {
         const why = this.noDelete(rel);
-        acts.push(action('delete', 'trash', why || 'Delete', why ? 'sb-blocked' : 'sb-danger'));
+        icons.delete = action('delete', 'trash', why || 'Delete', why ? 'sb-blocked' : 'sb-danger');
       }
-      return acts.join('');
+      if (this.data.destructive && prev)
+        icons.back = action('revert', 'exchange', `Revert ${it.prev} to this`, 'sb-danger');
+      return slots(icons);
     }
     // noDelete says why a subvolume/dataset can't be deleted yet: snapshots or
     // other subvolumes/datasets inside it ('' when it can). zfs snapshots are
@@ -378,7 +384,7 @@
             (it.orphan ? ` ${icon('sign-in', `title="${esc(why)}" style="opacity:.7"`)}` : ''),
           type: it.orphan ? 'Received' : 'Folder',
           snaps,
-          actions: browseLink(`${this.data.store}/${rel === '' ? '.root' : rel}`),
+          actions: slots({ browse: browseLink(`${this.data.store}/${rel === '' ? '.root' : rel}`) }),
         }),
       );
       if (this.open.has(key)) this.drawSnaps(rel, depth + 1);
@@ -390,8 +396,10 @@
         depth,
         name: `${this.caret('', false)}${icon('folder-o')} ${esc(folder)}`,
         type: 'Folder',
-        actions:
-          browseLink(`${this.items[rel].mnt}/${folder}`) + action('convert', 'database', `Convert to a ${this.kind}`),
+        actions: slots({
+          browse: browseLink(`${this.items[rel].mnt}/${folder}`),
+          main: action('convert', 'database', `Convert to a ${this.kind}`),
+        }),
       });
     }
 
@@ -460,28 +468,23 @@
       const it = this.items[rel];
       const sn = it.snaps[snap];
       const live = !it.recv && !it.orphan && !it.prev;
-      const acts = [browseLink(sn.path)];
+      const icons = { browse: browseLink(sn.path) };
       if (this.zfs) {
         const holds = otherHolds(sn);
-        acts.push(
-          holds.length
-            ? action('release', 'thumb-tack', `Release (held by ${holds.join(', ')})`, 'sb-held')
-            : action('hold', 'thumb-tack', 'Hold: zfs will not delete it until released'),
-        );
+        icons.main = holds.length
+          ? action('release', 'thumb-tack', `Release (held by ${holds.join(', ')})`, 'sb-held')
+          : action('hold', 'thumb-tack', 'Hold: zfs will not delete it until released');
       }
       if (live && sn.ro && !sn.recv && rel !== '' && this.canReplicate)
-        acts.push(action('replicate', 'clone', 'Send this snapshot to another pool or a paired server'));
-      acts.push(action('renamesnap', 'pencil', 'Rename'));
-      // Delete and Rollback only in Destructive mode, last so the other icons
-      // stay put when it turns on.
-      if (this.data.destructive) acts.push(action('deletesnap', 'trash', 'Delete', 'sb-danger'));
+        icons.send = action('replicate', 'clone', 'Send this snapshot to another pool or a paired server');
+      icons.rename = action('renamesnap', 'pencil', 'Rename');
+      // Delete and Rollback only in Destructive mode.
+      if (this.data.destructive) icons.delete = action('deletesnap', 'trash', 'Delete', 'sb-danger');
       if (this.data.destructive && live)
-        acts.push(
-          this.isNewer(rel, snap)
-            ? action('rollback', 'fast-forward', 'Fast forward to this snapshot', 'sb-danger')
-            : action('rollback', 'backward', 'Roll back to this snapshot', 'sb-danger'),
-        );
-      return acts.join('');
+        icons.back = this.isNewer(rel, snap)
+          ? action('rollback', 'fast-forward', 'Fast forward to this snapshot', 'sb-danger')
+          : action('rollback', 'backward', 'Roll back to this snapshot', 'sb-danger');
+      return slots(icons);
     }
     // Newer than the snapshot the subvolume was made from (btrfs, after a
     // rollback): going to it is a fast forward.
