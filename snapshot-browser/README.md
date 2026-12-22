@@ -60,7 +60,8 @@ Scheduled `autosnap_YYYYMMDD-HHMMSS_<period>` (period `f`, `h`, `d`, `w`, `m` or
 check every 15 minutes (`scripts/autosnap`, installed via the plugin's .cron
 file) takes what is due for each enabled schedule and prunes the oldest past
 its keep counts: frequent (15 min), hourly, daily, weekly, monthly, yearly.
-Schedules are set per subvolume/dataset (optionally recursive) and use a named
+Schedules are set per subvolume/dataset (optionally recursive; the closest
+schedule wins, on or off) and use a named
 policy (default, frequent, archive, your own) or custom counts. Only
 `autosnap_` snapshots are deleted by them, and the replication base is always
 kept. A **Quiet** policy

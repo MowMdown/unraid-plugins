@@ -33,7 +33,7 @@ Markdown="false"
 <div class="title"><span class="left"><i class="fa fa-clock-o title"></i>Scheduled snapshots</span></div>
 <blockquote class="inline_help">
 <p>One check runs every 15 minutes. For each schedule that is on, it takes the <b>autosnap_</b> snapshots that are due and deletes the oldest ones past the keep counts of its policy: <b>frequent</b> every 15 minutes, then <b>hourly</b>, <b>daily</b>, <b>weekly</b> (from Monday), <b>monthly</b> and <b>yearly</b>. A count of 0 takes none of that kind.</p>
-<p><b>Recursive</b> also covers every child dataset or subvolume, except copies received by replication, anything under Exclusions below, and children that have a schedule of their own.</p>
+<p><b>Recursive</b> also snapshots and prunes every child dataset or subvolume, except copies received by replication and anything under Exclusions below. The closest schedule wins: a child goes by its own schedule, else by the nearest recursive one above it. That holds for a schedule that is off too: it leaves what it covers alone, neither snapshotted nor pruned.</p>
 <p><b>Quiet</b> skips a schedule while any hard drive of its pool is spun down, so it never wakes them; due snapshots are taken once it is awake again. <b>Run now</b> still runs.</p>
 <p>Only snapshots named <b>autosnap_…</b> are deleted here; replications are pruned by their own schedules below. The newest snapshot shared with another pool (the replication base) is always kept.</p>
 </blockquote>
@@ -131,7 +131,7 @@ $(function(){
       $j.append('<tr data-i="'+i+'"><td><input type="checkbox" class="on"'+(j.enabled ? ' checked' : '')+'></td>'+
         '<td>'+esc(label(j))+
           (gone ? ' <span class="sb-warn" title="'+((data.pools[j.pool] || {}).bad ? 'This pool could not be read' : 'Not mounted or no longer there')+'"><i class="fa fa-exclamation-triangle"></i> '+((data.pools[j.pool] || {}).bad ? 'pool unreadable' : 'not found')+'</span>' : '')+'</td>'+
-        '<td><input type="checkbox" class="rec"'+(j.recursive ? ' checked' : '')+' title="Also every child under it, except received copies and anything under Exclusions"></td>'+
+        '<td><input type="checkbox" class="rec"'+(j.recursive ? ' checked' : '')+' title="Also snapshots and prunes every child under it, except received copies, anything under Exclusions and what a closer schedule covers"></td>'+
         '<td><input type="checkbox" class="quiet"'+(j.quiet ? ' checked' : '')+' title="Skip while the pool\'s disks sleep"></td>'+
         '<td><select class="pol">'+opts+'</select></td>'+
         '<td>'+(j.policy == 'custom' ? '<table class="sbs-own"><tr>'+PER.map(function(p){ return '<td>'+p+'</td>'; }).join('')+'</tr><tr>'+counts(j.own, '\n'+i)+'</tr></table>' : esc(keepText(k)))+'</td>'+
