@@ -83,8 +83,16 @@ if (in_array($cmd, ['versions', 'download', 'restore'])) {
   } else fail('Bad mode');
 
   // Checks passed: the work runs as an Unraid task.
-  if (!TASK) task(['cmd' => 'restore', 'pool' => $pool, 'path' => $live, 'snap' => $snap, 'mode' => $mode]);
+  if (!TASK) task(['cmd' => 'restore', 'pool' => $pool, 'path' => $live, 'snap' => $snap, 'mode' => $mode, 'first' => empty($_POST['first']) ? '' : 1]);
 
+  // first: a snapshot of how it is now, before anything is replaced. When
+  // that fails, nothing is.
+  if ($mode == 'replace' && !empty($_POST['first'])) {
+    $name = 'manual_'.stamp();
+    must($fs == 'zfs' ? ['zfs', 'snapshot', ($crel === '' ? $z : "$z/$crel")."@$name"]
+      : ['btrfs', 'subvolume', 'snapshot', '-r', $items[$crel]['mnt'], snapdir($top, $crel)."/$name"]);
+    out("Took snapshot $name of ".($crel === '' ? $pool : $crel)."\n");
+  }
   out(($mode == 'copy' ? 'Copying' : 'Restoring')." $src\n");
   // Recreate missing folders above it as they were in the snapshot.
   $mnt = $items[$crel]['mnt'];

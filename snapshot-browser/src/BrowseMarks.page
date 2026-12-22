@@ -158,7 +158,7 @@ $(function(){
         // Icon buttons, labeled on hover, so the row fits.
         var acts = browse(where) +
           (v.type == 'f' ? '<a class="sb-vact" data-a="download" title="Download"><i class="fa fa-download"></i></a>' : '') +
-          (gone ? '<a class="sb-vact" data-a="replace" title="Restore"><i class="fa fa-undo"></i></a>'
+          (gone ? '<a class="sb-vact" data-a="replace" data-gone="1" title="Restore"><i class="fa fa-undo"></i></a>'
             : '<a class="sb-vact" data-a="copy" title="Restore a copy next to it"><i class="fa fa-history"></i></a>' +
               (v.same && v.type != 'f' ? '' : '<a class="sb-vact" data-a="replace" title="Replace current" style="color:#d44"><i class="fa fa-exchange"></i></a>'));
         return '<tr data-snap="'+esc(v.snap)+'" data-type="'+esc(v.type)+'" data-name="'+esc(v.name)+'" data-src="'+esc(v.pool)+'" data-day="'+day(v.created)+'"><td><i class="fa fa-camera"></i> '+esc(v.name)+'</td><td>'+esc(v.pool)+'</td><td>'+stamp(v.created)+'</td>'+
@@ -197,13 +197,15 @@ $(function(){
     var top = path == '/mnt/'+pool+'/'+path.split('/').pop() && tr.attr('data-type') == 'd';
     var raw = path.split('/').pop(), dot = tr.attr('data-type') == 'd' ? -1 : raw.lastIndexOf('.');
     var copyName = top ? '.'+raw : dot > 0 ? raw.slice(0, dot)+'.restore'+raw.slice(dot) : raw+'.restore';
-    var text = a == 'copy' ? 'Copies it next to the original as <b>'+esc(copyName)+'</b>.'
-      : 'Puts <b>'+name+'</b> back as it was in <b>'+esc(sname)+'</b>, replacing what is there now.';
+    var gone = !!$(this).data('gone');  // deleted: nothing to replace
+    var text = gone ? 'Puts <b>'+name+'</b> back as it was in <b>'+esc(sname)+'</b>.' : a == 'copy' ? 'Copies it next to the original as <b>'+esc(copyName)+'</b>.'
+      : 'Puts <b>'+name+'</b> back as it was in <b>'+esc(sname)+'</b>, replacing what is there now.<div class="sb-snapopts"><label><input type="checkbox" id="sb-first" checked> Take a snapshot first</label></div>';
     setTimeout(function(){
-      swal({title:a == 'copy' ? 'Restore a copy?' : 'Replace current?', text:text, type:a == 'copy' ? 'info' : 'warning', html:true,
-        showCancelButton:true, confirmButtonText:a == 'copy' ? 'Restore' : 'Replace', closeOnConfirm:true}, function(){
+      swal({title:gone ? 'Restore?' : a == 'copy' ? 'Restore a copy?' : 'Replace current?', text:text, type:gone || a == 'copy' ? 'info' : 'warning', html:true,
+        showCancelButton:true, confirmButtonText:gone || a == 'copy' ? 'Restore' : 'Replace', closeOnConfirm:true}, function(){
+        var first = !gone && a == 'replace' && $('#sb-first').prop('checked') ? 1 : '';
         // The server checks it, then the work runs as an Unraid task.
-        post({cmd:'restore', path:path, snap:snap, mode:a}, function(r){
+        post({cmd:'restore', path:path, snap:snap, mode:a, first:first}, function(r){
           sbTask(r.task, 'Restore '+path.split('/').pop()+' from '+sname, 'sbReloadPage');
         });
       });
