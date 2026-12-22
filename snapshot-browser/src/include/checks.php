@@ -2,6 +2,9 @@
 // Safety checks run before a rollback, swap or convert touches data.
 // Needs lib.php (run, fail).
 
+const ROLLBACK_RISK = 'Rolling back while they run can crash them, and what they write during it can be lost.';
+const REVERT_RISK = 'Reverting while they run can crash them, and what they write during it can be lost.';
+
 // in_use lists what is using $path (a subvolume, dataset or folder) before
 // it is rolled back, swapped or converted: processes with files open in it,
 // and running containers and VMs with a mount or disk in it. Only files on
@@ -12,46 +15,63 @@
 function in_use($path, $moves = false) {
   $dev = @stat($path)['dev'];
   if ($dev === null) return [];
-  $pool = explode('/', substr($path, 5))[0];
-  // here: $p is in $path, on the same filesystem.
-  $here = function($p) use ($path, $dev) {
+  // inside: $p is in $path, on the same filesystem.
+  $inside = function($p) use ($path, $dev) {
     if ($p !== $path && strpos($p, "$path/") !== 0) return false;
     $st = @stat($p);
     return $st && $st['dev'] == $dev;
   };
-  $src = fn($p) => preg_replace('#^/mnt/(user|rootshare)/#', "/mnt/$pool/", rtrim($p, '/'));
-  $above = fn($p) => $p !== '' && strpos($path, "$p/") === 0 && strpos($p, "/mnt/$pool") === 0;
+  $pool = explode('/', substr($path, 5))[0];
+  $on_pool = fn($p) => preg_replace('#^/mnt/(user|rootshare)/#', "/mnt/$pool/", rtrim($p, '/'));
+  // A bind mount above it, without propagation, when it moves.
+  $loses = fn($p, $propagation) => $moves && $p !== '' && strpos($path, "$p/") === 0
+    && strpos($p, "/mnt/$pool") === 0 && !preg_match('/slave|shared/', $propagation);
+
   $res = [];
-  // Open files and working folders, by process name.
-  $procs = [];
+  if ($procs = open_files($inside)) $res[] = 'Open files: '.implode(', ', $procs);
+  foreach (container_mounts() as $name => $mounts)
+    foreach ($mounts as [$source, $propagation])
+      if ($inside($on_pool($source)) || $loses($on_pool($source), $propagation)) { $res[] = "Container: $name"; break; }
+  foreach (vm_disks() as $vm => $disks)
+    foreach ($disks as $disk) if ($inside($on_pool($disk))) { $res[] = "VM: $vm"; break; }
+  return $res;
+}
+// open_files: the names of the processes with an open file or working folder
+// for which $inside(path) holds.
+function open_files($inside) {
+  $names = [];
   foreach (glob('/proc/[0-9]*', GLOB_ONLYDIR) ?: [] as $d) {
     if (basename($d) == getmypid()) continue;
-    $links = array_merge([@readlink("$d/cwd")], array_map('readlink', glob("$d/fd/*") ?: []));
-    foreach ($links as $l) if ($l && $l[0] == '/' && $here($l)) { $procs[trim(@file_get_contents("$d/comm"))] = 1; break; }
+    foreach (array_merge([@readlink("$d/cwd")], array_map('readlink', glob("$d/fd/*") ?: [])) as $file) {
+      if (!$file || $file[0] != '/' || !$inside($file)) continue;
+      $names[trim(@file_get_contents("$d/comm"))] = 1;
+      break;
+    }
   }
-  if ($procs) $res[] = 'Open files: '.implode(', ', array_keys($procs));
-  // Running containers: bind mounts in it, or above it when it moves.
+  return array_keys($names);
+}
+// container_mounts: the running containers, name => [[source, propagation]].
+function container_mounts() {
   [$rc, $ids] = run(['docker', 'ps', '-q']);
-  if ($rc == 0 && trim($ids) !== '') {
-    [$rc, $out] = run(array_merge(['docker', 'inspect', '--format', '{{.Name}}{{range .Mounts}}|{{.Source}}>{{.Propagation}}{{end}}'], preg_split('/\s+/', trim($ids))));
-    foreach ($rc == 0 ? explode("\n", trim($out)) : [] as $line) {
-      $m = explode('|', $line);
-      $name = ltrim(array_shift($m), '/');
-      foreach ($m as $mt) {
-        [$s, $prop] = explode('>', $mt) + [1 => ''];
-        $s = $src($s);
-        if ($here($s) || ($moves && $above($s) && strpos($prop, 'slave') === false && strpos($prop, 'shared') === false)) { $res[] = "Container: $name"; break; }
-      }
-    }
+  if ($rc != 0 || trim($ids) === '') return [];
+  $format = '{{.Name}}{{range .Mounts}}|{{.Source}}>{{.Propagation}}{{end}}';
+  [$rc, $out] = run(['docker', 'inspect', '--format', $format, ...preg_split('/\s+/', trim($ids))]);
+  $res = [];
+  foreach ($rc == 0 ? lines($out) : [] as $line) {
+    $mounts = explode('|', $line);
+    $name = ltrim(array_shift($mounts), '/');
+    $res[$name] = array_map(fn($m) => explode('>', $m) + [1 => ''], $mounts);
   }
-  // Running VMs with a disk in it.
-  [$rc, $vms] = run(['virsh', 'list', '--name']);
-  foreach ($rc == 0 ? array_filter(array_map('trim', explode("\n", $vms))) : [] as $vm) {
+  return $res;
+}
+// vm_disks: the running VMs, name => [the files they use as disks].
+function vm_disks() {
+  [$rc, $names] = run(['virsh', 'list', '--name']);
+  $res = [];
+  foreach ($rc == 0 ? array_filter(array_map('trim', explode("\n", $names))) : [] as $vm) {
     [, $out] = run(['virsh', 'domblklist', $vm]);
-    foreach (explode("\n", $out) as $l) {
-      $s = trim(preg_split('/\s+/', trim($l), 2)[1] ?? '');
-      if ($s !== '' && $s[0] == '/' && $here($src($s))) { $res[] = "VM: $vm"; break; }
-    }
+    $sources = array_map(fn($l) => trim(preg_split('/\s+/', trim($l), 2)[1] ?? ''), explode("\n", $out));
+    $res[$vm] = array_filter($sources, fn($s) => $s !== '' && $s[0] == '/');
   }
   return $res;
 }
@@ -72,9 +92,13 @@ function busy($path, $what, $risk, $moves = false) {
 // links can't cross into a new subvolume/dataset, so they become copies.
 function outside_links($dir) {
   [, $out] = run(['find', $dir, '-xdev', '-type', 'f', '-links', '+1', '-printf', "%i %n\n"]);
-  $seen = [];
-  foreach (explode("\n", trim($out)) as $l) if ($l !== '') { [$i, $n] = explode(' ', $l); $seen[$i] = [($seen[$i][0] ?? 0) + 1, (int)$n]; }
-  return count(array_filter($seen, fn($x) => $x[0] < $x[1]));
+  $inside = $links = [];  // by inode
+  foreach (lines($out) as $l) {
+    [$inode, $n] = explode(' ', $l);
+    $inside[$inode] = ($inside[$inode] ?? 0) + 1;
+    $links[$inode] = (int)$n;
+  }
+  return count(array_filter($links, fn($n, $inode) => $inside[$inode] < $n, ARRAY_FILTER_USE_BOTH));
 }
 // nested lists what is mounted, or is a subvolume/dataset, inside $dir.
 // $z: the zfs dataset $dir is in (its unmounted children count too).
@@ -96,6 +120,7 @@ function nested($dir, $fs, $z = null) {
 }
 // bclone: zfs block cloning works on this pool, so copies take no space.
 function bclone($z) {
-  [, $v] = run(['zpool', 'get', '-H', '-o', 'value', 'feature@block_cloning', explode('/', $z)[0]]);
-  return in_array(trim($v), ['enabled', 'active']) && trim((string)@file_get_contents('/sys/module/zfs/parameters/zfs_bclone_enabled')) === '1';
+  [, $feature] = run(['zpool', 'get', '-H', '-o', 'value', 'feature@block_cloning', explode('/', $z)[0]]);
+  $on = trim((string)@file_get_contents('/sys/module/zfs/parameters/zfs_bclone_enabled'));
+  return in_array(trim($feature), ['enabled', 'active']) && $on === '1';
 }

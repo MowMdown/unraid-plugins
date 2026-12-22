@@ -1,0 +1,107 @@
+/* The Schedules tab. */
+#sbs .sbs-sec {
+  margin: 0 0 28px;
+}
+#sbs .sbs-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 0;
+  margin: 10px 0 0;
+}
+#sbs .sbs-row input[type='button'] {
+  margin: 0 8px 0 0;
+}
+#sbs .sbs-empty {
+  opacity: 0.7;
+  font-style: italic;
+}
+#sbs .sb-warn {
+  color: #e68a00;
+}
+#sbs span.sb-warn {
+  margin-left: 6px;
+}
+
+#sbs table.unraid {
+  width: auto;
+  min-width: 0;
+  margin: 0 0 4px;
+}
+#sbs table.unraid td {
+  white-space: nowrap;
+  vertical-align: middle;
+  text-align: left;
+}
+#sbs table.unraid > thead > tr > td,
+#sbs table.unraid > tbody > tr > td {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+#sbs table.unraid input[type='checkbox'] {
+  margin: 0;
+}
+#sbs table.unraid select[data-field] {
+  width: auto;
+  min-width: 9em;
+  margin: 0;
+}
+#sbs input.n {
+  width: 5em;
+  min-width: 0;
+  margin: 0;
+}
+#sbs input.pn {
+  width: 10em;
+  min-width: 0;
+  margin: 0;
+}
+#sbs i.act {
+  cursor: pointer;
+  margin: 0 6px;
+  font-size: 1.25em;
+}
+#sbs i.act:hover {
+  opacity: 0.7;
+}
+#sbs i.act.off {
+  opacity: 0.5;
+}
+
+/* A custom schedule's own counts, in its Keeps cell. */
+#sbs table.sbs-own td {
+  padding: 0 4px;
+  border: 0;
+  font-size: 0.9em;
+}
+#sbs table.sbs-own tr:first-child td {
+  opacity: 0.7;
+  text-transform: lowercase;
+}
+
+/* Add rows: a small table, headed like the ones above. */
+#sbs table.sbs-addt {
+  margin: 10px 0 0;
+}
+#sbs select.sbs-pick {
+  width: auto;
+  min-width: 12em;
+  max-width: 28em;
+  margin: 0;
+}
+#sbs table.sbs-addt input[type='button'] {
+  margin: 0;
+}
+
+/* Exclusions. */
+#sbs label.sbs-chk {
+  display: block;
+  margin: 0 0 8px;
+}
+#sbs textarea#sbx-hide {
+  width: 100%;
+  max-width: 520px;
+  height: 6em;
+  font-family: monospace;
+  margin: 4px 0;
+}

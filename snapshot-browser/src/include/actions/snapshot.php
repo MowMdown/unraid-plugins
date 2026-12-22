@@ -1,13 +1,6 @@
 <?php
 // Snapshots: take, rename, hold/release, delete.
 // Included by actions.php, which has checked the pool and listed it ($items).
-// tidy drops an orphan's .snapshots folder (and empty ones above it)
-// once its last snapshot is gone.
-function tidy($top, $items, $rel) {
-  if (empty($items[$rel]['orphan'])) return;
-  for ($d = "$top/.snapshots/$rel"; $d != "$top/.snapshots" && is_dir($d) && @rmdir($d); $d = dirname($d));
-}
-
 switch ($cmd) {
 case 'snapshot':
 case 'snapshots':
@@ -26,11 +19,16 @@ case 'snapshots':
   $failed = [];
   foreach ($rels as $r) {
     $r = (string)$r;
-    if (!$ok($r)) { $failed[] = ($r === '' ? $pool : $r).': '.(!empty($items[$r]['recv']) ? 'received copy, not snapshotted' : 'unknown item'); continue; }
+    if (!$ok($r)) {
+      $why = empty($items[$r]['recv']) ? 'unknown item' : 'received copy, not snapshotted';
+      $failed[] = ($r === '' ? $pool : $r).": $why";
+      continue;
+    }
     $todo[$r] = 1;
     if (!empty($_POST['recursive']))
       foreach ($items as $k => $_) if ($k !== '' && ($r === '' || strpos($k, "$r/") === 0) && $ok($k)) $todo[$k] = 1;
   }
+  $unknown = count($failed);
   $names = [];
   foreach (array_keys($todo) as $r) {
     $r = (string)$r;
@@ -49,7 +47,7 @@ case 'snapshots':
     if ($rc != 0) $failed[] = trim($err);
   }
   if ($cmd == 'snapshot' && $failed && count($todo) <= 1) fail(implode("\n", $failed));
-  reply(['ok' => true, 'failed' => $failed, 'count' => count($todo) - count($failed)]);
+  reply(['ok' => true, 'failed' => $failed, 'count' => count($todo) - (count($failed) - $unknown)]);
 
 case 'renamesnap':
   if (!$isSnap) fail('Unknown snapshot');
@@ -64,22 +62,22 @@ case 'renamesnap':
 
 case 'hold':
 case 'release':
+case 'releasesent':
   // zfs only: a held snapshot can't be destroyed. Release removes every
-  // hold on it, whoever put it there (the page names them first).
+  // hold on it, whoever put it there (the page names them first), but the
+  // replication's: those go with releasesent.
   if ($fs != 'zfs') fail('Only zfs snapshots can be held');
   if (!$isSnap) fail('Unknown snapshot');
   if ($cmd == 'hold') must(['zfs', 'hold', HOLD_TAG, "$ds@$snap"]);
-  else foreach ($items[$rel]['snaps'][$snap]['holds'] ?? [] as $t) must(['zfs', 'release', $t, "$ds@$snap"]);
+  else foreach ($items[$rel]['snaps'][$snap]['holds'] ?? [] as $t)
+    if ((sent_to($t) !== null) === ($cmd == 'releasesent')) must(['zfs', 'release', $t, "$ds@$snap"]);
   break;
 
 case 'deletesnap':
   if (!$isSnap) fail('Unknown snapshot');
-  if (!empty($items[$rel]['snaps'][$snap]['holds'])) fail('This snapshot is held: release it first');
-  if ($fs == 'zfs') must(['zfs', 'destroy', "$ds@$snap"]);
-  else {
-    must(['btrfs', 'subvolume', 'delete', $items[$rel]['snaps'][$snap]['path']]);
-    if (count($items[$rel]['snaps']) == 1) tidy($top, $items, $rel);
-  }
+  if ($h = $items[$rel]['snaps'][$snap]['holds'] ?? []) fail('This snapshot is '.held_why($h));
+  must(delete_snap($fs, $z, $rel, $snap, $items[$rel]['snaps'][$snap]));
+  if ($fs == 'btrfs' && !$isItem && count($items[$rel]['snaps']) == 1) tidy($top, $rel);
   break;
 
 case 'deletesnaps':
@@ -92,12 +90,11 @@ case 'deletesnaps':
     $r = (string)($x['rel'] ?? ''); $s = (string)($x['snap'] ?? '');
     $label = ($r === '' ? $pool : $r)." @ $s";
     if (!isset($items[$r]['snaps'][$s])) { $failed[] = "$label: unknown snapshot"; continue; }
-    if (!empty($items[$r]['snaps'][$s]['holds'])) { $failed[] = "$label: held, release it first"; continue; }
-    $argv = $fs == 'zfs' ? ['zfs', 'destroy', ($r === '' ? $z : "$z/$r")."@$s"] : ['btrfs', 'subvolume', 'delete', $items[$r]['snaps'][$s]['path']];
-    [$rc, , $err] = run($argv);
+    if ($h = $items[$r]['snaps'][$s]['holds'] ?? []) { $failed[] = "$label: ".held_why($h); continue; }
+    [$rc, , $err] = run(delete_snap($fs, $z, $r, $s, $items[$r]['snaps'][$s]));
     if ($rc != 0) $failed[] = "$label: ".trim($err);
     else unset($items[$r]['snaps'][$s]);
   }
-  foreach ($items as $r => $it) if (!$it['snaps']) tidy($top, $items, $r);
+  foreach ($items as $r => $it) if (!$it['snaps'] && !empty($it['orphan'])) tidy($top, $r);
   reply(['ok' => true, 'failed' => $failed]);
 }

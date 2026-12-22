@@ -1,170 +1,133 @@
 #!/bin/bash
-# replicate-remote <zfs|btrfs> <pool> <zfs dataset|-> <rel> <server> <host> <port> <its pool> [<suffix>]
+# replicate-remote <zfs|btrfs> <pool> <zfs dataset|-> <rel> <server> <host> <port> <its pool> [<suffix> [<snapshot>]]
 # Sends <pool>/<rel> to a paired server, which receives it natively on
-# <its pool> (one it offers this server, see include/remote.php), as a
-# replication between local pools would. Like scripts/replicate it sends the
-# autosnaps that came after the newest snapshot the server already has,
-# oldest first, each as the changes since the one before; with none newer
-# it first takes autosnap_<now>_<suffix> (default d). The first send, or
-# one with nothing in common, is a full copy.
+# <its pool> (one it offers this server, see include/remote.php). Which
+# snapshots go is as in scripts/replicate: the autosnaps after the newest
+# snapshot both servers have (the base), oldest first, each as the changes
+# since the one before; with none newer it first takes
+# autosnap_<now>_<suffix> (default d); and <snapshot>, when one is picked.
+# With no base a full copy goes. zfs also needs one when the newest copy there
+# is gone here; the server then keeps the old copy beside the new one,
+# renamed. On zfs the last autosnap sent is held here (tag
+# snapshot-browser:<server>/<its pool>) until the next one is.
 # An encrypted zfs dataset is sent raw (-w): it is never decrypted here.
 set -uo pipefail
-fs=$1 spool=$2 ds=$3 rel=$4 server=$5 host=$6 port=$7 rpool=$8 sfx=${9:-d}
+fs=$1 spool=$2 ds=$3 rel=$4 server=$5 host=$6 port=$7 rpool=$8 sfx=${9:-d} want=${10:-}
 [[ $sfx =~ ^[a-z]+$ ]] || { echo "FAILED: bad suffix $sfx"; exit 1; }
 [[ $server =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "FAILED: bad server name"; exit 1; }
-
-ts=$(date +%Y%m%d-%H%M%S)  # as lib.php stamp()
-name="$spool/$rel"         # for messages, and the copy's from tag there
-tmp=$(mktemp -d /tmp/sb-remote.XXXXXX)
-say() { echo "$*"; }
-fail() {
-    say "FAILED: $*"
-    logger -t snapshot-browser "replicate $name to $server failed: $*"
-    rm -rf "$tmp"
-    exit 1
-}
-[ -e /var/run/snapshot-browser.stopping ] && fail "the array is stopping"
-
+name="$spool/$rel"  # for messages, and the copy's from tag there
+to="$server/$rpool"
+doing="replicate $name to $to"
+# shellcheck source-path=SCRIPTDIR source=common
+. "$(dirname "$0")/common"
 # shellcheck source-path=SCRIPTDIR source=remote-ssh
 . "$(dirname "$0")/remote-ssh"
-# shellcheck source-path=SCRIPTDIR source=space
-. "$(dirname "$0")/space"
-# json <field path>: reads a JSON answer on stdin, prints the field.
-# shellcheck disable=SC2016 # PHP code, not shell
-json() { php -r '$j = json_decode(stream_get_contents(STDIN), true); foreach (explode(".", $argv[1]) as $k) $j = $j[$k] ?? null; echo is_array($j) ? json_encode($j) : $j;' "$1"; }
 
-# Stopped part way: stop the send, and take back an autosnap taken for
-# this run that never made it across. The server drops the unfinished
-# file on the next send.
-made=""
-abort() {
-    trap - TERM INT HUP
-    say "Stopping: cleaning up"
-    killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; kill -TERM "$c" 2>/dev/null; done; }
-    killtree $$
-    wait 2>/dev/null
-    # A send still letting go of the snapshot makes the delete fail (busy,
-    # or EPERM on btrfs) for a moment.
-    if [ -n "$made" ]; then
-        for _ in {1..25}; do
-            if [ "$fs" = zfs ]; then zfs destroy "$made" 2>/dev/null && break; else btrfs subvolume delete "$made" >/dev/null 2>&1 && break; fi
-            sleep 0.2
-        done
-    fi
-    fail "stopped before it finished; nothing half sent is kept"
+# check_server: it runs the same version and offers a pool of this kind.
+# Sets free, the space there.
+check_server() {
+    local kind
+    ask info
+    [ "$(field protocol <<<"$answer")" = 4 ] || fail "$server runs a different version of the plugin; update both"
+    kind=$(field pools "$rpool" fs <<<"$answer")
+    [ -n "$kind" ] || fail "$server does not offer /mnt/$rpool to this server (or it is not mounted there)"
+    [ "$kind" = "$fs" ] || fail "/mnt/$rpool on $server is $kind, not $fs"
+    free=$(field pools "$rpool" free <<<"$answer")
 }
-trap abort TERM INT HUP
-
-say "Replicating $name to $server/$rpool ($host)"
-# One at a time per source and target (a scheduled run and one started by
-# hand): the other end drops a copy left uncommitted when the next send
-# of it starts, which must not be one still going.
-lock=/var/run/snapshot-browser-remote-$(printf '%s' "$name>$server/$rpool" | md5sum | cut -c1-16).lock
-exec 8>"$lock"
-flock -n 8 || fail "a replication of $name to $server/$rpool is already running"
-info=$(remote info 2>"$tmp/err") || fail "$(why "$tmp/err")"
-[ "$(json protocol <<<"$info")" = 3 ] || fail "$server runs a different version of the plugin; update both"
-rfs=$(json "pools.$rpool.fs" <<<"$info")
-[ -n "$rfs" ] || fail "$server does not offer /mnt/$rpool to this server (or it is not mounted there)"
-[ "$rfs" = "$fs" ] || fail "/mnt/$rpool on $server is $rfs, not $fs"
-# shellcheck disable=SC2016 # PHP code, not shell
-rfree=$(php -r '$j = json_decode(stream_get_contents(STDIN), true); printf("%.0f", $j["pools"][$argv[1]]["free"] ?? 0);' "$rpool" <<<"$info")
-# The snapshots of <rel> the server has received.
-there=$(remote list "$rpool" "$rel" 2>"$tmp/err") || fail "$(why "$tmp/err")"
-declare -A have=()
-# shellcheck disable=SC2016
-while read -r s; do [ -n "$s" ] && have[$s]=1; done < <(php -r '$j = json_decode(stream_get_contents(STDIN), true); foreach ($j["snaps"] ?? [] as $s) echo "$s\n";' <<<"$there")
-
-# Local snapshots, oldest first.
-if [ "$fs" = zfs ]; then
-    src=$ds/$rel
-    zfs list -H "$src" >/dev/null 2>&1 || fail "no dataset $src"
-    mapfile -t local < <(zfs list -H -o name -t snapshot -d 1 -s createtxg "$src" | sed 's/.*@//')
-    raw=()
-    e=$(zfs get -H -o value encryption "$src")
-    [ -n "$e" ] && [ "$e" != off ] && raw=(-w)
-else
-    src="/mnt/$spool/$rel" sdir="/mnt/$spool/.snapshots/$rel"
-    [ -d "$src" ] || fail "no subvolume $src"
-    # Read-only subvolumes right in .snapshots/<rel>, by path (a name
-    # can hold regex characters such as +).
-    mapfile -t local < <(btrfs subvolume list -r "/mnt/$spool" | while IFS= read -r l; do
-        p=${l#* path }; p=${p#<FS_TREE>/}; n=${p#".snapshots/$rel/"}
-        [ "$n" != "$p" ] && [[ $n != */* ]] && echo "$n"
-    done)
-fi
-# The newest one the server has is the base; the autosnaps after it go.
-base="" after=()
-for s in "${local[@]}"; do
-    if [ -n "${have[$s]:-}" ]; then base=$s after=(); continue; fi
-    case $s in autosnap_*) after+=("$s") ;; esac
-done
-if [ ${#after[@]} -eq 0 ]; then
-    n="autosnap_${ts}_$sfx"
-    if [ "$fs" = zfs ]; then
-        zfs snapshot "$src@$n" || fail "snapshot $src@$n"
-        made="$src@$n"
-    else
-        mkmirror "$spool" "$rel" || fail "mkdir $sdir"
-        btrfs subvolume snapshot -r "$src" "$sdir/$n" >/dev/null || fail "snapshot $sdir/$n"
-        made="$sdir/$n"
-        btrfs filesystem sync "/mnt/$spool"
-    fi
-    say "Took $n"
-    after=("$n")
-fi
-
-prev=$base
-for n in "${after[@]}"; do
-    if [ "$fs" = zfs ]; then
-        send=(zfs send "${raw[@]}")
-        [ -n "$prev" ] && send+=(-i "@$prev")
-        send+=("$src@$n")
-    else
-        send=(btrfs send -q)
-        [ -n "$prev" ] && send+=(-p "$sdir/$prev")
-        send+=("$sdir/$n")
-    fi
-    if [ -z "$prev" ]; then
-        if [ "$fs" = zfs ]; then need_space "$(zfs_size "$src@$n" "${raw[@]}")" "$rfree" "$server:$rpool"
-        else quota_on "/mnt/$spool"; need_space "$(btrfs_size "/mnt/$spool" "$sdir/$n")" "$rfree" "$server:$rpool"; fi
-    fi
-    if [ -n "$prev" ]; then say "Sending $n (changes since $prev)"; else say "Full send of $n"; fi
-    # The server receives it and answers with the size and sha256 it got;
-    # only when they match what left here is the copy kept (commit).
-    # In the background so a signal is handled at once; each part's exit
-    # code goes to a file, as a failed send still ends the stream cleanly.
-    (
-        "${send[@]}" 2>"$tmp/send.err" | tee >(sha256sum >"$tmp/sum") | remote recv "$rpool" "$rel" "$n" "$fs" "${prev:--}" "$name" >"$tmp/put" 2>"$tmp/err"
-        echo "${PIPESTATUS[*]}" >"$tmp/st"
-    ) &
-    wait $!
-    [ -s "$tmp/send.err" ] && grep -v '^At subvol' "$tmp/send.err"
+# stream <snapshot>: the send itself. Each part's exit code goes to a file, as
+# a failed send still ends the stream cleanly.
+stream() {
+    "${send[@]}" 2>"$tmp/send.err" | tee >(sha256sum >"$tmp/sum") |
+        remote recv "$rpool" "$rel" "$1" "$fs" "${there:--}" "$name" $aside >"$tmp/got" 2>"$tmp/err"
+    echo "${PIPESTATUS[*]}" >"$tmp/st"
+}
+# send_one <snapshot>: sends it as the changes since $prev, if there is one.
+# The server answers with the size and sha256 it got; only when they match
+# what left here is the copy kept (commit).
+send_one() {
+    local send st sum size
+    if [ "$fs" = zfs ]; then send=(zfs send "${raw[@]}" ${prev:+-i "@$prev"} "$src@$1")
+    else send=(btrfs send -q ${prev:+-p "$sdir/$prev"} "$sdir/$1"); fi
+    rm -f "$tmp/sum"
+    in_background stream "$1"
+    grep -v '^At subvol' "$tmp/send.err"
     read -ra st <"$tmp/st"
     # The server's reason first: a refused receive also stops the send.
-    [ "${st[2]:-1}" = 0 ] || fail "$server could not receive $n: $(why "$tmp/err")"
-    [ "${st[0]:-1}" = 0 ] || fail "${send[0]} send of $n failed"
+    [ "${st[2]:-1}" = 0 ] || fail "$server could not receive $1: $(why "$tmp/err")"
+    [ "${st[0]:-1}" = 0 ] || fail "${send[0]} send of $1 failed"
     # tee's sha256sum may still be writing its line.
     for _ in {1..50}; do [ -s "$tmp/sum" ] && break; sleep 0.1; done
     sum=$(cut -d' ' -f1 "$tmp/sum")
-    got=$(json sha256 <"$tmp/put")
-    size=$(json size <"$tmp/put")
-    if [ -z "$got" ] || [ "$got" != "$sum" ]; then
-        fail "send of $n did not arrive whole $(why "$tmp/err")"
+    if [ -z "$sum" ] || [ "$(field sha256 <"$tmp/got")" != "$sum" ]; then fail "send of $1 did not arrive whole $(why "$tmp/err")"; fi
+    size=$(field size <"$tmp/got")
+    ask commit "$rpool" "$rel" "$1" "$size" "$sum"
+    say "  received $1 on $server ($(numfmt --to=iec "$size" 2>/dev/null || echo "$size bytes"))"
+}
+# hold_sent <snapshot>: holds the autosnap just sent, then lets go of the one
+# before, so there is always one. Holds with other tags are left alone.
+hold_sent() {
+    [ "$fs" = zfs ] && [[ $1 == autosnap_* ]] || return 0
+    local tag="snapshot-browser:$to" holds snap
+    held() { zfs holds -H "$1" | cut -f2 | grep -qxF -- "$tag"; }
+    held "$src@$1" || zfs hold "$tag" "$src@$1" || { say "Could not hold $1"; return 0; }
+    while IFS=$'\t' read -r holds snap; do
+        if [ "$holds" != 0 ] && [ "$snap" != "$src@$1" ] && held "$snap"; then zfs release "$tag" "$snap"; fi
+    done < <(zfs list -H -p -o userrefs,name -t snapshot -d 1 "$src")
+}
+
+say "Replicating $name to $to ($host)"
+# One at a time per source and target (a scheduled run and one started by
+# hand): the other end drops a copy left uncommitted when the next send
+# of it starts, which must not be one still going.
+exec 8>"/var/run/snapshot-browser-remote-$(printf '%s' "$name>$to" | md5sum | cut -c1-16).lock"
+flock -n 8 || fail "a replication of $name to $to is already running"
+check_server
+read_theirs
+
+raw=()
+if [ "$fs" = zfs ]; then
+    src=$ds/$rel
+    zfs list -H "$src" >/dev/null 2>&1 || fail "no dataset $src"
+    [[ $(zfs get -H -o value encryption "$src") == @(|off) ]] || raw=(-w)
+    mapfile -t here < <(snaps_here zfs "$src")
+else
+    src="/mnt/$spool/$rel" sdir="/mnt/$spool/.snapshots/$rel"
+    [ -d "$src" ] || fail "no subvolume $src"
+    mkmirror "$spool" "$rel" || fail "create $sdir"
+    mapfile -t here < <(snaps_here btrfs "/mnt/$spool" "$rel")
+fi
+
+find_base
+aside=""
+if [ "$fs" = zfs ] && [ ${#theirs[@]} -gt 0 ] && [ "$there" != "${have[${theirs[-1]}]}" ]; then
+    # zfs only takes changes on top of its newest snapshot. With that one
+    # gone here, a full copy goes, with every autosnap here; the old copy is
+    # renamed there once the new one has arrived.
+    say "The newest snapshot on $to, ${have[${theirs[-1]}]}, is gone here, so changes can't be added to that copy: sending a full one"
+    aside=aside have=()
+    find_base
+fi
+pick_snaps "$to"
+for n in "${after[@]}"; do
+    for taken in "${have[@]}"; do
+        [ "$n" != "$taken" ] || fail "$server already has a different snapshot named $n (not a copy of this one). Rename or delete one of them"
+    done
+done
+[ ${#after[@]} -gt 0 ] || take_autosnap "$sfx"
+
+prev=$base  # its name on the server, $there, may differ (renamed since)
+for n in "${after[@]}"; do
+    if [ -n "$prev" ]; then
+        say "Sending $n (changes since $prev)"
+    else
+        need_space "$free" "$server:$rpool" "$n" "${raw[@]}"
+        say "Full send of $n"
     fi
-    remote commit "$rpool" "$rel" "$n" "$size" "$sum" >/dev/null 2>"$tmp/err" || fail "$(why "$tmp/err")"
-    say "  received $n on $server ($(numfmt --to=iec "$size" 2>/dev/null || echo "$size bytes"))"
-    [ "$made" = "$src@$n" ] || [ "$made" = "${sdir:-}/$n" ] && made=""
-    prev=$n
-    # The new base there, kept so pruning here never takes it (lib.php shares).
-    # Under a lock: replications to other targets write the file too.
-    # shellcheck disable=SC2016 # PHP code, not shell
-    php -r '$f = $argv[1]; $l = fopen("/var/run/snapshot-browser-remote-bases.lock", "c"); flock($l, LOCK_EX);
-      $b = @json_decode(@file_get_contents($f), true) ?: [];
-      $b[$argv[2]][$argv[3]] = $argv[4];
-      @file_put_contents("$f.tmp", json_encode($b, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n") !== false && rename("$f.tmp", $f);' \
-      "$conf/remote-bases.json" "$name" "$server/$rpool" "$n" || say "  could not record $n as the base on $server/$rpool"
-    rm -f "$tmp/sum"
+    send_one "$n"
+    if [ -n "$aside" ]; then say "  the old copy is kept on $server as $(field aside <<<"$answer")"; aside=""; fi
+    hold_sent "$n"
+    [ "${made##*[@/]}" = "$n" ] && made=""
+    prev=$n there=$n
 done
 rm -rf "$tmp"
 say "Done: $name to $server (${#after[@]} sent)"

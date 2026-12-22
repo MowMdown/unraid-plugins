@@ -1,0 +1,123 @@
+/* The pool tables (include/pool-tab.php). */
+#sb-root {
+  overflow-x: auto;
+}
+#sb-root .sb-bar {
+  margin: 10px 0;
+}
+#sb-root .sb-bar + .sb-table + .sb-bar {
+  margin: 16px 0;
+}
+#sb-root label.sb-destr,
+#sb-root label.sb-fold {
+  margin-left: 16px;
+  cursor: pointer;
+}
+#sb-root label.sb-destr.on {
+  color: #d44;
+  font-weight: bold;
+}
+
+/* Fixed columns, so the tables of all pools line up. The Name column gets its
+   width from pools.js. */
+.sb-table {
+  table-layout: fixed;
+  min-width: 1059px;
+}
+.sb-table col.c-cb {
+  width: 32px;
+}
+.sb-table col.c-repl {
+  width: 170px;
+}
+.sb-table col.c-int {
+  width: 75px;
+}
+.sb-table col.c-fs {
+  width: 85px;
+}
+.sb-table col.c-type {
+  width: 90px;
+}
+.sb-table col.c-used {
+  width: 80px;
+}
+.sb-table col.c-snaps {
+  width: 85px;
+}
+.sb-table col.c-created {
+  width: 170px;
+}
+.sb-table col.c-act {
+  width: 212px;
+}
+
+.sb-table .sb-toggle {
+  cursor: pointer;
+}
+.sb-table tbody td:nth-child(2) {
+  white-space: nowrap;
+}
+.sb-table td.sb-cb {
+  width: 24px;
+  padding-right: 0;
+}
+.sb-table tr.sb-ghost td:nth-child(2) {
+  font-style: italic;
+  opacity: 0.6;
+}
+.sb-table .sb-dir {
+  margin-left: 8px;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+.sb-table td.sb-repl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-table td.sb-repl .sb-dir {
+  margin-left: 0;
+}
+.sb-table .sb-base {
+  color: #486dba;
+}
+.sb-table .sb-held {
+  color: #e68a00;
+}
+
+/* Actions are icons, named on hover, so they fit on one line: a slot of the
+   same width for each (SLOTS in pool-table.js). The column has room for all of
+   them, also those only there in Destructive mode. */
+.sb-table td.sb-act {
+  white-space: nowrap;
+  overflow: visible;
+}
+.sb-table td.sb-act span {
+  display: inline-block;
+  width: 33px;
+}
+.sb-table td.sb-act a {
+  cursor: pointer;
+  font-size: 1.25em;
+  text-decoration: none;
+}
+.sb-table td.sb-act a i {
+  display: inline-block;
+  width: 1.15em;
+  text-align: center;
+}
+.sb-table td.sb-act a.sb-held {
+  color: #e68a00;
+}
+.sb-table td.sb-act a.sb-danger {
+  color: #d44;
+}
+.sb-table td.sb-act a.sb-blocked {
+  color: #888;
+  opacity: 0.5;
+}
+/* Not held: the pin lies tilted, like the pencil; held, it stands up. */
+.sb-table td.sb-act a[data-a='hold'] i {
+  transform: rotate(45deg);
+}

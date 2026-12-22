@@ -16,11 +16,16 @@ if (!$a || !$b) fail('Not mounted, so its files cannot be compared');
 
 // Snapshots do not change: a pair is worked out once and kept in RAM.
 $dir = '/var/run/snapshot-browser-diff';
-$key = $to === '' ? null : $dir.'/'.md5(json_encode([$a, $b, $sn[$from]['created'], $sn[$to]['created'], $sn[$from]['guid'] ?? '', $sn[$to]['guid'] ?? ''])).'.json';
-if ($key && $sn[$from]['ro'] && $sn[$to]['ro'] && ($c = @file_get_contents($key))) { echo $c; exit; }
+$frozen = $to !== '' && $sn[$from]['ro'] && $sn[$to]['ro'];
+$ids = array_map(fn($s) => [$sn[$s]['created'] ?? '', $sn[$s]['guid'] ?? ''], [$from, $to]);
+$cache = "$dir/".md5(json_encode([$a, $b, $ids])).'.json';
+if ($frozen && ($json = @file_get_contents($cache))) {
+  echo $json;
+  exit;
+}
 
 if ($fs == 'zfs') $ch = diff_zfs("$ds@$from", $to === '' ? $ds : "$ds@$to", $live, $a, $b);
-elseif ($to !== '' && $sn[$from]['ro'] && $sn[$to]['ro']) $ch = diff_btrfs($a, $b);
+elseif ($frozen) $ch = diff_btrfs($a, $b);
 else $ch = diff_rsync($a, $b);
 
 // Size and date from the newer side, or the older one for what is gone.
@@ -31,15 +36,17 @@ foreach ($ch as $p => $c) {
   $i = info(($c[0] == 'D' ? $a : $b)."/$p");
   // Inside a renamed folder: its old path, to restore the older version.
   if ($c[0] == 'M' && ($was = origin($ch, $p)) !== $p) $c[1] = $was;
-  $list[] = ['p' => $p, 's' => $c[0], 'o' => $c[1] ?? null, 't' => $i['type'] ?? 'f', 'z' => $i['size'] ?? null, 'm' => $i['mtime'] ?? null];
+  $list[] = ['p' => $p, 's' => $c[0], 'o' => $c[1] ?? null, 't' => $i['type'] ?? 'f', 'z' => $i['size'] ?? null,
+    'm' => $i['mtime'] ?? null];
 }
-$max = 20000;
-$json = json_encode(['a' => $a, 'b' => $b, 'live' => $live, 'total' => count($list), 'changes' => array_slice($list, 0, $max)], JSON_INVALID_UTF8_SUBSTITUTE);
-if ($key && $sn[$from]['ro'] && $sn[$to]['ro']) {
+// The page lists the first 20000.
+$reply = ['a' => $a, 'b' => $b, 'live' => $live, 'total' => count($list), 'changes' => array_slice($list, 0, 20000)];
+$json = json_encode($reply, JSON_INVALID_UTF8_SUBSTITUTE);
+if ($frozen) {
   @mkdir($dir, 0700);
   // Moved into place whole, so another tab never reads half of it.
   $tmp = "$dir/".getmypid();
-  if (@file_put_contents($tmp, $json) !== false) @rename($tmp, $key);
+  if (@file_put_contents($tmp, $json) !== false) @rename($tmp, $cache);
   // The last 20 stay.
   $old = glob("$dir/*.json") ?: [];
   usort($old, fn($x, $y) => filemtime($y) <=> filemtime($x));
@@ -111,7 +118,9 @@ function diff_zfs($from, $to, $mnt, $a, $b) {
 // so $ch follows each one under the name it has at that point.
 function diff_btrfs($a, $b) {
   // receive leaves at the end mark; cat takes the rest, or send breaks.
-  [$rc, $out, $err] = run(['bash', '-c', 'set -o pipefail; btrfs send -q --no-data -p "$1" "$2" | { btrfs receive --dump; rc=$?; cat >/dev/null; exit $rc; }', '-', $a, $b]);
+  $script = 'set -o pipefail
+    btrfs send -q --no-data -p "$1" "$2" | { btrfs receive --dump; rc=$?; cat >/dev/null; exit $rc; }';
+  [$rc, $out, $err] = run(['bash', '-c', $script, '-', $a, $b]);
   if ($rc != 0) fail(trim($err) ?: 'btrfs send failed');
   $root = './'.basename($b);
   $in = fn($p) => strpos($p, "$root/") === 0 ? substr($p, strlen($root) + 1) : ($p === $root ? '' : $p);
@@ -131,7 +140,11 @@ function diff_btrfs($a, $b) {
       if ($dest === null) break;
       $old = origin($ch, $p);
       unset($ch[$p]);
-      foreach ($ch as $k => $c) if (strpos((string)$k, "$p/") === 0) { unset($ch[$k]); $ch[$dest.substr($k, strlen($p))] = $c; }
+      foreach ($ch as $k => $c) {
+        if (strpos((string)$k, "$p/") !== 0) continue;
+        unset($ch[$k]);
+        $ch[$dest.substr($k, strlen($p))] = $c;
+      }
       $ch[$dest] = $old === null ? ['A'] : ['R', $old];
       break;
     case 'unlink': case 'rmdir':
@@ -153,7 +166,8 @@ function diff_btrfs($a, $b) {
 function dump_words($l) {
   preg_match_all('/(?:\\\\.|[^\s\\\\])+/s', $l, $m);
   $c = ['a' => "\x07", 'b' => "\x08", 'e' => "\x1b", 'f' => "\f", 'n' => "\n", 'r' => "\r", 't' => "\t", 'v' => "\v"];
-  return array_map(fn($w) => preg_replace_callback('/\\\\([0-7]{3}|.)/s', fn($x) => strlen($x[1]) == 3 ? chr(octdec($x[1])) : ($c[$x[1]] ?? $x[1]), $w), $m[0]);
+  $char = fn($x) => strlen($x[1]) == 3 ? chr(octdec($x[1])) : ($c[$x[1]] ?? $x[1]);
+  return array_map(fn($w) => preg_replace_callback('/\\\\([0-7]{3}|.)/s', $char, $w), $m[0]);
 }
 
 // Live data (or a writable snapshot) cannot be sent: a dry run of rsync

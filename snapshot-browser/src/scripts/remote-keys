@@ -5,5 +5,4 @@
 // out (--remove, when the plugin goes). Run at install and boot.
 define('SNAPSHOT_BROWSER_CLI', 1);
 require_once __DIR__.'/../include/lib.php';
-require_once __DIR__.'/../include/remote.php';
 if (!sync_authorized_keys(in_array('--remove', $argv, true) ? [] : null)) { fwrite(STDERR, "cannot update ".AUTH_KEYS."\n"); exit(1); }

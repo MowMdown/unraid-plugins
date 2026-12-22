@@ -6,8 +6,9 @@
 // in SSH_ORIGINAL_COMMAND, each argument URL-encoded, and nothing else
 // runs:
 //   info                                            who we are, the pools offered
-//   list      <pool> <rel>                          the received snapshots of one
-//   recv      <pool> <rel> <snap> <fs> <parent|-> <from>  receive a send stream (stdin)
+//   list      <pool> <rel>                          the received snapshots of one, with ids
+//   recv      <pool> <rel> <snap> <fs> <parent|-> <from> [aside]  receive a send stream (stdin)
+//                                                   (aside: zfs, a full copy to take the old one's place)
 //   commit    <pool> <rel> <snap> <size> <sha256>   keep it, if it all arrived
 //   get       <pool> <rel> <snap> [<parent>]        send one back (stdout)
 //   delete    <pool> <rel> <snap>                   prune one (never the newest)
@@ -25,18 +26,39 @@
 // btrfs folder.
 define('SNAPSHOT_BROWSER_CLI', 1);
 require_once __DIR__.'/../include/lib.php';
-require_once __DIR__.'/../include/remote.php';
 
 function bail($msg) { fwrite(STDERR, "snapshot-browser: $msg\n"); exit(1); }
 function answer($data) { echo json_encode($data, JSON_UNESCAPED_SLASHES), "\n"; exit(0); }
-function sh(array $argv) { [$rc, $out, $err] = run($argv); if ($rc != 0) bail(trim($err ?: $out) ?: $argv[0].' failed'); return $out; }
+set_exception_handler(fn($e) => bail($e->getMessage()));  // a failed must()
+// is_dataset: $ds exists.
+function is_dataset($ds) { return run(['zfs', 'list', '-H', $ds])[0] == 0; }
 
 $peer = $argv[1] ?? '';
 $acc = remote_name_ok($peer) ? remote_accept($peer) : null;
 if (!$acc || !$acc['enabled']) bail('this server is not accepting copies from you');
 if (file_exists(STOPPING)) bail('the array is stopping here; try again later');
 $pools = pools();
-$pool = $fs = $z = $top = '';
+$pool = $fs = $z = $top = '';  // the pool this request is for (use_pool)
+$staged = false;               // the copy worked on is at stage(rel)
+
+$args = array_map('rawurldecode', preg_split('/\s+/', trim((string)getenv('SSH_ORIGINAL_COMMAND'))));
+$verb = array_shift($args);
+if ($verb === 'info') serve_info();
+if ($verb === 'inventory') serve_inventory();
+// Everything else names the pool first, then the copy.
+use_pool((string)array_shift($args));
+$rel = rel_arg(array_shift($args) ?? '');
+if ($verb === 'list') serve_list($rel);
+$snap = snap_arg(array_shift($args) ?? '');
+// Each of these answers and exits.
+switch ($verb) {
+case 'recv':   serve_recv($rel, $snap, $args);
+case 'commit': serve_commit($rel, $snap, $args);
+case 'get':    serve_get($rel, $snap, isset($args[0]) ? snap_arg($args[0]) : '');
+case 'delete': serve_delete($rel, $snap);
+}
+bail('unknown request');
+
 // use_pool picks one of the pools offered to the sender for this request.
 // Only one mounted right now: with it missing, /mnt/<pool> would be a
 // folder in RAM.
@@ -46,10 +68,6 @@ function use_pool($id) {
   if (!isset($pools[$id])) bail("$id is not mounted here right now");
   $pool = $id; $fs = $pools[$id]['fs']; $z = $pools[$id]['z']; $top = "/mnt/$id";
 }
-
-$args = array_map('rawurldecode', preg_split('/\s+/', trim((string)getenv('SSH_ORIGINAL_COMMAND'))));
-$verb = array_shift($args);
-
 function rel_arg($s) {
   global $fs;
   // zfs names take no spaces.
@@ -62,34 +80,47 @@ function snap_arg($s) {
 }
 function ds($rel) { global $z, $peer; return "$z/$peer/$rel"; }
 function sdir($rel) { global $top, $peer; return "$top/.snapshots/$peer/$rel"; }
+// mark: the file beside a btrfs copy until it is committed. It holds its
+// "<size> <sha256>" once it has all been received.
+function mark($rel, $snap) { return sdir($rel)."/.$snap.receiving"; }
 
-// received: rel => [snapshots, oldest first], the sender's finished
+// received: rel => [snapshot => id, oldest first], the sender's finished
 // received copies only (rel as it names them, without <server>/). On
 // btrfs a copy is finished once read-only with a received_uuid (btrfs sets
 // both at the very end) and no longer marked as receiving; on zfs once it
-// has no snapshot-browser:pending (set until the commit).
+// has no snapshot-browser:pending (set until the commit). The id is that of
+// the sender's snapshot it copies, for finding the base: the zfs guid, or
+// the btrfs received_uuid. A listing that fails is an error, not "none":
+// the sender prunes by what is here.
 function received($only = null) {
-  global $fs, $z, $top, $peer;
-  $res = [];
-  if ($fs == 'zfs') {
-    if (run(['zfs', 'list', '-H', $only === null ? "$z/$peer" : ds($only)])[0] != 0) return [];
-    [$rc, $out] = run(array_merge(['zfs', 'list', '-H', '-o', 'name,snapshot-browser:pending', '-t', 'snapshot', '-s', 'createtxg'], $only === null ? ['-r', "$z/$peer"] : ['-d', '1', ds($only)]));
-    foreach ($rc == 0 ? explode("\n", trim($out)) : [] as $l) {
-      [$name, $pending] = explode("\t", $l, 2) + ['', ''];
-      [$ds, $snap] = explode('@', $name, 2) + ['', ''];
-      if ($snap !== '' && $pending === '-' && strpos($ds, "$z/$peer/") === 0) $res[substr($ds, strlen("$z/$peer/"))][] = $snap;
-    }
-    return $res;
-  }
-  [$rc, $out] = run(['btrfs', 'subvolume', 'list', '-u', '-R', '-r', $top]);
-  $q = preg_quote($peer, '/');
-  foreach ($rc == 0 ? explode("\n", $out) : [] as $l) {
-    if (!preg_match('/received_uuid ([^ ]+) +uuid [^ ]+ .*path (<FS_TREE>\/)?\.snapshots\/'.$q.'\/(.+)\/([^\/]+)$/', $l, $m) || $m[1] == '-') continue;
-    if (($only !== null && $m[3] !== $only) || file_exists(sdir($m[3])."/.$m[4].receiving")) continue;
-    $res[$m[3]][] = $m[4];
-  }
-  return $res;
+  global $fs;
+  return $fs == 'zfs' ? zfs_received($only) : btrfs_received($only);
 }
+function zfs_received($only) {
+  global $z, $peer;
+  $from = $only === null ? "$z/$peer" : ds($only);
+  if (!is_dataset($from)) return [];
+  $copies = [];
+  $list = ['zfs', 'list', '-H', '-p', '-o', 'name,guid,snapshot-browser:pending', '-t', 'snapshot', '-s', 'createtxg'];
+  foreach (lines(must(array_merge($list, $only === null ? ['-r'] : ['-d', '1'], [$from]))) as $l) {
+    [$name, $guid, $pending] = explode("\t", $l, 3);
+    [$ds, $snap] = explode('@', $name, 2);
+    if ($pending === '-' && $ds !== "$z/$peer") $copies[rel_of("$z/$peer", $ds)][$snap] = $guid;
+  }
+  return $copies;
+}
+function btrfs_received($only) {
+  global $top, $peer;
+  $copies = [];
+  foreach (btrfs_subvols($top, ['-u', '-R', '-r']) as $path => $sv) {
+    if ($sv['received_uuid'] == '-' || !preg_match('#^\.snapshots/'.preg_quote($peer, '#').'/(.+)/([^/]+)$#', $path, $m)) continue;
+    [, $rel, $snap] = $m;
+    if (($only === null || $rel === $only) && !file_exists(mark($rel, $snap))) $copies[$rel][$snap] = $sv['received_uuid'];
+  }
+  return $copies;
+}
+// snap_names: just the names in what received gives (PHP makes 2024 a number).
+function snap_names($snaps) { return array_map('strval', array_keys($snaps)); }
 // from is the tag on rel's copies here ('' when none).
 function from($rel) {
   global $fs;
@@ -106,12 +137,16 @@ function mine($rel) {
 // in_use: rel here holds something with no tag: a share of this server
 // that happens to be named <server>/<rel> (btrfs: the subvolume, and
 // .snapshots/<server>/<rel> holds its own snapshots), snapshots of it, or
-// copies from one of its own pools.
+// copies from one of its own pools. Folders that lead to copies of what is
+// inside rel don't count, nor does a copy that was cut off.
 function in_use($rel) {
   global $fs, $top, $peer;
-  if ($fs == 'zfs') return run(['zfs', 'list', '-H', ds($rel)])[0] == 0;
+  if ($fs == 'zfs') return is_dataset(ds($rel));
   if (file_exists("$top/$peer/$rel")) return true;
-  foreach (@scandir(sdir($rel)) ?: [] as $e) if ($e[0] !== '.') return true;
+  foreach (@scandir(sdir($rel)) ?: [] as $e) {
+    // A subvolume root is inode 256.
+    if ($e[0] !== '.' && @fileinode(sdir($rel)."/$e") === 256 && !file_exists(mark($rel, $e))) return true;
+  }
   return false;
 }
 // uncommitted: copies of rel that arrived but were never committed (the
@@ -119,22 +154,53 @@ function in_use($rel) {
 // whose mark holds their size and sha256.
 function uncommitted($rel) {
   global $fs;
+  $snaps = [];
   if ($fs == 'zfs') {
     [$rc, $out] = run(['zfs', 'list', '-H', '-o', 'name,snapshot-browser:pending', '-t', 'snapshot', '-d', '1', ds($rel)]);
-    $res = [];
-    foreach ($rc == 0 ? explode("\n", trim($out)) : [] as $l) {
-      [$name, $pending] = explode("\t", $l, 2) + ['', ''];
-      if ($pending !== '-' && $pending !== '' && strpos($name, ds($rel).'@') === 0) $res[] = substr($name, strlen(ds($rel)) + 1);
+    foreach ($rc == 0 ? lines($out) : [] as $l) {
+      [$name, $pending] = explode("\t", $l, 2);
+      if ($pending !== '-') $snaps[] = explode('@', $name, 2)[1];
     }
-    return $res;
+    return $snaps;
   }
-  $res = [];
-  foreach (glob(sdir($rel).'/.*.receiving') ?: [] as $m) if (filesize($m) > 0) $res[] = substr(basename($m), 1, -strlen('.receiving'));
-  return $res;
+  foreach (glob(sdir($rel).'/.*.receiving') ?: [] as $mark)
+    if (filesize($mark) > 0) $snaps[] = substr(basename($mark), 1, -strlen('.receiving'));
+  return $snaps;
+}
+// stage: where a zfs full copy that will take rel's place is received. A
+// name no sender can ask for, and not a copy of anything until its commit.
+function stage($rel) { return dirname(ds($rel)).'/.'.basename($rel).'.receiving'; }
+function drop_stage($rel) {
+  if (is_dataset(stage($rel))) run(['zfs', 'destroy', '-r', stage($rel)]);
+}
+// swap puts the full copy received at stage(rel) in rel's place. The old
+// copy is only renamed, to <rel>.old-<time>, with its snapshots. Copies of
+// datasets inside rel stay where they were. Returns the old one's new name.
+function swap($rel, $snap) {
+  $from = from($rel);
+  $old = $rel.'.old-'.stamp();
+  // Its tag follows its name first, so it never passes for the new copy.
+  must(['zfs', 'set', "snapshot-browser:from=".$from.substr($old, strlen($rel)), ds($rel)]);
+  [$rc, , $err] = run(['zfs', 'rename', ds($rel), ds($old)]);
+  if ($rc == 0) {
+    run(['zfs', 'set', "snapshot-browser:from=$from", stage($rel)]);
+    [$rc, , $err] = run(['zfs', 'rename', stage($rel), ds($rel)]);
+    if ($rc != 0) run(['zfs', 'rename', ds($old), ds($rel)]);
+  }
+  if ($rc != 0) {
+    run(['zfs', 'set', "snapshot-browser:from=$from", ds($rel)]);
+    drop_stage($rel);
+    bail("cannot rename the old copy of $rel, nothing changed: ".trim($err));
+  }
+  must(['zfs', 'inherit', 'snapshot-browser:pending', ds($rel)."@$snap"]);
+  foreach (lines(run(['zfs', 'list', '-H', '-o', 'name', '-d', '1', ds($old)])[1]) as $ds)
+    if ($ds !== ds($old)) run(['zfs', 'rename', $ds, ds($rel).'/'.basename($ds)]);
+  return $old;
 }
 // drop takes away one copy (and a btrfs one's receiving mark).
 function drop($rel, $snap) {
-  global $fs;
+  global $fs, $staged;
+  if ($staged) { drop_stage($rel); return; }
   if ($fs == 'zfs') {
     // A dataset made by this receive goes whole; otherwise the snapshot.
     [$rc, $out] = run(['zfs', 'list', '-H', '-o', 'name', '-t', 'snapshot', '-d', '1', ds($rel)]);
@@ -143,45 +209,54 @@ function drop($rel, $snap) {
   }
   // The mark stays if the delete fails, so a later receive tries again.
   if (is_dir(sdir($rel)."/$snap") && run(['btrfs', 'subvolume', 'delete', sdir($rel)."/$snap"])[0] != 0) return;
-  @unlink(sdir($rel)."/.$snap.receiving");
+  @unlink(mark($rel, $snap));
 }
 
-switch ($verb) {
-case 'info':
-  // The pools offered that are mounted now: pool => [fs, free bytes].
+// ---- Requests ----
+
+// info: the pools offered that are mounted now.
+function serve_info() {
+  global $acc, $pools, $peer;
   $offer = [];
   foreach ($acc['pools'] as $id) if (isset($pools[$id])) $offer[$id] = ['fs' => $pools[$id]['fs'], 'free' => @disk_free_space("/mnt/$id")];
   answer(['protocol' => REMOTE_PROTOCOL, 'you' => $peer, 'host' => gethostname(), 'pools' => (object)$offer]);
-case 'inventory':
-  // What this server sent here, pool by pool: the copies tagged with its name.
-  $all = [];
-  foreach ($acc['pools'] as $id) {
-    if (!isset($pools[$id])) continue;
-    use_pool($id);
-    $out = [];
-    foreach (received() as $rel => $snaps) {
-      $f = from((string)$rel);
-      if (strpos($f, "$peer:") === 0) $out[$rel] = ['from' => substr($f, strlen($peer) + 1), 'snaps' => $snaps];
-    }
-    ksort($out, SORT_NATURAL | SORT_FLAG_CASE);
-    if ($out) $all[$id] = ['fs' => $fs, 'copies' => $out];
-  }
-  answer(['pools' => (object)$all]);
 }
-// Everything else names the pool first.
-use_pool((string)array_shift($args));
-switch ($verb) {
-case 'list':
-  $rel = rel_arg($args[0] ?? '');
-  answer(['fs' => $fs, 'snaps' => mine($rel)]);
-case 'recv':
-  // Received as it comes in, while its sha256 is worked out. It counts
-  // only after a commit with the same size and sha256 from the sender: a
-  // cut connection can look like a normal end of input here.
-  $rel = rel_arg($args[0] ?? ''); $snap = snap_arg($args[1] ?? '');
-  if (($args[2] ?? '') !== $fs) bail("$pool here is $fs; a ".($args[2] ?? '?').' copy cannot go there');
-  $parent = ($args[3] ?? '-') === '-' ? '' : snap_arg($args[3]);
-  $from = "$peer:".rel_arg($args[4] ?? '');
+// inventory: what the sender has here, pool by pool. missing: pools offered
+// but not mounted now, so their copies are unknown.
+function serve_inventory() {
+  global $acc, $pools, $peer, $fs;
+  $all = $missing = [];
+  foreach ($acc['pools'] as $id) {
+    if (!isset($pools[$id])) { $missing[] = $id; continue; }
+    use_pool($id);
+    $copies = [];
+    foreach (received() as $rel => $snaps) {
+      $from = from((string)$rel);
+      if (strpos($from, "$peer:") !== 0) continue;
+      $copies[$rel] = ['from' => substr($from, strlen($peer) + 1), 'snaps' => snap_names($snaps), 'ids' => (object)$snaps];
+    }
+    ksort($copies, SORT_NATURAL | SORT_FLAG_CASE);
+    if ($copies) $all[$id] = ['fs' => $fs, 'copies' => $copies];
+  }
+  answer(['protocol' => REMOTE_PROTOCOL, 'pools' => (object)$all, 'missing' => $missing]);
+}
+function serve_list($rel) {
+  global $fs;
+  $have = mine($rel);
+  answer(['fs' => $fs, 'snaps' => snap_names($have), 'ids' => (object)$have]);
+}
+
+// recv: $args are <fs> <parent|-> <from> [aside]. Received as it comes in,
+// while its sha256 is worked out. It counts only after a commit with the same
+// size and sha256 from the sender: a cut connection can look like a normal
+// end of input here.
+function serve_recv($rel, $snap, $args) {
+  global $fs, $pool, $peer;
+  [$kind, $parent, $from, $aside] = $args + ['', '-', '', ''];
+  if ($kind !== $fs) bail("$pool here is $fs; a ".($kind ?: '?').' copy cannot go there');
+  $parent = $parent === '-' ? '' : snap_arg($parent);
+  $from = "$peer:".rel_arg($from);
+  $aside = $fs == 'zfs' && $parent === '' && $aside === 'aside';
   // Only into a rel that holds this very source's copies, or nothing yet:
   // never next to a share of this server's own, which would make these
   // copies its snapshots, nor among another source's copies.
@@ -192,111 +267,170 @@ case 'recv':
   // sender never builds on one, and runs one replication of a rel at a
   // time (scripts/replicate-remote), so it goes.
   foreach (uncommitted($rel) as $s) drop($rel, $s);
+  if ($fs == 'zfs') drop_stage($rel);
   $have = received($rel)[$rel] ?? [];
-  if (in_array($snap, $have, true)) bail("$rel@$snap is already here");
-  if ($parent !== '' && !in_array($parent, $have, true)) bail("$rel@$parent is not here, so changes since it cannot be received");
-  if ($fs == 'zfs') {
-    $ds = ds($rel);
-    [$exists] = run(['zfs', 'list', '-H', $ds]);
-    if ($exists == 0 && $parent === '') bail("$ds already exists here; it can only take changes since a snapshot it has");
-    if ($exists != 0) {
-      if ($parent !== '') bail("$ds is not here");
-      // Its parents, <pool>/<server> and on, made unmounted (canmount=off):
-      // a folder at the top of the pool would show up as a share.
-      $up = $z;
-      foreach (explode('/', substr(dirname($ds), strlen($z) + 1)) as $c) {
-        $up .= "/$c";
-        if (run(['zfs', 'list', '-H', $up])[0] != 0) sh(['zfs', 'create', '-o', 'canmount=off', $up]);
-      }
-      $recv = ['zfs', 'recv', '-u', '-o', 'canmount=noauto', '-o', 'readonly=on', "$ds@$snap"];
-    } else $recv = ['zfs', 'recv', '-u', "$ds@$snap"];
-  } else {
-    $dir = sdir($rel);
-    if (!is_dir("$top/.snapshots")) sh(['btrfs', 'subvolume', 'create', "$top/.snapshots"]);
-    if (!is_dir($dir) && !@mkdir($dir, 0755, true)) bail("cannot create $dir");
-    // Earlier tries that were cut off, finished or not (clean-incomplete
-    // also takes received copies that were never committed).
-    run([__DIR__.'/clean-incomplete', $top]);
-    if (file_exists("$dir/$snap")) bail("$dir/$snap already exists");
-    // Held shared, as scripts/replicate does, so clean-incomplete leaves
-    // this receive alone.
-    $lock = fopen('/var/run/snapshot-browser-recv.lock', 'c');
-    flock($lock, LOCK_SH);
-    file_put_contents("$dir/.$snap.receiving", '');
-    $recv = ['btrfs', 'receive', '-q', $dir];
+  if (isset($have[$snap]) && !$aside) bail("$rel@$snap is already here");
+  if ($parent !== '' && !isset($have[$parent])) bail("$rel@$parent is not here, so changes since it cannot be received");
+  $recv = $fs == 'zfs' ? zfs_recv($rel, $snap, $parent, $aside) : btrfs_recv($rel, $snap);
+  [$size, $sum] = take_in($recv, $rel, $snap);
+  mark_pending($rel, $snap, "$size $sum", $from);
+  answer(['size' => $size, 'sha256' => $sum]);
+}
+// zfs_recv and btrfs_recv make ready for a receive and return its command.
+function zfs_recv($rel, $snap, $parent, $aside) {
+  global $z, $staged;
+  $ds = ds($rel);
+  $new = ['zfs', 'recv', '-u', '-o', 'canmount=noauto', '-o', 'readonly=on'];
+  if (is_dataset($ds)) {
+    if ($parent !== '') {
+      // Dropping an uncommitted copy takes its snapshot but not its changes,
+      // and zfs only receives on top of an unchanged snapshot. While it is
+      // read-only nobody else changed it.
+      if (zprop($ds, 'readonly')[0] === 'on') run(['zfs', 'rollback', "$ds@$parent"]);
+      return ['zfs', 'recv', '-u', "$ds@$snap"];
+    }
+    if (!$aside) bail("$ds already exists here; it can only take changes since a snapshot it has");
+    $staged = true;
+    return array_merge($new, [stage($rel)."@$snap"]);
   }
+  if ($parent !== '') bail("$ds is not here");
+  // Its parents, <pool>/<server> and on, made unmounted (canmount=off): a
+  // folder at the top of the pool would show up as a share.
+  $up = $z;
+  foreach (explode('/', rel_of($z, dirname($ds))) as $part) {
+    $up .= "/$part";
+    if (!is_dataset($up)) must(['zfs', 'create', '-o', 'canmount=off', $up]);
+  }
+  return array_merge($new, ["$ds@$snap"]);
+}
+function btrfs_recv($rel, $snap) {
+  global $top, $lock;
+  $dir = sdir($rel);
+  if (!is_dir("$top/.snapshots")) must(['btrfs', 'subvolume', 'create', "$top/.snapshots"]);
+  if (!is_dir($dir) && !@mkdir($dir, 0755, true)) bail("cannot create $dir");
+  // Earlier tries that were cut off, finished or not (clean-incomplete
+  // also takes received copies that were never committed).
+  run([__DIR__.'/clean-incomplete', $top]);
+  if (file_exists("$dir/$snap")) bail("$dir/$snap already exists");
+  // Held shared until this ends, as scripts/replicate does, so
+  // clean-incomplete leaves this receive alone.
+  $lock = fopen('/var/run/snapshot-browser-recv.lock', 'c');
+  flock($lock, LOCK_SH);
+  file_put_contents(mark($rel, $snap), '');
+  return ['btrfs', 'receive', '-q', $dir];
+}
+// take_in feeds the stream on stdin to $recv; returns its size and sha256.
+function take_in($recv, $rel, $snap) {
   $p = proc_open($recv, [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => STDERR], $pipes);
-  if (!is_resource($p)) bail('cannot run '.$recv[0]);
-  // The sender gone (sshd hangs up) or the array stopping (stop-runs):
-  // stop the receive and take back what it made.
-  if (function_exists('pcntl_async_signals')) {
-    pcntl_async_signals(true);
-    foreach ([SIGTERM, SIGINT, SIGHUP, SIGPIPE] as $sig) pcntl_signal($sig, function() use ($p, $pipes, $rel, $snap) {
-      @fclose($pipes[0]); proc_terminate($p); proc_close($p);
-      drop($rel, $snap);
-      exit(1);
-    });
-  }
+  if (!is_resource($p)) bail("cannot run $recv[0]");
+  // The sender gone (sshd hangs up) or the array stopping (stop-runs): stop
+  // the receive and take back what it made.
+  on_hangup(function() use ($p, $pipes, $rel, $snap) {
+    @fclose($pipes[0]);
+    proc_terminate($p);
+    proc_close($p);
+    drop($rel, $snap);
+    if (file_exists(STOPPING)) bail('its array is stopping');
+    exit(1);
+  });
   $in = fopen('php://stdin', 'rb');
-  $h = hash_init('sha256'); $n = 0; $ok = true;
-  while (!feof($in) && ($c = fread($in, 1 << 20)) !== false && $c !== '') {
-    hash_update($h, $c); $n += strlen($c);
-    for ($o = 0; $o < strlen($c); $o += $w) if (!($w = @fwrite($pipes[0], substr($c, $o)))) { $ok = false; break 2; }
+  $hash = hash_init('sha256');
+  $size = 0;
+  $ok = true;
+  while ($ok && !feof($in) && ($part = fread($in, 1 << 20)) !== false && $part !== '') {
+    hash_update($hash, $part);
+    $size += strlen($part);
+    $ok = write_all($pipes[0], $part);
   }
   fclose($pipes[0]);
   $rc = proc_close($p);
-  // From here a hang-up must not take the copy away: its mark keeps it
-  // out of use until the commit, and the next receive drops it.
-  if (function_exists('pcntl_signal')) foreach ([SIGTERM, SIGINT, SIGHUP, SIGPIPE] as $sig) pcntl_signal($sig, SIG_IGN);
-  if ($rc != 0 || !$ok || $n == 0) { drop($rel, $snap); bail("receiving $rel@$snap failed"); }
-  $sum = hash_final($h);
+  // From here a hang-up must not take the copy away: its mark keeps it out
+  // of use until the commit, and the next receive drops it.
+  on_hangup(SIG_IGN);
+  if ($rc != 0 || !$ok || $size == 0) { drop($rel, $snap); bail("receiving $rel@$snap failed"); }
+  return [$size, hash_final($hash)];
+}
+function on_hangup($do) {
+  if (!function_exists('pcntl_async_signals')) return;
+  pcntl_async_signals(true);
+  foreach ([SIGTERM, SIGINT, SIGHUP, SIGPIPE] as $sig) pcntl_signal($sig, $do);
+}
+function write_all($to, $data) {
+  for ($done = 0; $done < strlen($data); $done += $n) if (!($n = @fwrite($to, substr($data, $done)))) return false;
+  return true;
+}
+// mark_pending keeps a copy out of use until it is committed with $sum, its
+// "<size> <sha256>", and tags it with where it came from.
+function mark_pending($rel, $snap, $sum, $from) {
+  global $fs, $staged, $top;
   if ($fs == 'btrfs') {
-    file_put_contents(sdir($rel)."/.$snap.receiving", "$n $sum");
+    file_put_contents(mark($rel, $snap), $sum);
     file_put_contents(sdir($rel).'/.snapshot-browser-from', "$from\n");
-  } else {
-    run(['zfs', 'set', "snapshot-browser:pending=$n $sum", ds($rel)."@$snap"]);
-    run(['zfs', 'set', "snapshot-browser:from=$from", ds($rel)]);
+    // On disk before the sender hears it arrived (keep_copy in common).
+    must(['btrfs', 'filesystem', 'sync', $top]);
+    return;
   }
-  answer(['size' => $n, 'sha256' => $sum]);
-case 'commit':
-  $rel = rel_arg($args[0] ?? ''); $snap = snap_arg($args[1] ?? '');
-  $want = ($args[2] ?? '').' '.strtolower($args[3] ?? '');
+  run(['zfs', 'set', "snapshot-browser:pending=$sum", ($staged ? stage($rel) : ds($rel))."@$snap"]);
+  // One that takes the old copy's place is tagged by swap.
+  if (!$staged) run(['zfs', 'set', "snapshot-browser:from=$from", ds($rel)]);
+}
+
+// commit: $args are <size> <sha256>. Keeps the copy if that is what arrived.
+function serve_commit($rel, $snap, $args) {
+  global $fs, $staged, $top;
+  $sum = ($args[0] ?? '').' '.strtolower($args[1] ?? '');
   if ($fs == 'zfs') {
-    $got = zprop(ds($rel)."@$snap", 'snapshot-browser:pending')[0];
-    if ($got === $want) { sh(['zfs', 'inherit', 'snapshot-browser:pending', ds($rel)."@$snap"]); answer(['ok' => true]); }
-    $waiting = $got !== '' && $got !== '-';
-  } else {
-    $got = @file_get_contents(sdir($rel)."/.$snap.receiving");
-    if ($got === $want) { unlink(sdir($rel)."/.$snap.receiving"); answer(['ok' => true]); }
-    $waiting = $got !== false;
-  }
+    $got = pending(stage($rel)."@$snap");
+    $staged = $got !== '';
+    if (!$staged) $got = pending(ds($rel)."@$snap");
+  } else $got = trim((string)@file_get_contents(mark($rel, $snap)));
   // A copy already committed is not waiting: a repeated commit leaves it be.
-  if (!$waiting) bail("$rel@$snap is not waiting for a commit");
-  drop($rel, $snap);
-  bail('the copy did not arrive whole');
-case 'get':
-  // Only copies this server sent here.
-  $rel = rel_arg($args[0] ?? ''); $snap = snap_arg($args[1] ?? '');
-  $parent = isset($args[2]) ? snap_arg($args[2]) : '';
-  if (strpos(from($rel), "$peer:") !== 0) bail("$rel here did not come from you");
-  $have = mine($rel);
-  foreach ([$snap, $parent] as $s) if ($s !== '' && !in_array($s, $have, true)) bail("no copy $rel@$s here");
-  // zfs: raw, so an encrypted copy goes back still encrypted.
-  $send = $fs == 'zfs'
-    ? array_merge(['zfs', 'send', '-w'], $parent !== '' ? ['-i', "@$parent"] : [], [ds($rel)."@$snap"])
-    : array_merge(['btrfs', 'send', '-q'], $parent !== '' ? ['-p', sdir($rel)."/$parent"] : [], [sdir($rel)."/$snap"]);
-  $p = proc_open($send, [0 => ['file', '/dev/null', 'r'], 1 => STDOUT, 2 => STDERR], $pipes);
-  exit(is_resource($p) && proc_close($p) == 0 ? 0 : 1);
-case 'delete':
-  // Pruning by the sender's schedule: only copies it sent here, and never
-  // the newest one, which the next send builds on.
-  $rel = rel_arg($args[0] ?? ''); $snap = snap_arg($args[1] ?? '');
-  if (strpos(from($rel), "$peer:") !== 0) bail("$rel here did not come from you");
-  $have = mine($rel);
-  if (!in_array($snap, $have, true)) answer(['ok' => true, 'gone' => true]);
-  if ($snap === end($have)) bail("$rel@$snap is the newest copy here; it stays as the base for the next send");
-  if ($fs == 'zfs') sh(['zfs', 'destroy', ds($rel)."@$snap"]);
-  else sh(['btrfs', 'subvolume', 'delete', sdir($rel)."/$snap"]);
+  if ($got === '') bail("$rel@$snap is not waiting for a commit");
+  if ($got !== $sum) { drop($rel, $snap); bail('the copy did not arrive whole'); }
+  if ($staged) answer(['ok' => true, 'aside' => swap($rel, $snap)]);
+  if ($fs == 'zfs') must(['zfs', 'inherit', 'snapshot-browser:pending', ds($rel)."@$snap"]);
+  else {
+    unlink(mark($rel, $snap));
+    must(['btrfs', 'filesystem', 'sync', $top]);
+  }
   answer(['ok' => true]);
 }
-bail('unknown request');
+// pending: what a zfs copy waits to be committed with, '' when it doesn't.
+function pending($snap) {
+  $sum = zprop($snap, 'snapshot-browser:pending')[0];
+  return $sum === '-' ? '' : $sum;
+}
+
+// get: sends a copy back, as the changes since $parent when there is one.
+function serve_get($rel, $snap, $parent) {
+  global $fs;
+  $have = sent_here($rel);
+  foreach ([$snap, $parent] as $s) if ($s !== '' && !isset($have[$s])) bail("no copy $rel@$s here");
+  // zfs: raw, so an encrypted copy goes back still encrypted.
+  if ($fs == 'zfs') $send = ['zfs', 'send', '-w', ...($parent !== '' ? ['-i', "@$parent"] : []), ds($rel)."@$snap"];
+  else $send = ['btrfs', 'send', '-q', ...($parent !== '' ? ['-p', sdir($rel)."/$parent"] : []), sdir($rel)."/$snap"];
+  $p = proc_open($send, [0 => ['file', '/dev/null', 'r'], 1 => STDOUT, 2 => STDERR], $pipes);
+  if (!is_resource($p)) bail("cannot run $send[0]");
+  // The send must not outlive this: it would keep the pool busy. Polled, as
+  // proc_close would hold a signal up until the send ends.
+  on_hangup(function() use ($p) { proc_terminate($p); exit(1); });
+  while (($status = proc_get_status($p))['running']) usleep(100000);
+  exit($status['exitcode'] == 0 ? 0 : 1);
+}
+// delete: pruning by the sender's schedule. Never the newest copy, which the
+// next send builds on.
+function serve_delete($rel, $snap) {
+  global $fs;
+  $have = sent_here($rel);
+  if (!isset($have[$snap])) answer(['ok' => true, 'gone' => true]);
+  if ($snap === (string)array_key_last($have)) bail("$rel@$snap is the newest copy here; it stays as the base for the next send");
+  if ($fs == 'zfs') must(['zfs', 'destroy', ds($rel)."@$snap"]);
+  else must(['btrfs', 'subvolume', 'delete', sdir($rel)."/$snap"]);
+  answer(['ok' => true]);
+}
+// sent_here is mine, for requests that make no sense for anything else.
+function sent_here($rel) {
+  global $peer;
+  if (strpos(from($rel), "$peer:") !== 0) bail("$rel here did not come from you");
+  return mine($rel);
+}

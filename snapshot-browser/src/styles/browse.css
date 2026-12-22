@@ -1,0 +1,89 @@
+/* Additions to Unraid's file browser (BrowseMarks.page). */
+
+/* Rows from history: gray italic. A deleted one has Restore before its name,
+   at full strength. */
+tr.sb-hist td {
+  opacity: 0.5;
+  font-style: italic;
+  white-space: nowrap;
+}
+tr.sb-hist td.sb-hact,
+tr.sb-gone td.sb-hname {
+  opacity: 1;
+  font-style: normal;
+}
+tr.sb-gone td.sb-hname span {
+  opacity: 0.5;
+  font-style: italic;
+}
+tr.sb-hist a,
+a.sb-recv-restore {
+  cursor: pointer;
+}
+tr.sb-hist td.sb-under {
+  padding-left: 28px;
+}
+a.sb-hist-restore,
+a.sb-recv-restore {
+  margin-right: 8px;
+}
+
+/* Received copies with nothing writable at their place. */
+tr.sb-ghost td {
+  font-style: italic;
+}
+tr.sb-recv i.fa-database,
+tr.sb-recv span {
+  opacity: 0.6;
+}
+
+/* Popups with a table: as wide as the widest row, never wider than the
+   screen. */
+.sweet-alert.sb-wide {
+  width: max-content !important;
+  min-width: min(600px, 95vw);
+}
+.sb-scroll {
+  max-height: 55vh;
+  overflow: auto;
+  margin-top: 10px;
+}
+.sb-vtable {
+  width: 100%;
+  font-size: 1.2rem;
+  text-align: left;
+  border-collapse: collapse;
+}
+.sb-vtable td {
+  padding: 6px 8px;
+  white-space: nowrap;
+}
+.sb-vtable thead td {
+  font-weight: bold;
+  text-transform: uppercase;
+  font-size: 1.1rem;
+  opacity: 0.8;
+}
+.sb-vtable tbody tr:nth-child(odd) {
+  background: rgba(128, 128, 128, 0.08);
+}
+.sb-vtable td.sb-acts a {
+  margin: 0 7px;
+  font-size: 1.4rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+/* Each label sits beside its picker, which fills the rest of the line. */
+.sweet-alert .sb-vfilt div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+.sweet-alert .sb-vfilt select {
+  display: inline-block !important;
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+}

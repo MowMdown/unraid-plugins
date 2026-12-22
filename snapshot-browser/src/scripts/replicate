@@ -1,204 +1,96 @@
 #!/bin/bash
-# replicate <zfs|btrfs> <source pool> <relative name> <target pool> [<suffix>]
+# replicate <zfs|btrfs> <source pool> <relative name> <target pool> [<suffix> [<snapshot>]]
 # Sends the source's autosnap_ snapshots that came after the newest one
 # both sides share, oldest first, each as the changes since the one before.
-# On the target each keeps its name, as btrfs and zfs receive it. With
-# no autosnap newer than the shared one, it first takes
+# On the target each keeps its name, as btrfs and zfs receive it. With no
+# autosnap newer than the shared one, it first takes
 # autosnap_<now>_<suffix> (default d). Other snapshots (manual ones) are
-# never sent: the next autosnap's changes cover them.
+# not sent, except <snapshot>, when one is picked.
 #   zfs:   pool/rel@autosnap_X  ->  target/rel@autosnap_X (unmounted,
 #          read-only, tagged snapshot-browser:from=pool/rel)
 #   btrfs: pool/.snapshots/rel/autosnap_X  ->  target/.snapshots/rel/autosnap_X
 set -uo pipefail
-fs=$1 spool=$2 rel=$3 tpool=$4 sfx=${5:-d}
+fs=$1 spool=$2 rel=$3 tpool=$4 sfx=${5:-d} want=${6:-}
 [[ $sfx =~ ^[a-z]+$ ]] || { echo "FAILED: bad suffix $sfx"; exit 1; }
-# Output goes to the Unraid task window (actions.php streams it).
+doing="replicate $spool/$rel to $tpool"
+# shellcheck source-path=SCRIPTDIR source=common
+. "$(dirname "$0")/common"
 
-ts=$(date +%Y%m%d-%H%M%S)  # as lib.php stamp()
-say() { echo "$*"; }
-fail() {
-    say "FAILED: $*"
-    logger -t snapshot-browser "replicate $spool/$rel to $tpool failed: $*"
-    exit 1
-}
-
-# shellcheck source-path=SCRIPTDIR source=space
-. "$(dirname "$0")/space"
-
-STOPPING=/var/run/snapshot-browser.stopping
-[ -e "$STOPPING" ] && fail "the array is stopping"
-
-# Stopped part way (array stopping, plugin removed, task closed): take
-# back the half-received copy so it is never used as a base, and the
-# autosnap taken for this run if it never made it across. The send runs in the
-# background so a signal is handled at once, not when it ends.
-partial="" made=""
-abort() {
-    trap - TERM INT HUP
-    say "Stopping: cleaning up"
-    killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; kill -TERM "$c" 2>/dev/null; done; }
-    killtree $$
-    wait 2>/dev/null
-    if [ -n "$partial" ]; then
-        if [ "$fs" = zfs ]; then
-            zfs list -H "$partial" >/dev/null 2>&1 && zfs destroy "$partial"
-        else
-            [ -e "$partial" ] && btrfs subvolume delete "$partial" >/dev/null
-            rm -f "${partial%/*}/.${partial##*/}.receiving"
-        fi
-    fi
-    if [ -n "$made" ]; then
-        if [ "$fs" = zfs ]; then zfs destroy "$made"; else btrfs subvolume delete "$made" >/dev/null; fi
-    fi
-    fail "stopped before it finished; nothing was left half done"
-}
-trap abort TERM INT HUP
-# send_recv <send args> -- <recv args>: runs the pipe and waits for it.
+# send_recv <send command> -- <receive command>
 send_recv() {
-    local send=() recv=()
+    local send=()
     while [ "$1" != -- ]; do send+=("$1"); shift; done
     shift
-    recv=("$@")
-    "${send[@]}" | "${recv[@]}" &
-    wait $!
+    "${send[@]}" | "$@"
+}
+send_zfs() {
+    if [ -n "$prev" ]; then
+        zfs list -H "$dst@$1" >/dev/null 2>&1 && fail "$dst@$1 already exists"
+        partial="$dst@$1"
+        in_background send_recv zfs send -i "@$prev" "$src@$1" -- zfs recv -u "$dst@$1"
+    else
+        partial=$dst
+        in_background send_recv zfs send "$src@$1" -- zfs recv -u -o canmount=noauto -o readonly=on "$dst@$1"
+    fi
+}
+send_btrfs() {
+    [ -e "$tdir/$1" ] && fail "$tdir/$1 already exists"
+    : >"$(mark "$tdir/$1")" || fail "cannot mark $tdir/$1 as receiving"
+    partial="$tdir/$1"
+    if [ -n "$prev" ]; then
+        in_background send_recv btrfs send -p "$sdir/$prev" "$sdir/$1" -- btrfs receive "$tdir"
+    else
+        in_background send_recv btrfs send "$sdir/$1" -- btrfs receive "$tdir"
+    fi || return
+    keep_copy "$tdir/$1"
 }
 
 say "Replicating $spool/$rel to $tpool ($fs)"
-after=()  # source autosnaps to send, oldest first
-
+theirs=()  # the target's snapshots
 if [ "$fs" = zfs ]; then
     src="$spool/$rel" dst="$tpool/$rel"
-    declare -A have=()
+    mapfile -t here < <(snaps_here zfs "$src")
     exists=false
     if zfs list -H -o name "$dst" >/dev/null 2>&1; then
         exists=true
-        while read -r g; do have[$g]=1; done < <(zfs list -H -p -o guid -t snapshot -d 1 "$dst")
+        mapfile -t theirs < <(snaps_here zfs "$dst")
     fi
-    # The newest snapshot both sides have (any name) is the base; the
-    # autosnaps after it are what to send.
-    base=""
-    while read -r n g; do
-        if [ -n "${have[$g]:-}" ]; then base=$n after=(); continue; fi
-        case ${n#*@} in autosnap_*) after+=("${n#*@}") ;; esac
-    done < <(zfs list -H -p -o name,guid -t snapshot -d 1 -s createtxg "$src")
-    $exists && [ -z "$base" ] && fail "$dst exists but shares no snapshot with $src"
-    if [ ${#after[@]} -eq 0 ]; then
-        n="autosnap_${ts}_$sfx"
-        zfs snapshot "$src@$n" || fail "snapshot $src@$n"
-        say "Took $n"
-        made="$src@$n" after=("$n")
-    fi
-    if ! $exists; then
-        parent=${dst%/*}
-        if [ "$parent" != "$tpool" ] && ! zfs list -H "$parent" >/dev/null 2>&1; then
-            zfs create -p "$parent" || fail "create $parent"
-        fi
-    fi
-    prev=$base
-    for n in "${after[@]}"; do
-        if [ -z "$prev" ]; then
-            need_space "$(zfs_size "$src@$n")" "$(zfs get -Hp -o value available "$tpool")" "$tpool"
-            say "Full send of $n"
-            partial=$dst
-            send_recv zfs send "$src@$n" -- zfs recv -u -o canmount=noauto -o readonly=on "$dst@$n" || fail "send/recv of $n"
-        else
-            say "Sending $n (changes since ${prev#*@})"
-            partial="$dst@$n"
-            send_recv zfs send -i "$prev" "$src@$n" -- zfs recv -u "$dst@$n" || fail "send/recv of $n"
-        fi
-        partial=""
-        [ "$made" = "$src@$n" ] && made=""
-        prev="$src@$n"
-    done
-    # Tag the copy with where it came from, for the Datasets tab.
-    zfs set snapshot-browser:from="$src" "$dst" || say "Could not tag $dst with its source"
+    free=$(zfs get -Hp -o value available "$tpool")
 else
-    for p in "$spool" "$tpool"; do
-        [ -e "/mnt/$p/.snapshots" ] || btrfs subvolume create "/mnt/$p/.snapshots" || fail "create /mnt/$p/.snapshots"
-    done
     src="/mnt/$spool/$rel" sdir="/mnt/$spool/.snapshots/$rel" tdir="/mnt/$tpool/.snapshots/$rel"
-    # Each new folder under .snapshots takes the owner and mode of the
-    # matching folder of the source subvolume's path.
-    mkmirror() {
-        local d=$1 ref="/mnt/$spool" part
-        local IFS=/
-        for part in $rel; do
-            d="$d/$part" ref="$ref/$part"
-            [ -d "$d" ] && continue
-            mkdir "$d" || fail "mkdir $d"
-            chown --reference="$ref" "$d" && chmod --reference="$ref" "$d"
-        done
-    }
-    mkmirror "/mnt/$spool/.snapshots"
-    mkmirror "/mnt/$tpool/.snapshots"
-    # Take away copies a crash or kill left unfinished, then hold the
-    # receive lock shared so no cleanup runs while this one receives.
-    "$(dirname "$0")/clean-incomplete" "/mnt/$tpool"
-    exec 9>/var/run/snapshot-browser-recv.lock
-    flock -s 9
-    # Read-only snapshots under .snapshots/<rel>, in creation (ID) order:
-    # "<received_uuid> <uuid> <name>". A copy is complete once read-only
-    # with a received_uuid (btrfs sets both at the very end).
-    re='received_uuid ([^ ]+) +uuid ([^ ]+) .*path (<FS_TREE>/)?(.*)$'
-    snaps() {
-        local l n
-        while IFS= read -r l; do
-            [[ $l =~ $re ]] || continue
-            n=${BASH_REMATCH[4]#.snapshots/$rel/}
-            if [ "$n" = "${BASH_REMATCH[4]}" ] || [[ $n == */* ]]; then continue; fi
-            echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} $n"
-        done < <(btrfs subvolume list -u -R -r "$1")
-    }
-    # What the target holds copies of.
-    declare -A got=()
-    while read -r ru u _; do
-        [ "$ru" != - ] && got[$ru]=1
-        got[$u]=1
-    done < <(snaps "/mnt/$tpool")
-    # The newest source snapshot the target has a copy of (sent from
-    # here, or received here from there) is the base.
-    base=""
-    while read -r ru u n; do
-        if [ -n "${got[$u]:-}" ] || { [ "$ru" != - ] && [ -n "${got[$ru]:-}" ]; }; then base=$n after=(); continue; fi
-        case $n in autosnap_*) after+=("$n") ;; esac
-    done < <(snaps "/mnt/$spool")
-    if [ ${#after[@]} -eq 0 ]; then
-        n="autosnap_${ts}_$sfx"
-        btrfs subvolume snapshot -r "$src" "$sdir/$n" >/dev/null || fail "snapshot $sdir/$n"
-        say "Took $n"
-        made="$sdir/$n" after=("$n")
-        btrfs filesystem sync "/mnt/$spool"
-    fi
-    prev=$base
-    for n in "${after[@]}"; do
-        [ -e "$tdir/$n" ] && fail "$tdir/$n already exists"
-        if [ -z "$prev" ]; then
-            quota_on "/mnt/$spool"
-            need_space "$(btrfs_size "/mnt/$spool" "$sdir/$n")" "$(df -B1 --output=avail "/mnt/$tpool" | tail -1 | tr -d ' ')" "$tpool"
-        fi
-        # Marked while it is received (scripts/clean-incomplete takes away
-        # a marked copy that never finished, and nothing else).
-        : > "$tdir/.$n.receiving" || fail "cannot mark $tdir/$n as receiving"
-        partial="$tdir/$n"
-        sent=true
-        if [ -n "$prev" ]; then
-            say "Sending $n (changes since $prev)"
-            send_recv btrfs send -p "$sdir/$prev" "$sdir/$n" -- btrfs receive "$tdir" || sent=false
-        else
-            say "Full send of $n"
-            send_recv btrfs send "$sdir/$n" -- btrfs receive "$tdir" || sent=false
-        fi
-        if ! $sent; then
-            [ -e "$tdir/$n" ] && btrfs subvolume delete "$tdir/$n" >/dev/null
-            rm -f "$tdir/.$n.receiving"
-            partial=""
-            fail "send/receive of $n"
-        fi
-        rm -f "$tdir/.$n.receiving"
-        partial=""
-        [ "$made" = "$sdir/$n" ] && made=""
-        prev=$n
-    done
+    mkmirror "$spool" "$rel" || fail "create $sdir"
+    mkmirror "$tpool" "$rel" "$spool" || fail "create $tdir"
+    start_receiving "/mnt/$tpool"
+    mapfile -t here < <(snaps_here btrfs "/mnt/$spool" "$rel")
+    mapfile -t theirs < <(snaps_here btrfs "/mnt/$tpool" "$rel")
+    free=$(df -B1 --output=avail "/mnt/$tpool" | tail -1 | tr -d ' ')
+fi
+declare -A have=() rank=()
+for line in "${theirs[@]}"; do
+    read -r name ids <<<"$line"
+    n=${#rank[@]}
+    for id in $ids; do have[$id]=$name rank[$id]=$n; done
+done
+find_base
+[ "$fs" = zfs ] && $exists && [ -z "$base" ] && fail "$dst exists but shares no snapshot with $src"
+pick_snaps "$tpool"
+[ ${#after[@]} -gt 0 ] || take_autosnap "$sfx"
+if [ "$fs" = zfs ] && ! $exists && [[ $rel == */* ]]; then
+    zfs create -p "${dst%/*}" || fail "create ${dst%/*}"
 fi
 
+prev=$base
+for n in "${after[@]}"; do
+    if [ -n "$prev" ]; then
+        say "Sending $n (changes since $prev)"
+    else
+        need_space "$free" "$tpool" "$n"
+        say "Full send of $n"
+    fi
+    "send_$fs" "$n" || { drop_partial; fail "send/receive of $n"; }
+    partial="" prev=$n
+    [ "${made##*[@/]}" = "$n" ] && made=""
+done
+# Tag the copy with where it came from, for the Datasets tab.
+if [ "$fs" = zfs ]; then zfs set snapshot-browser:from="$src" "$dst" || say "Could not tag $dst with its source"; fi
 say "Done: $spool/$rel to $tpool (${#after[@]} sent)"
