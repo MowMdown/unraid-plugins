@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.21c">
-<!ENTITY md5       "1db0b8b59dddd90e5e5d5d57078df45e">
+<!ENTITY version   "2026.12.22">
+<!ENTITY md5       "93df3ed0234900760573926382278b3d">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,39 @@
 
 <CHANGES>
 ###&version;
+- Fixed: the icons in the Actions column line up. Each action has a place of its own on every row, evenly spaced, left empty where it doesn't apply, and the column has room for all of them, those of Destructive mode included
+- Fixed: what was received from a paired server didn't show in the file browser. It is there now as &lt;server&gt;/&lt;name&gt;, with the restore arrow, and says which server and pool it came from
+- Changed: a subvolume or dataset to restore is only listed on the pools that have snapshots of it. Copies on another pool alone no longer make it show up here
+- Fixed: a received subvolume inside another one could not be restored once the outer one had been
+- Added: Download on the Diff page saves a file from either snapshot to your computer
+- Added: Replace on the Diff page has the "Take a snapshot first" box too, ticked by default
+- Changed: the download arrow only ever means a download. Restore is the looping arrow everywhere
+- Removed: the Diff icon on snapshot rows. The Diff page does it, and now lists snapshots taken since it was opened
+- Fixed: stopping the array during a replication could hang until the whole send was done. Everything the plugin has running is now stopped right away, converts and restores included, and killed after 20 seconds at most
+- Fixed: zfs replication to a paired server failed with "destination has been modified" ever after when the connection dropped just as a snapshot arrived. The next replication now puts that right by itself
+- Fixed: a subvolume with others inside couldn't be replicated to a paired server once one of those had been
+- Fixed: the Restore popup showed a folder as unchanged, with no Replace, when only something deeper inside it had changed
+- Fixed: rollback popups name the copy that is kept as it is really called (.&lt;name&gt;.prev at the top of a pool)
+- A connection lost during a replication says so in the log
+- Fixed: when a server lost power up to about half a minute after a btrfs copy arrived, the copy could come back with empty files and still count as complete, so later replications built on it. A copy now counts only once its files are on disk. This applies to replication between pools, to a paired server and to restores
+- A copy that was still arriving when the power went is deleted when the array starts, and sent again by the next replication
+- If a server that receives btrfs copies lost power like that while running an earlier version, delete those copies there and replicate again
+- Internal: pages are markup only, with their JavaScript in javascript/ and styles in styles/. The include files and scripts are split by subject and the parts they shared are in one place. The README has a table of what is where
+- Added: Replace current has a "Take a snapshot first" box, ticked by default, so what is replaced can be brought back. When the snapshot fails, nothing is replaced
+- Restoring something deleted no longer says it replaces what is there now
+- A paired server that is off no longer holds up pruning here. zfs holds the last autosnap sent to it (tag snapshot-browser:&lt;server&gt;/&lt;pool&gt;) until the next one is sent, so it can carry on from there however long it was off. The lock by the snapshot's name releases it
+- When no shared snapshot is left, the next replication sends a full copy by itself. On zfs the old copy on the server is renamed beside it, never deleted
+- Added: Replicate on a snapshot's row sends that one, manual ones included. Schedules never prune it on the target
+- Changed: a snapshot schedule that is turned off never makes replication delete anything. Without any schedule the source still keeps only the newest autosnap sent, and removing the schedule of something that is replicated now warns about that
+- Changed: the Hold action's tag is now snapshot-browser:manual. Older holds still count, and holds put on by anything else are left alone
+- Replication to a paired server compares the snapshots on both servers by zfs guid or btrfs uuid, not by name, to find the one to build on. Renaming one no longer matters
+- remote-bases.json is gone: the shared snapshots are always read from the servers, so deleted or renamed ones can't put it out of step
+- zfs: a clear message when the copy on the server can't take changes any more
+- Paired servers must both run this version
+- Fixed: file history, Restore lists and the day groups sort snapshots by when they were taken, not by when a received copy arrived
+- Changed: a file's History shows one row per version that differs from the file now (by size and modified time), not one per snapshot. The Restore popup still lists every snapshot
+
+###2026.12.21c
 - Fixed: with one recursive snapshot schedule under another, both pruned the children they shared, down to the lower keep count. Each subvolume or dataset now goes by one schedule: its own, else the nearest recursive one above it
 - Changed: a schedule that is off counts too, and leaves what it covers alone, neither snapshotted nor pruned. To have the schedule above cover it, delete the one that is off
 
@@ -182,6 +215,8 @@ mkdir -p &emhttp;
 tar -C &emhttp; -xzf /boot/config/plugins/&name;/&name;-&version;.tgz
 chmod +x &emhttp;/scripts/* &emhttp;/event/*
 find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete
+# Replication bases are found on the servers themselves now; drop the old record.
+rm -f /boot/config/plugins/&name;/remote-bases.json
 # Paired servers allowed to send here (Remote tab) into authorized_keys.
 &emhttp;/scripts/remote-keys
 # Scheduled snapshots and replications: one check each every 15 minutes
