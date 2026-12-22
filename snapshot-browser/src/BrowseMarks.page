@@ -102,11 +102,11 @@ $(function(){
       var src = $('#sb-src').val(), mine = list.filter(function(x){ return !src || x.pool == src; }).sort(function(a, b){ return b.taken - a.taken; });
       if (!keepDay) {
         var days = [], n = {};
-        mine.forEach(function(x){ var d = day(x.created); if (!n[d]) { n[d] = 0; days.push(d); } n[d]++; });
+        mine.forEach(function(x){ var d = day(x.taken); if (!n[d]) { n[d] = 0; days.push(d); } n[d]++; });
         $('#sb-day').html('<option value="">All</option>'+days.map(function(d){ return '<option value="'+d+'">'+d+' ('+n[d]+')</option>'; }).join(''));
       }
       var d = $('#sb-day').val();
-      $('#sb-opt').html(mine.filter(function(x){ return !d || day(x.created) == d; }).map(function(x){ return '<option value="'+esc(x.key)+'">'+esc(x.name)+' ('+esc(stamp(x.created))+')</option>'; }).join(''));
+      $('#sb-opt').html(mine.filter(function(x){ return !d || day(x.taken) == d; }).map(function(x){ return '<option value="'+esc(x.key)+'">'+esc(x.name)+' ('+esc(stamp(x.taken))+')</option>'; }).join(''));
       note();
     };
     // A copy on another pool is received back here first, unless this
@@ -237,6 +237,8 @@ $(function(){
     var reHist = function(){
       if (!r.snapped.some(function(h){ return here == h || here.indexOf(h + '/') === 0; })) return;
       post({cmd:'history', path:here}, function(g){ hist = g.entries; gone = g.gone; goneRows = null; $('tbody.sb-hist,tr.sb-gone').remove(); mark(); });
+      // Open History rows too: the file may be another version now.
+      $.each(shown || {}, fetchShown);
     };
     reHist();
     // After an action: fetch marks again, then Unraid redraws the list in
@@ -398,19 +400,25 @@ $(function(){
         return attach.apply(this, arguments);
       };
     }
-    // History of a file: every snapshot version as gray rows right
-    // under it. Toggled from the Action menu.
+    // History of a file: its earlier versions as gray rows right under it.
+    // Toggled from the Action menu.
     var shown = {};
-    // One row per snapshot holding the file, newest first.
+    // One row per version that differs from the file now, newest first, each
+    // from the newest snapshot holding it. Versions are told apart as the
+    // server's same is: by type, size and modified time.
     var versionRows = function(p, r2){
-      var rows = r2.versions;
-      if (!rows.length) return '<tr class="sb-hist" data-for="'+esc(p)+'"><td></td><td></td><td style="padding-left:28px">not in any snapshot</td><td colspan="6"></td></tr>';
+      var seen = {}, rows = r2.versions.filter(function(v){
+        var k = v.type+' '+v.size+' '+v.mtime;
+        if (v.same || seen[k]) return false;
+        return seen[k] = true;
+      });
+      if (!rows.length) return '<tr class="sb-hist" data-for="'+esc(p)+'"><td></td><td></td><td style="padding-left:28px">'+(r2.versions.length ? 'no changes: the same in every snapshot that has it' : 'not in any snapshot')+'</td><td colspan="6"></td></tr>';
       return rows.map(function(v){
         var acts = '<a class="sb-vact" data-a="download" title="Download"><i class="fa fa-download"></i></a> '+
           '<a class="sb-vact" data-a="copy" title="Restore a copy next to it"><i class="fa fa-history"></i></a>'+
-          (v.same ? '' : ' <a class="sb-vact" data-a="replace" title="Replace current" style="color:#d44"><i class="fa fa-exchange"></i></a>');
+          ' <a class="sb-vact" data-a="replace" title="Replace current" style="color:#d44"><i class="fa fa-exchange"></i></a>';
         return '<tr class="sb-hist" data-for="'+esc(p)+'" data-path="'+esc(p)+'" data-snap="'+esc(v.snap)+'" title="Version in snapshot '+esc(v.snap)+'"><td></td><td><i class="fa fa-camera"></i></td>'+
-          '<td style="padding-left:28px">'+esc(p.split('/').pop())+' <small>(history: '+esc(v.snap)+')</small>'+(v.same ? ' <i class="fa fa-check" title="Same as now"></i>' : '')+'</td><td></td><td></td><td>'+size(v.size)+
+          '<td style="padding-left:28px">'+esc(p.split('/').pop())+' <small>(history: '+esc(v.snap)+')</small></td><td></td><td></td><td>'+size(v.size)+
           '</td><td>'+stamp(v.mtime)+'</td><td></td><td class="sb-hact">'+acts+'</td></tr>';
       }).join('');
     };
@@ -421,10 +429,12 @@ $(function(){
         if (row.length) row.after(versionRows(p, list));
       });
     };
+    var dropRows = function(p){ $('tr[data-for]').filter(function(){ return this.getAttribute('data-for') == p; }).remove(); };
+    var fetchShown = function(p){ post({cmd:'versions', path:p}, function(v){ if (!(p in shown)) return; shown[p] = v; dropRows(p); placeShown(); }); };
     var toggleHistory = function(p){
-      if (p in shown) { delete shown[p]; $('tr[data-for]').filter(function(){ return this.getAttribute('data-for') == p; }).remove(); return; }
+      if (p in shown) { delete shown[p]; dropRows(p); return; }
       shown[p] = null;
-      post({cmd:'versions', path:p}, function(v){ if (!(p in shown)) return; shown[p] = v; placeShown(); });
+      fetchShown(p);
     };
     var kindOf = function(){ return r.fs == 'zfs' ? 'dataset' : 'subvolume'; };
     // Roll back or fast forward the whole subvolume/dataset to a snapshot

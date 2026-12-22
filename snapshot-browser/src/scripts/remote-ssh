@@ -13,6 +13,30 @@ remote() {
         -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$conf/ssh/known_hosts" \
         -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 "root@$host" "${a[*]}"
 }
+# snaps_there reads a list answer on stdin: "<id> <name>" per copy there,
+# oldest first. The id is that of the snapshot it copies: the zfs guid, or
+# the btrfs received_uuid.
+# shellcheck disable=SC2016 # PHP code, not shell
+snaps_there() { php -r '$j = json_decode(stream_get_contents(STDIN), true); foreach ($j["ids"] ?? [] as $n => $id) echo "$id $n\n";'; }
+# snaps_here zfs <dataset> | btrfs <mount> <rel>: the snapshots here,
+# oldest first, "<name> <id>...", with the ids one can have on a paired
+# server: its guid; or its uuid and, for one received here, the
+# received_uuid, which a send of it carries on.
+snaps_here() {
+    if [ "$1" = zfs ]; then
+        zfs list -H -p -o name,guid -t snapshot -d 1 -s createtxg "$2" | sed 's/^[^@]*@//' | tr '\t' ' '
+        return
+    fi
+    local l n re='received_uuid ([^ ]+) +uuid ([^ ]+) .*path (<FS_TREE>/)?(.*)$'
+    # Read-only ones right in .snapshots/<rel>, by path (a name can hold
+    # regex characters such as +).
+    while IFS= read -r l; do
+        [[ $l =~ $re ]] || continue
+        n=${BASH_REMATCH[4]#".snapshots/$3/"}
+        if [ "$n" = "${BASH_REMATCH[4]}" ] || [[ $n == */* ]]; then continue; fi
+        if [ "${BASH_REMATCH[1]}" = - ]; then echo "$n ${BASH_REMATCH[2]}"; else echo "$n ${BASH_REMATCH[2]} ${BASH_REMATCH[1]}"; fi
+    done < <(btrfs subvolume list -u -R -r "$2")
+}
 # mkmirror <pool> <rel>: makes .snapshots/<rel>, each new folder with the
 # owner and mode of the live one it stands for, or as Unraid makes a
 # share's folder when that is gone.

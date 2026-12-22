@@ -103,6 +103,31 @@ function baseWarn(){
     '<b>zfs:</b> fails until the target is fixed by hand.<br>'+
     '<b>btrfs:</b> falls back to an older shared snapshot or a full send.';
 }
+// Paired servers are asked for their copies after the tables show (cmd
+// remotebases), so one that is off never holds the page up. here: the last
+// answer, {bases, unknown}, or null while the first is on its way.
+var remote = {here:null, timer:null, seq:0};
+function askRemotes(){
+  clearTimeout(remote.timer);
+  // Once for all the pools that load together.
+  remote.timer = setTimeout(function(){
+    if (!tabs.some(function(t){ return t.data() && Object.keys(t.data().remotes || {}).length; })) return;
+    var seq = ++remote.seq;
+    $.post(url, {cmd:'remotebases', csrf_token:csrf_token}, function(r){
+      if (seq != remote.seq || !r || r.error) return;
+      remote.here = r;
+      tabs.forEach(function(t){ t.remotes(); });
+    }, 'json');
+  }, 200);
+}
+// remoteWarn: what a delete dialog adds when a paired server's bases are
+// not known, as the snapshot could be one. list: the pools' tabs.
+function remoteWarn(list){
+  if (!list.some(function(t){ return Object.keys(t.data().remotes || {}).length; })) return '';
+  if (!remote.here) return '<br><br>The paired servers have not answered yet: this could be a replication base for one.';
+  var un = Object.keys(remote.here.unknown);
+  return un.length ? '<br><br>Could not ask <b>'+esc(un.join(', '))+'</b> which snapshots it has: this could be its replication base.' : '';
+}
 function when(t){ return t ? new Date(t*1000).toLocaleString() : '—'; }
 // Interval of a scheduled (autosnap_) snapshot, from the end of its name:
 // h, d... now, hourly, daily... in older names. Blank for the others.
@@ -147,11 +172,11 @@ function pickerWire(list, here){
     var src = $('#sb-src').val(), mine = list.filter(function(x){ return !src || x.pool == src; }).sort(function(a, b){ return b.taken - a.taken; });
     if (!keepDay) {
       var days = [], n = {};
-      mine.forEach(function(x){ var d = stamp(x.created).slice(0, 10); if (!n[d]) { n[d] = 0; days.push(d); } n[d]++; });
+      mine.forEach(function(x){ var d = stamp(x.taken).slice(0, 10); if (!n[d]) { n[d] = 0; days.push(d); } n[d]++; });
       $('#sb-day').html('<option value="">All</option>'+days.map(function(d){ return '<option value="'+d+'">'+d+' ('+n[d]+')</option>'; }).join(''));
     }
     var d = $('#sb-day').val();
-    $('#sb-opt').html(mine.filter(function(x){ return !d || stamp(x.created).slice(0, 10) == d; }).map(function(x){ return '<option value="'+esc(x.key)+'">'+esc(x.name)+' ('+esc(stamp(x.created))+')</option>'; }).join(''));
+    $('#sb-opt').html(mine.filter(function(x){ return !d || stamp(x.taken).slice(0, 10) == d; }).map(function(x){ return '<option value="'+esc(x.key)+'">'+esc(x.name)+' ('+esc(stamp(x.taken))+')</option>'; }).join(''));
     note();
   };
   // A copy on another pool is received back here first, unless this
@@ -290,11 +315,22 @@ function post(args, done, failed){
   }, 'json').fail(function(x){ (failed || oops)(x.responseText || 'Request failed'); }).always(function(){ sbSpin(false); });
 }
 
+// mark puts the replication bases on paired servers (askRemotes) into data.
+function mark(){
+  var b = ((remote.here || {}).bases || {})[pool] || {};
+  Object.keys(data.items).forEach(function(r){
+    Object.keys(data.items[r].snaps).forEach(function(s){
+      var sn = data.items[r].snaps[s], to = (b[r] || {})[s];
+      if (sn.remote) { sn.base = sn.base0; delete sn.remote; }
+      if (to) { sn.base0 = sn.base; sn.base = (sn.base || []).concat(to); sn.remote = to; }
+    });
+  });
+}
 // quiet (Auto-refresh): no spinner and no error popups, and one at a time.
 var loading = false;
 function load(quiet){
   var args = {cmd:'list', folders:$('#sb-root .sb-folders').prop('checked') ? 1 : ''};
-  var show = function(r){ data = r; destr(!!r.destructive); render(); };
+  var show = function(r){ data = r; mark(); destr(!!r.destructive); render(); if (quiet !== true) askRemotes(); };
   if (quiet !== true) { post(args, show); return; }
   if (loading) return;
   loading = true;
@@ -399,7 +435,7 @@ function render(){
     // One row per day, newest first; expand a day to see its snapshots.
     var days = {}, dayList = [];
     order.slice().reverse().forEach(function(s){
-      var k = dayOf(it.snaps[s].created);
+      var k = dayOf(it.snaps[s].taken);
       if (!days[k]) { days[k] = []; dayList.push(k); }
       days[k].push(s);
     });
@@ -506,7 +542,7 @@ $body.on('change', 'input.sb-grp', function(){
 $body.on('change', 'input.sb-day', function(){
   var rel = $(this).attr('data-rel'), day = $(this).attr('data-day'), on = this.checked, it = data.items[rel];
   Object.keys(it.snaps).forEach(function(s){
-    if (dayOf(it.snaps[s].created) != day) return;
+    if (dayOf(it.snaps[s].taken) != day) return;
     if (on) sel[skey(rel, s)] = 1; else delete sel[skey(rel, s)];
   });
   render();
@@ -640,13 +676,14 @@ $body.on('click', 'a[data-a]', function(){
     var it = data.items[rel], all = Object.keys(it.snaps), newer = all.slice(all.indexOf(snap) + 1);
     var fwd = it.at && all.indexOf(snap) > all.indexOf(it.at);
     var zfs = data.fs == 'zfs', text = fwd
-      ? 'Everything in <b>'+esc(label)+'</b> moves forward to how it was at '+esc(when(it.snaps[snap].created))+'. Changes made in it since it was made from <b>'+esc(it.at)+'</b> are lost.'
-      : 'Everything in <b>'+esc(label)+'</b> goes back to how it was at '+esc(when(it.snaps[snap].created))+'. Changes made since then are lost.';
+      ? 'Everything in <b>'+esc(label)+'</b> moves forward to how it was at '+esc(when(it.snaps[snap].taken))+'. Changes made in it since it was made from <b>'+esc(it.at)+'</b> are lost.'
+      : 'Everything in <b>'+esc(label)+'</b> goes back to how it was at '+esc(when(it.snaps[snap].taken))+'. Changes made since then are lost.';
     if (zfs && rel !== '') text += '<br><br>What it is now is kept as <b>'+esc(label)+'.prev</b>'+(newer.length ? ' with its '+newer.length+' newer snapshot'+(newer.length > 1 ? 's' : '') : '')+'. Revert undoes the rollback.';
     else if (zfs && newer.length) {
       text += '<br><br>zfs also deletes the '+newer.length+' newer snapshot'+(newer.length > 1 ? 's' : '')+':<br>'+names(newer, esc);
       var nb = newer.filter(function(s){ return it.snaps[s].base; });
       if (nb.length) text += '<br><br><b>'+nb.map(esc).join(', ')+'</b> '+(nb.length > 1 ? 'are replication bases' : 'is a replication base')+'. '+baseWarn();
+      else text += remoteWarn([{data:function(){ return data; }}]);
       var nh = newer.filter(function(s){ return it.snaps[s].holds; });
       if (nh.length) { oops('Newer snapshots are held: '+nh.join(', ')+'. Release them first.'); break; }
     } else if (!zfs) text += '<br><br>Its snapshots, newer ones included, are kept.';
@@ -659,7 +696,7 @@ $body.on('click', 'a[data-a]', function(){
     var sn = data.items[rel].snaps[snap];
     if (sn.holds) { oops('This snapshot is held: release it first.'); break; }
     confirmBox(sn.base ? 'Delete replication base?' : 'Delete snapshot?', esc(label)+' @ '+esc(snap)+
-      (sn.base ? '<br><br>This is the newest snapshot shared with <b>'+esc(sn.base.join(', '))+'</b>. '+baseWarn()+'<br>Do not delete it until you are sure.' : ''), function(){ post({cmd:'deletesnap', rel:rel, snap:snap}, load); });
+      (sn.base ? '<br><br>This is the newest snapshot shared with <b>'+esc(sn.base.join(', '))+'</b>. '+baseWarn()+'<br>Do not delete it until you are sure.' : remoteWarn([{data:function(){ return data; }}])), function(){ post({cmd:'deletesnap', rel:rel, snap:snap}, load); });
     break;
   }
 });
@@ -670,6 +707,7 @@ return {
   data: function(){ return data; },
   kind: kind,
   load: load,
+  remotes: function(){ if (data) { mark(); render(); } },
   post: post,
   pruneList: pruneList,
   vols: function(){ return Object.keys(vsel); },
@@ -767,6 +805,7 @@ $('#sb-root .sb-prune').click(function(){
       return name(x)+' (shared with '+esc(x.sn.base.join(', '))+')'; })+
     '<br><br>'+baseWarn()+'<br>Do not delete one until you are sure.'+
     '<label class="sb-force"><input type="checkbox" id="sb-force"> Also delete replication bases</label>';
+  if (list.length) text += remoteWarn(tabs.filter(function(t){ return list.some(function(x){ return x.t === t; }); }));
   if (held.length) text += '<br><br><b>Kept, held:</b><br>'+names(held, name);
   text += '<br><br><b>This cannot be undone.</b> The subvolumes and datasets themselves are kept.';
   swal({title:'Prune '+plural(list.length)+'?', type:'warning', html:true, showCancelButton:true, confirmButtonText:'Prune', closeOnConfirm:true, text:text}, function(ok){

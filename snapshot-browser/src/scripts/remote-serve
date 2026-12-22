@@ -6,7 +6,7 @@
 // in SSH_ORIGINAL_COMMAND, each argument URL-encoded, and nothing else
 // runs:
 //   info                                            who we are, the pools offered
-//   list      <pool> <rel>                          the received snapshots of one
+//   list      <pool> <rel>                          the received snapshots of one, with ids
 //   recv      <pool> <rel> <snap> <fs> <parent|-> <from>  receive a send stream (stdin)
 //   commit    <pool> <rel> <snap> <size> <sha256>   keep it, if it all arrived
 //   get       <pool> <rel> <snap> [<parent>]        send one back (stdout)
@@ -63,33 +63,40 @@ function snap_arg($s) {
 function ds($rel) { global $z, $peer; return "$z/$peer/$rel"; }
 function sdir($rel) { global $top, $peer; return "$top/.snapshots/$peer/$rel"; }
 
-// received: rel => [snapshots, oldest first], the sender's finished
+// received: rel => [snapshot => id, oldest first], the sender's finished
 // received copies only (rel as it names them, without <server>/). On
 // btrfs a copy is finished once read-only with a received_uuid (btrfs sets
 // both at the very end) and no longer marked as receiving; on zfs once it
-// has no snapshot-browser:pending (set until the commit).
+// has no snapshot-browser:pending (set until the commit). The id is that of
+// the sender's snapshot it copies, for finding the base: the zfs guid, or
+// the btrfs received_uuid. A listing that fails is an error, not "none":
+// the sender prunes by what is here.
 function received($only = null) {
   global $fs, $z, $top, $peer;
   $res = [];
   if ($fs == 'zfs') {
     if (run(['zfs', 'list', '-H', $only === null ? "$z/$peer" : ds($only)])[0] != 0) return [];
-    [$rc, $out] = run(array_merge(['zfs', 'list', '-H', '-o', 'name,snapshot-browser:pending', '-t', 'snapshot', '-s', 'createtxg'], $only === null ? ['-r', "$z/$peer"] : ['-d', '1', ds($only)]));
-    foreach ($rc == 0 ? explode("\n", trim($out)) : [] as $l) {
-      [$name, $pending] = explode("\t", $l, 2) + ['', ''];
+    [$rc, $out, $err] = run(array_merge(['zfs', 'list', '-H', '-p', '-o', 'name,guid,snapshot-browser:pending', '-t', 'snapshot', '-s', 'createtxg'], $only === null ? ['-r', "$z/$peer"] : ['-d', '1', ds($only)]));
+    if ($rc != 0) bail('cannot list snapshots: '.trim($err));
+    foreach (explode("\n", trim($out)) as $l) {
+      [$name, $guid, $pending] = explode("\t", $l, 3) + ['', '', ''];
       [$ds, $snap] = explode('@', $name, 2) + ['', ''];
-      if ($snap !== '' && $pending === '-' && strpos($ds, "$z/$peer/") === 0) $res[substr($ds, strlen("$z/$peer/"))][] = $snap;
+      if ($snap !== '' && $pending === '-' && strpos($ds, "$z/$peer/") === 0) $res[substr($ds, strlen("$z/$peer/"))][$snap] = $guid;
     }
     return $res;
   }
-  [$rc, $out] = run(['btrfs', 'subvolume', 'list', '-u', '-R', '-r', $top]);
+  [$rc, $out, $err] = run(['btrfs', 'subvolume', 'list', '-u', '-R', '-r', $top]);
+  if ($rc != 0) bail('cannot list snapshots: '.trim($err));
   $q = preg_quote($peer, '/');
-  foreach ($rc == 0 ? explode("\n", $out) : [] as $l) {
+  foreach (explode("\n", $out) as $l) {
     if (!preg_match('/received_uuid ([^ ]+) +uuid [^ ]+ .*path (<FS_TREE>\/)?\.snapshots\/'.$q.'\/(.+)\/([^\/]+)$/', $l, $m) || $m[1] == '-') continue;
     if (($only !== null && $m[3] !== $only) || file_exists(sdir($m[3])."/.$m[4].receiving")) continue;
-    $res[$m[3]][] = $m[4];
+    $res[$m[3]][$m[4]] = $m[1];
   }
   return $res;
 }
+// snap_names: just the names in what received gives (PHP makes 2024 a number).
+function snap_names($snaps) { return array_map('strval', array_keys($snaps)); }
 // from is the tag on rel's copies here ('' when none).
 function from($rel) {
   global $fs;
@@ -154,26 +161,28 @@ case 'info':
   answer(['protocol' => REMOTE_PROTOCOL, 'you' => $peer, 'host' => gethostname(), 'pools' => (object)$offer]);
 case 'inventory':
   // What this server sent here, pool by pool: the copies tagged with its name.
-  $all = [];
+  // missing: pools offered but not mounted now, so their copies are unknown.
+  $all = $missing = [];
   foreach ($acc['pools'] as $id) {
-    if (!isset($pools[$id])) continue;
+    if (!isset($pools[$id])) { $missing[] = $id; continue; }
     use_pool($id);
     $out = [];
     foreach (received() as $rel => $snaps) {
       $f = from((string)$rel);
-      if (strpos($f, "$peer:") === 0) $out[$rel] = ['from' => substr($f, strlen($peer) + 1), 'snaps' => $snaps];
+      if (strpos($f, "$peer:") === 0) $out[$rel] = ['from' => substr($f, strlen($peer) + 1), 'snaps' => snap_names($snaps), 'ids' => (object)$snaps];
     }
     ksort($out, SORT_NATURAL | SORT_FLAG_CASE);
     if ($out) $all[$id] = ['fs' => $fs, 'copies' => $out];
   }
-  answer(['pools' => (object)$all]);
+  answer(['protocol' => REMOTE_PROTOCOL, 'pools' => (object)$all, 'missing' => $missing]);
 }
 // Everything else names the pool first.
 use_pool((string)array_shift($args));
 switch ($verb) {
 case 'list':
   $rel = rel_arg($args[0] ?? '');
-  answer(['fs' => $fs, 'snaps' => mine($rel)]);
+  $have = mine($rel);
+  answer(['fs' => $fs, 'snaps' => snap_names($have), 'ids' => (object)$have]);
 case 'recv':
   // Received as it comes in, while its sha256 is worked out. It counts
   // only after a commit with the same size and sha256 from the sender: a
@@ -193,8 +202,8 @@ case 'recv':
   // time (scripts/replicate-remote), so it goes.
   foreach (uncommitted($rel) as $s) drop($rel, $s);
   $have = received($rel)[$rel] ?? [];
-  if (in_array($snap, $have, true)) bail("$rel@$snap is already here");
-  if ($parent !== '' && !in_array($parent, $have, true)) bail("$rel@$parent is not here, so changes since it cannot be received");
+  if (isset($have[$snap])) bail("$rel@$snap is already here");
+  if ($parent !== '' && !isset($have[$parent])) bail("$rel@$parent is not here, so changes since it cannot be received");
   if ($fs == 'zfs') {
     $ds = ds($rel);
     [$exists] = run(['zfs', 'list', '-H', $ds]);
@@ -280,7 +289,7 @@ case 'get':
   $parent = isset($args[2]) ? snap_arg($args[2]) : '';
   if (strpos(from($rel), "$peer:") !== 0) bail("$rel here did not come from you");
   $have = mine($rel);
-  foreach ([$snap, $parent] as $s) if ($s !== '' && !in_array($s, $have, true)) bail("no copy $rel@$s here");
+  foreach ([$snap, $parent] as $s) if ($s !== '' && !isset($have[$s])) bail("no copy $rel@$s here");
   // zfs: raw, so an encrypted copy goes back still encrypted.
   $send = $fs == 'zfs'
     ? array_merge(['zfs', 'send', '-w'], $parent !== '' ? ['-i', "@$parent"] : [], [ds($rel)."@$snap"])
@@ -293,8 +302,8 @@ case 'delete':
   $rel = rel_arg($args[0] ?? ''); $snap = snap_arg($args[1] ?? '');
   if (strpos(from($rel), "$peer:") !== 0) bail("$rel here did not come from you");
   $have = mine($rel);
-  if (!in_array($snap, $have, true)) answer(['ok' => true, 'gone' => true]);
-  if ($snap === end($have)) bail("$rel@$snap is the newest copy here; it stays as the base for the next send");
+  if (!isset($have[$snap])) answer(['ok' => true, 'gone' => true]);
+  if ($snap === (string)array_key_last($have)) bail("$rel@$snap is the newest copy here; it stays as the base for the next send");
   if ($fs == 'zfs') sh(['zfs', 'destroy', ds($rel)."@$snap"]);
   else sh(['btrfs', 'subvolume', 'delete', sdir($rel)."/$snap"]);
   answer(['ok' => true]);

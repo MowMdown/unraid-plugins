@@ -360,15 +360,18 @@ function listing($top, $z, $fs, $sizes = true) {
 // and recv => true on the side that received it. For each peer, the newest shared snapshot is the
 // replication base (base => [pools]): scripts/replicate sends changes from
 // it, picking it the same way.
-// The newest snapshot each paired server has of a source, as
-// scripts/replicate-remote records it after each send: "<pool>/<rel>" =>
-// ["<server>/<its pool>" => snapshot]. Kept on the flash: it is the
-// replication base there, so it must outlive a reboot.
-const REMOTE_BASES = '/boot/config/plugins/snapshot-browser/remote-bases.json';
+// Paired servers are not looked at here: remote_shares (remote.php) asks them.
 // remote_target: [server, its pool] for a remote:<server>:<pool> target, else null.
 function remote_target($t) { return preg_match('/^remote:([^:]+):([^:]+)$/', (string)$t, $m) ? [$m[1], $m[2]] : null; }
 function remote_name_ok($n) { return (bool)preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/', $n); }
-function remote_bases() { return @json_decode(@file_get_contents(REMOTE_BASES), true) ?: []; }
+
+// btrfs_ids: every subvolume on $top by path => [uuid, received_uuid ('-' when none)].
+function btrfs_ids($top) {
+  $res = [];
+  foreach (explode("\n", run(['btrfs', 'subvolume', 'list', '-u', '-R', $top])[1]) as $l)
+    if (preg_match('/ received_uuid (\S+)\s+uuid (\S+)\s.*path (.+)$/', $l, $m)) $res[preg_replace('#^<FS_TREE>/#', '', $m[3])] = [$m[2], $m[1]];
+  return $res;
+}
 
 function shares(&$items, $pools, $pool, $fs, $top) {
   // Which side received: btrfs records a received_uuid on a received
@@ -391,16 +394,12 @@ function shares(&$items, $pools, $pool, $fs, $top) {
   // received_uuid at the very end), and only if it is a copy of this very
   // snapshot, whatever its name: sent from here, its received_uuid is our
   // uuid; received here, ours is its uuid.
-  $ids = fn($mnt) => array_reduce(explode("\n", run(['btrfs', 'subvolume', 'list', '-u', '-R', $mnt])[1]), function($a, $l) {
-    if (preg_match('/ received_uuid (\S+)\s+uuid (\S+)\s.*path (.+)$/', $l, $m)) $a[preg_replace('#^<FS_TREE>/#', '', $m[3])] = [$m[2], $m[1]];
-    return $a;
-  }, []);
-  $mine = $fs == 'btrfs' ? $ids($top) : [];  // path => [uuid, received_uuid]
+  $mine = $fs == 'btrfs' ? btrfs_ids($top) : [];  // path => [uuid, received_uuid]
   foreach ($pools as $q => $p) {
     if ($q == $pool || $p['fs'] != $fs) continue;
     $other = [];  // rel => set of zfs guids, or btrfs uuids and received uuids, on pool $q
     if ($fs == 'btrfs')
-      foreach ($ids("/mnt/$q") as $path => [$u, $ru]) {
+      foreach (btrfs_ids("/mnt/$q") as $path => [$u, $ru]) {
         if (strpos($path, '.snapshots/') !== 0) continue;
         $rel = dirname(substr($path, strlen('.snapshots/')));
         $other[$rel]['u'][$u] = basename($path);
@@ -430,15 +429,6 @@ function shares(&$items, $pools, $pool, $fs, $top) {
       if ($base !== null) $it['snaps'][$base]['base'][] = $q;
     }
     unset($it);
-  }
-  // Bases on paired servers: never pruned here either, or the next send
-  // there could not be incremental. remote => ["<server>/<its pool>"]
-  // marks them for the Replication column.
-  foreach (remote_bases() as $src => $there) {
-    if (strpos($src, "$pool/") !== 0) continue;
-    $rel = substr($src, strlen($pool) + 1);
-    foreach ((array)$there as $to => $n)
-      if (isset($items[$rel]['snaps'][$n])) { $items[$rel]['snaps'][$n]['base'][] = $to; $items[$rel]['snaps'][$n]['remote'][] = $to; }
   }
   // Copies received from a paired server (tagged <server>:<pool>/<rel>):
   // the newest is what its next send builds on, and remote-serve never
@@ -498,7 +488,8 @@ function away($items, $pools, $pool, $fs) {
 // snapkeys: every snapshot of $rel to restore from, newest first: this
 // pool's, then copies on other pools (btrfs: zfs copies aren't mounted).
 function snapkeys($items, $rel, $fs) {
-  $all = array_map(fn($sn) => $sn['created'], $items[$rel]['snaps']);
+  // By when each was taken: a received copy is created when it arrives.
+  $all = array_map(fn($sn) => $sn['taken'], $items[$rel]['snaps']);
   if ($fs == 'btrfs') $all += array_map(fn($a) => $a['created'], $items[$rel]['away'] ?? []);
   arsort($all);
   return array_map('strval', array_keys($all));

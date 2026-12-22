@@ -47,12 +47,13 @@ if (function_exists('pcntl_async_signals')) {
 function stopping() { global $stop; return $stop || file_exists(STOPPING); }
 if (stopping()) { say('the array is stopping; skipping'); exit(0); }
 
-// The last result of each schedule, for the Schedules tab.
+// The last result of each schedule, for the Schedules tab; upto: when the
+// newest snapshot it sent to a paired server was taken.
 $state = @json_decode(@file_get_contents(STATE), true) ?: [];
 function result($key, $ok, $msg, $secs) {
-  global $state, $dry;
+  global $state, $dry, $upto;
   if ($dry) return;
-  $state[$key] = ['time' => time(), 'ok' => $ok, 'msg' => $msg, 'secs' => $secs];
+  $state[$key] = ['time' => time(), 'ok' => $ok, 'msg' => $msg, 'secs' => $secs] + ($upto ? ['upto' => $upto] : []);
   @file_put_contents(STATE, json_encode($state));
 }
 
@@ -66,10 +67,16 @@ function prune($pools, $pool, $rel, $pick, $label) {
   $items = listing($top, $z, $fs, false);
   if (!isset($items[$rel])) return 0;
   shares($items, $pools, $pool, $fs, $top);
-  $protect = [];
-  foreach ($items[$rel]['snaps'] as $n => $sn) if (!empty($sn['base']) || !empty($sn['holds'])) $protect[$n] = 1;
+  $drop = function() use (&$items, $rel, $pick) {
+    $protect = [];
+    foreach ($items[$rel]['snaps'] as $n => $sn) if (!empty($sn['base']) || !empty($sn['holds'])) $protect[$n] = 1;
+    return $pick($items[$rel]['snaps'], $protect);
+  };
+  // Paired servers are asked for their bases only when there is something
+  // to prune; with one not answering, nothing is.
+  if (!$drop() || remote_unsure("$label: ".label($pool, $rel), remote_shares($items, $pool, $fs, $top), 'say')) return 0;
   $n = 0;
-  foreach ($pick($items[$rel]['snaps'], $protect) as $snap) {
+  foreach ($drop() as $snap) {
     say("$label: prune ".label($pool, $rel)." @ $snap");
     if ($dry) { $n++; continue; }
     if (stopping()) throw new RuntimeException('stopping, not finished');
@@ -92,7 +99,7 @@ function covered($jobs, $pool, $rel) {
 // the source as for a local target, then prune the copies there. Returns
 // null when not due, else [sent, pruned, errors, how many to send].
 function remote_repl($r, $server, $rpool, $pools, $sch, $set, $label, $key) {
-  global $only, $dry, $now;
+  global $only, $dry, $now, $upto;
   $d = remote_send($server);
   if (!$d) throw new RuntimeException("no paired server $server (Remote tab)");
   if (!isset($pools[$r['pool']])) throw new RuntimeException("{$r['pool']} not mounted");
@@ -109,12 +116,18 @@ function remote_repl($r, $server, $rpool, $pools, $sch, $set, $label, $key) {
   $items = listing("/mnt/{$r['pool']}", $z, $fs, false);
   $rel = $r['rel'];
   if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
-  // Due: the last snapshot sent there is older than this period.
+  // Due: the newest snapshot both servers have is older than this period.
+  // The server is asked, unless a run since boot already sent it one this
+  // period.
   $to = "$server/$rpool";
+  $ids = fn($its, $t) => snap_ids($its[$t]['snaps'] ?? [], $fs, "/mnt/{$r['pool']}", $fs == 'btrfs' ? btrfs_ids("/mnt/{$r['pool']}") : []);
   if ($only === null) {
-    $n = remote_bases()["{$r['pool']}/$rel"][$to] ?? null;
-    $sn = $n !== null ? ($items[$rel]['snaps'][$n] ?? null) : null;
-    $last = $sn ? (autosnap_parse($n)[0] ?? $sn['created']) : 0;
+    if ($upto >= period_start($r['every'], $now)) return null;
+    [$there, $err] = remote_ask($d, ['list', $rpool, $rel]);
+    if ($there === null) throw new RuntimeException($err);
+    if (!isset($there['ids'])) throw new RuntimeException("$server runs a different version of the plugin; update both");
+    $n = array_key_last(shared_snaps($ids($items, $rel), $there['ids']));
+    $last = $n === null ? 0 : (autosnap_parse($n)[0] ?? $items[$rel]['snaps'][$n]['created']);
     if ($last >= period_start($r['every'], $now)) return null;
   }
   $targets = [$rel];
@@ -135,6 +148,7 @@ function remote_repl($r, $server, $rpool, $pools, $sch, $set, $label, $key) {
     say("$label: replicate ".label($r['pool'], $t));
     if (!$dry) {
       [$rc, $out, $err] = run([REPLICATE.'-remote', $fs, $r['pool'], $fs == 'zfs' ? $z : '-', $t, $d['name'], $d['host'], (string)$d['port'], $rpool, SUFFIX[$r['every']]]);
+      remote_ask_again();
       if ($rc != 0) {
         $why = trim(preg_replace('/^.*FAILED: /s', '', trim($out."\n".$err)));
         say("$label: ".label($r['pool'], $t).": $why");
@@ -142,6 +156,7 @@ function remote_repl($r, $server, $rpool, $pools, $sch, $set, $label, $key) {
         continue;
       }
       $sent++;
+      if ($t === $rel && preg_match_all('/^  received (\S+) on /m', $out, $m)) $upto = autosnap_parse(end($m[1]))[0] ?? $upto;
     }
     if (!covered($sch['jobs'], $r['pool'], $t))
       $pruned += prune($pools, $r['pool'], $t, function($snaps, $protect) use ($r) {
@@ -154,14 +169,13 @@ function remote_repl($r, $server, $rpool, $pools, $sch, $set, $label, $key) {
     // once at least one copy there is one the source still has.
     [$there, $err] = remote_ask($d, ['list', $rpool, $t]);
     if ($there === null) { say("$label: list $to: $err"); $errors[] = $err; continue; }
+    // By id: a snapshot renamed here is still the one copied there.
+    $still = array_flip(shared_snaps($ids(listing("/mnt/{$r['pool']}", $z, $fs, false), $t), (array)($there['ids'] ?? [])));
     $names = array_values(array_filter((array)($there['snaps'] ?? []), fn($n) => autosnap_parse($n) !== null));
     $all = (array)($there['snaps'] ?? []);
     $protect = $all ? [end($all) => 1] : [];
     if ($keep !== null) $drop = autosnap_expired($keep, $names, $protect);
-    else {
-      $src = listing("/mnt/{$r['pool']}", $z, $fs, false)[$t]['snaps'] ?? [];
-      $drop = array_filter($all, fn($n) => isset($src[$n])) ? array_values(array_filter($names, fn($n) => empty($protect[$n]) && !isset($src[$n]))) : [];
-    }
+    else $drop = $still ? array_values(array_filter($names, fn($n) => empty($protect[$n]) && !isset($still[$n]))) : [];
     foreach ($drop as $snap) {
       say("$label: prune $to:$t @ $snap");
       if ($dry) { $pruned++; continue; }
@@ -186,6 +200,7 @@ foreach ($repls as $r) {
   $pools = pools();
   if (stopping()) { say('stopping: '.$label.' and the rest skipped'); break; }
   $t0 = time();
+  $upto = (int)($state[$key]['upto'] ?? 0);
   @file_put_contents('/var/run/snapshot-browser-autorepl.running', $key);
   try {
     if ($remote = remote_target($r['target'])) {

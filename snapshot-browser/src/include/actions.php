@@ -27,7 +27,7 @@ if ($cmd == 'destructive') {
   reply(['ok' => true, 'destructive' => $set['destructive']]);
 }
 if (in_array($cmd, ['schedules', 'saveschedules', 'runschedule', 'runrepl'])) require __DIR__.'/actions/schedules.php';
-if (in_array($cmd, ['remotes', 'saveremotes', 'testremote', 'remotetargets', 'remoteinv', 'restoreremote'])) require __DIR__.'/actions/remote.php';
+if (in_array($cmd, ['remotes', 'saveremotes', 'testremote', 'remotetargets', 'remotebases', 'remoteinv', 'restoreremote'])) require __DIR__.'/actions/remote.php';
 // The file browser sends only a path; the pool tab sends its pool.
 $pool = $_POST['pool'] ?? pool_of($pools, $_POST['path'] ?? '');
 $kinds = $cmd == 'marks' ? child_kinds($_POST['path'] ?? '') : [];

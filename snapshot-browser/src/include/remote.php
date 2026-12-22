@@ -21,7 +21,7 @@ const REMOTE_DIR = '/boot/config/plugins/snapshot-browser';
 const REMOTES = REMOTE_DIR.'/remotes.json';
 const SSH_DIR = REMOTE_DIR.'/ssh';
 const SERVE = '/usr/local/emhttp/plugins/snapshot-browser/scripts/remote-serve';
-const REMOTE_PROTOCOL = 3;
+const REMOTE_PROTOCOL = 4;
 // root's authorized_keys: on Unraid /root/.ssh points at the flash
 // (config/ssh/root), so the block survives a reboot.
 define('AUTH_KEYS', getenv('SB_AUTH_KEYS') ?: '/root/.ssh/authorized_keys');
@@ -180,31 +180,14 @@ function save_remotes_now($servers, $send, $accept, $pools) {
   }
   if (!remotes_write($out)) throw new RuntimeException('Cannot save the paired servers');
   // A server taken away, or now at another address: its host key goes.
-  // One no longer sent to: so do the bases kept for it (they would hold
-  // snapshots here for good).
   foreach ($old['servers'] as $v) {
     if ($v['host'] === '') continue;
     $now = $byName[$v['name']] ?? null;
     if (!$now || "$now[host]:$now[port]" !== "$v[host]:$v[port]") forget_host($v['host'], $v['port']);
   }
-  $gone = array_values(array_diff(array_column($old['send'], 'name'), array_column($out['send'], 'name')));
-  if ($gone) remote_bases_forget($gone);
   if (!sync_authorized_keys($out['accept'])) throw new RuntimeException('Saved, but cannot update '.AUTH_KEYS);
   return $out;
 }
-// remote_bases_forget drops the bases kept for servers $names.
-function remote_bases_forget($names) {
-  $l = fopen('/var/run/snapshot-browser-remote-bases.lock', 'c');
-  if ($l) flock($l, LOCK_EX);
-  $b = remote_bases();
-  foreach ($b as $src => $there) {
-    foreach (array_keys((array)$there) as $to) if (in_array(explode('/', $to, 2)[0], $names, true)) unset($b[$src][$to]);
-    if (!$b[$src]) unset($b[$src]);
-  }
-  @file_put_contents(REMOTE_BASES.'.tmp', json_encode((object)$b, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n") !== false && @rename(REMOTE_BASES.'.tmp', REMOTE_BASES);
-  if ($l) fclose($l);
-}
-
 // remote_learn keeps the pools server $name offers this one (pool => fs),
 // from its answer to info, for the Replicate targets.
 function remote_learn($name, $offer) {
@@ -290,4 +273,86 @@ function remote_ask($d, $request, $wait = 15) {
     return [null, $e];
   }
   return [$j, null];
+}
+
+// ---- Replication bases on paired servers ----
+// The base for the next send is the newest copy there that is here too,
+// found by comparing what is on them, never by name and never from a
+// record kept here. A copy goes by the id of the snapshot it was made
+// from: the zfs guid, or the btrfs received_uuid (remote-serve sends them).
+
+// snap_ids: the ids each snapshot in $snaps (from listing) can have on a
+// paired server: name => [ids]. btrfs: its uuid, and the received_uuid of
+// one received here, which a send of it carries on. $uuids: btrfs_ids($top).
+function snap_ids($snaps, $fs, $top, $uuids = []) {
+  $res = [];
+  foreach ($snaps as $n => $sn)
+    $res[$n] = $fs == 'zfs' ? array_filter([(string)($sn['guid'] ?? '')], 'strlen')
+      : array_values(array_diff($uuids[substr((string)($sn['path'] ?? ''), strlen($top) + 1)] ?? [], ['-']));
+  return $res;
+}
+// shared_snaps: the snapshots of $here (snap_ids) that a server has too,
+// $there being its name => id: name here => name there, in the order they
+// arrived there, so the last one is the base. (The order here can differ:
+// a snapshot fetched back from there is dated when it came back.)
+function shared_snaps($here, $there) {
+  $by = [];
+  foreach ($here as $n => $ids) foreach ($ids as $id) $by[$id] = $n;
+  $res = [];
+  foreach ($there as $n => $id) if (isset($by[$id])) { unset($res[$by[$id]]); $res[$by[$id]] = (string)$n; }
+  return $res;
+}
+// remote_copies asks each server sent to for its copies of this one's
+// snapshots: ['copies' => ["<pool>/<rel>" => ["<server>/<its pool>" =>
+// [snapshot => id]]], 'unknown' => [server => [why, [kinds of its pools]]]]:
+// unknown ones did not answer, or not for every pool. An answer is reused
+// for a minute; remote_ask_again drops it (after a send).
+function remote_copies() {
+  $got = $GLOBALS['sb_remote_copies'] ?? null;
+  if ($got && time() - $got['time'] < 60) return $got;
+  $got = ['copies' => [], 'unknown' => []];
+  foreach (remotes()['send'] as $d) {
+    // Never offered a pool (not tested yet): nothing was sent there.
+    if (!$d['pools']) continue;
+    $kinds = array_values(array_unique($d['pools']));
+    [$inv, $err] = remote_ask($d, ['inventory'], 5);
+    if ($err === null && ($inv['protocol'] ?? 0) != REMOTE_PROTOCOL) $err = 'it runs a different version of the plugin; update both';
+    if ($err !== null) { $got['unknown'][$d['name']] = [$err, $kinds]; continue; }
+    if (!empty($inv['missing'])) $got['unknown'][$d['name']] = [implode(', ', $inv['missing']).' is not mounted there', ['btrfs', 'zfs']];
+    foreach ($inv['pools'] ?? [] as $rpool => $t)
+      foreach ($t['copies'] ?? [] as $c) $got['copies'][$c['from']]["$d[name]/$rpool"] = (array)($c['ids'] ?? []);
+  }
+  $got['time'] = time();
+  return $GLOBALS['sb_remote_copies'] = $got;
+}
+function remote_ask_again() { unset($GLOBALS['sb_remote_copies']); }
+// remote_shares marks the replication bases on paired servers in $items
+// (a listing of $pool), as shares does for the pools here: base, and
+// remote => ["<server>/<its pool>"] for the Replication column. Returns
+// the servers with $fs pools that could not be asked: name => why.
+function remote_shares(&$items, $pool, $fs, $top) {
+  $r = remote_copies();
+  $uuids = $fs == 'btrfs' && $r['copies'] ? btrfs_ids($top) : [];
+  foreach ($r['copies'] as $src => $there) {
+    if (strpos((string)$src, "$pool/") !== 0) continue;
+    $rel = substr($src, strlen($pool) + 1);
+    if (empty($items[$rel]['snaps'])) continue;
+    $here = snap_ids($items[$rel]['snaps'], $fs, $top, $uuids);
+    foreach ($there as $to => $ids) {
+      $n = array_key_last(shared_snaps($here, $ids));
+      if ($n !== null) { $items[$rel]['snaps'][$n]['base'][] = $to; $items[$rel]['snaps'][$n]['remote'][] = $to; }
+    }
+  }
+  return array_map(fn($u) => $u[0], array_filter($r['unknown'], fn($u) => in_array($fs, $u[1], true)));
+}
+// remote_unsure says (once, until it clears) that snapshots of $label are
+// kept because $unknown servers (remote_shares) could not be asked: one of
+// them may be the only base there. True when there are any.
+function remote_unsure($label, $unknown, $say) {
+  $had = asleep_once("prune:$label", (bool)$unknown);
+  if ($unknown && !$had) {
+    $why = implode('; ', array_map(fn($n, $w) => "$n: $w", array_keys($unknown), $unknown));
+    $say("$label: nothing pruned, cannot tell which snapshots are replication bases ($why). Pruning goes on once it answers, or is unticked under Remote > Send to");
+  }
+  return (bool)$unknown;
 }

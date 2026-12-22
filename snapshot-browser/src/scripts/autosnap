@@ -8,6 +8,7 @@
 // (and to the terminal or task window when run by hand).
 define('SNAPSHOT_BROWSER_CLI', 1);
 require_once __DIR__.'/../include/lib.php';
+require_once __DIR__.'/../include/remote.php';
 
 const LOG = '/var/log/snapshot-browser-autosnap.log';
 $opt = getopt('n', ['dry-run', 'job:', 'quiet']);
@@ -106,13 +107,19 @@ foreach ($jobs as $j) {
     // replication schedule's to prune.
     if (!$dry && $due) $items = listing($top, $z, $fs, false);
     shares($items, $pools, $j['pool'], $fs, $top);
-    $pruned = 0;
-    foreach ($targets as $t) {
-      if (!isset($items[$t])) continue;
+    $expired = function($t) use (&$items, $j) {
+      if (!isset($items[$t])) return [];
       $protect = [];
       foreach ($items[$t]['snaps'] as $n => $sn) if (!empty($sn['base']) || !empty($sn['holds'])) $protect[$n] = 1;
       $mine = array_keys(array_filter($items[$t]['snaps'], fn($sn) => empty($sn['recv'])));
-      foreach (autosnap_expired($j['keep'], $mine, $protect) as $n) {
+      return autosnap_expired($j['keep'], $mine, $protect);
+    };
+    // Paired servers are asked for their bases only when there is
+    // something to prune; with one not answering, nothing is.
+    if (array_filter($targets, $expired) && remote_unsure($label, remote_shares($items, $j['pool'], $fs, $top), 'say')) $targets = [];
+    $pruned = 0;
+    foreach ($targets as $t) {
+      foreach ($expired($t) as $n) {
         say("$label: prune ".($t === $rel ? '' : $show($t).' @ ').$n);
         if ($dry) { $pruned++; continue; }
         if (stopping()) throw new RuntimeException("stopping, not finished ($pruned pruned)");

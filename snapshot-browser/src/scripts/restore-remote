@@ -2,7 +2,8 @@
 # restore-remote <zfs|btrfs> <server> <host> <port> <its pool> <rel> <snap> <target pool> <target zfs root|->
 # Brings snapshot <snap> of <rel> back from <its pool> on a paired server
 # that received it from this one: one send stream, the changes since the newest earlier
-# snapshot both ends have (a full copy when there is none), received:
+# snapshot both ends have (by zfs guid or btrfs uuid, not by name; a full
+# copy when there is none), received:
 #   btrfs: into /mnt/<target>/.snapshots/<rel>/, as a snapshot of <rel>
 #   zfs:   into <target>/<this server>/<rel> (read-only, unmounted; its
 #          parents unmounted too), never into a live dataset
@@ -43,24 +44,31 @@ trap abort TERM INT HUP
 say "Restoring $rel@$want from $server to $tpool"
 # The server's snapshots of <rel>, oldest first.
 list=$(remote list "$rpool" "$rel" 2>"$tmp/err") || fail "$(why "$tmp/err")"
-# shellcheck disable=SC2016 # PHP code, not shell
-mapfile -t there < <(php -r '$j = json_decode(stream_get_contents(STDIN), true); foreach ($j["snaps"] ?? [] as $s) echo "$s\n";' <<<"$list")
-declare -A here=()
+grep -q '"ids":' <<<"$list" || fail "$server runs a different version of the plugin; update both"
+mapfile -t there < <(snaps_there <<<"$list")
+declare -A here=()  # id => name here
 if [ "$fs" = zfs ]; then
     dst=$tz/$(hostname)/$rel
     if zfs list -H "$dst" >/dev/null 2>&1; then
-        while read -r s; do here[${s#*@}]=1; done < <(zfs list -H -o name -t snapshot -d 1 "$dst")
+        while read -r s id; do here[$id]=$s; done < <(snaps_here zfs "$dst")
     fi
 else
     tdir="/mnt/$tpool/.snapshots/$rel"
-    for s in "$tdir"/*; do [ -d "$s" ] && [ ! -e "$tdir/.${s##*/}.receiving" ] && here[${s##*/}]=1; done
+    while read -r s ids; do
+        [ -e "$tdir/.$s.receiving" ] && continue
+        for id in $ids; do here[$id]=$s; done
+    done < <(snaps_here btrfs "/mnt/$tpool" "$rel")
 fi
-[ -n "${here[$want]:-}" ] && { say "Already here: $want"; rm -rf "$tmp"; exit 0; }
 # The parent: the newest snapshot before it that both ends have.
 parent="" found=false
-for s in "${there[@]}"; do
-    [ "$s" = "$want" ] && { found=true; break; }
-    [ -n "${here[$s]:-}" ] && parent=$s
+for l in "${there[@]}"; do
+    read -r id s <<<"$l"
+    if [ "$s" = "$want" ]; then
+        found=true
+        [ "${here[$id]:-}" = "$want" ] && { say "Already here: $want"; rm -rf "$tmp"; exit 0; }
+        break
+    fi
+    [ -n "${here[$id]:-}" ] && parent=$s
 done
 $found || fail "$server has no copy $rel@$want"
 

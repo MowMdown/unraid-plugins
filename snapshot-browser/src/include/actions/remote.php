@@ -35,6 +35,20 @@ case 'remotetargets':
   }
   $fs = (string)($_POST['fs'] ?? '');
   reply(['targets' => (object)remote_targets($fs)]);
+case 'remotebases':
+  // The replication bases on every paired server sent to, asked now:
+  // pool => name => snapshot => ["<server>/<its pool>"], and the servers
+  // that could not be asked. The pages fetch it after their listing, so a
+  // server that is off never holds them up.
+  $bases = $unknown = [];
+  $r = remote_copies();
+  foreach ($r['copies'] || $r['unknown'] ? $pools : [] as $id => $p) {
+    if (!array_filter(array_keys($r['copies']), fn($s) => strpos((string)$s, "$id/") === 0)) $its = [];
+    else $its = try_listing("/mnt/$id", $p['z'] ?? '', $p['fs'], false) ?? [];
+    $unknown += remote_shares($its, $id, $p['fs'], "/mnt/$id");
+    foreach ($its as $n => $it) foreach ($it['snaps'] as $s => $sn) if (isset($sn['remote'])) $bases[$id][$n][$s] = $sn['remote'];
+  }
+  reply(['bases' => (object)$bases, 'unknown' => (object)$unknown]);
 case 'remoteinv':
   // Every copy kept for this server on one paired server.
   $d = remote_send((string)($_POST['server'] ?? '')) ?? fail('No such paired server');
@@ -43,11 +57,9 @@ case 'remoteinv':
   // Where each could come back to: pools of its kind here.
   $to = [];
   foreach ($pools as $id => $p) $to[$p['fs']][] = $id;
-  // The base kept for each copy there (the newest sent), to mark it:
-  // "<pool>/<rel>" => ["<its pool>" => snapshot].
+  // The base of each copy there (the newest one its source here still
+  // has), to mark it: "<pool>/<rel>" => ["<its pool>" => snapshot there].
   $bases = [];
-  foreach (remote_bases() as $src => $there) foreach ((array)$there as $t => $n)
-    if (strpos($t, "$d[name]/") === 0) $bases[$src][substr($t, strlen($d['name']) + 1)] = $n;
   // Which copies are live on each pool here, so the popup offers what fits:
   // "<pool>" => ["<rel>" => [at, its taken time]] (at: btrfs, what it was made from).
   // Only pools of a kind the copies could go to are listed.
@@ -58,6 +70,12 @@ case 'remoteinv':
     if (!$names || !isset($kinds[$p['fs']])) continue;
     $its = try_listing("/mnt/$id", $p['z'] ?? '', $p['fs'], false);
     if ($its === null) continue;
+    $uuids = $p['fs'] == 'btrfs' ? btrfs_ids("/mnt/$id") : [];
+    foreach ($inv['pools'] as $rpool => $t) foreach ($t['copies'] ?? [] as $c) {
+      if ($t['fs'] !== $p['fs'] || strpos($c['from'], "$id/") !== 0) continue;
+      $both = shared_snaps(snap_ids($its[substr($c['from'], strlen($id) + 1)]['snaps'] ?? [], $p['fs'], "/mnt/$id", $uuids), (array)($c['ids'] ?? []));
+      if ($both) $bases[$c['from']][$rpool] = end($both);
+    }
     foreach (array_keys($names) as $n)
       if (isset($its[$n]) && empty($its[$n]['orphan']) && empty($its[$n]['recv'])) {
         $at = $its[$n]['at'] ?? null;

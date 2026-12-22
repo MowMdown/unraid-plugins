@@ -3,7 +3,8 @@
 # Sends <pool>/<rel> to a paired server, which receives it natively on
 # <its pool> (one it offers this server, see include/remote.php), as a
 # replication between local pools would. Like scripts/replicate it sends the
-# autosnaps that came after the newest snapshot the server already has,
+# autosnaps that came after the newest snapshot both servers have (the
+# base, found by zfs guid or btrfs uuid, not by name),
 # oldest first, each as the changes since the one before; with none newer
 # it first takes autosnap_<now>_<suffix> (default d). The first send, or
 # one with nothing in common, is a full copy.
@@ -63,41 +64,53 @@ lock=/var/run/snapshot-browser-remote-$(printf '%s' "$name>$server/$rpool" | md5
 exec 8>"$lock"
 flock -n 8 || fail "a replication of $name to $server/$rpool is already running"
 info=$(remote info 2>"$tmp/err") || fail "$(why "$tmp/err")"
-[ "$(json protocol <<<"$info")" = 3 ] || fail "$server runs a different version of the plugin; update both"
+[ "$(json protocol <<<"$info")" = 4 ] || fail "$server runs a different version of the plugin; update both"
 rfs=$(json "pools.$rpool.fs" <<<"$info")
 [ -n "$rfs" ] || fail "$server does not offer /mnt/$rpool to this server (or it is not mounted there)"
 [ "$rfs" = "$fs" ] || fail "/mnt/$rpool on $server is $rfs, not $fs"
 # shellcheck disable=SC2016 # PHP code, not shell
 rfree=$(php -r '$j = json_decode(stream_get_contents(STDIN), true); printf("%.0f", $j["pools"][$argv[1]]["free"] ?? 0);' "$rpool" <<<"$info")
-# The snapshots of <rel> the server has received.
-there=$(remote list "$rpool" "$rel" 2>"$tmp/err") || fail "$(why "$tmp/err")"
-declare -A have=()
-# shellcheck disable=SC2016
-while read -r s; do [ -n "$s" ] && have[$s]=1; done < <(php -r '$j = json_decode(stream_get_contents(STDIN), true); foreach ($j["snaps"] ?? [] as $s) echo "$s\n";' <<<"$there")
+# The snapshots of <rel> the server has received, by the id of the snapshot
+# here each is a copy of: zfs its guid, btrfs its uuid (received_uuid there).
+answer=$(remote list "$rpool" "$rel" 2>"$tmp/err") || fail "$(why "$tmp/err")"
+declare -A have=() named=() rank=()
+newest=""  # its newest: id
+while read -r id s; do have[$id]=$s named[$s]=$id rank[$id]=${#rank[@]} newest=$id; done < <(snaps_there <<<"$answer")
 
-# Local snapshots, oldest first.
+# Local snapshots, oldest first: "<name> <id>...".
 if [ "$fs" = zfs ]; then
     src=$ds/$rel
     zfs list -H "$src" >/dev/null 2>&1 || fail "no dataset $src"
-    mapfile -t local < <(zfs list -H -o name -t snapshot -d 1 -s createtxg "$src" | sed 's/.*@//')
+    mapfile -t local < <(snaps_here zfs "$src")
     raw=()
     e=$(zfs get -H -o value encryption "$src")
     [ -n "$e" ] && [ "$e" != off ] && raw=(-w)
 else
     src="/mnt/$spool/$rel" sdir="/mnt/$spool/.snapshots/$rel"
     [ -d "$src" ] || fail "no subvolume $src"
-    # Read-only subvolumes right in .snapshots/<rel>, by path (a name
-    # can hold regex characters such as +).
-    mapfile -t local < <(btrfs subvolume list -r "/mnt/$spool" | while IFS= read -r l; do
-        p=${l#* path }; p=${p#<FS_TREE>/}; n=${p#".snapshots/$rel/"}
-        [ "$n" != "$p" ] && [[ $n != */* ]] && echo "$n"
-    done)
+    mapfile -t local < <(snaps_here btrfs "/mnt/$spool" "$rel")
 fi
-# The newest one the server has is the base; the autosnaps after it go.
-base="" after=()
-for s in "${local[@]}"; do
-    if [ -n "${have[$s]:-}" ]; then base=$s after=(); continue; fi
+# The newest copy on the server that is here too is the base (as
+# shared_snaps in remote.php picks it); the autosnaps after it go.
+# there: its name on the server, which may differ (renamed since).
+base="" there="" baseid="" after=()
+for l in "${local[@]}"; do
+    read -r s ids <<<"$l"
+    for id in $ids; do
+        [ -n "${have[$id]:-}" ] || continue
+        if [ -z "$baseid" ] || [ "${rank[$id]}" -gt "${rank[$baseid]}" ]; then base=$s there=${have[$id]} baseid=$id after=(); fi
+        continue 2
+    done
     case $s in autosnap_*) after+=("$s") ;; esac
+done
+# zfs only takes changes on top of its newest snapshot, and a full copy
+# only where there is none. Say so before anything is taken or sent.
+if [ "$fs" = zfs ] && [ -n "$newest" ] && [ "$baseid" != "$newest" ]; then
+    if [ -z "$base" ]; then fail "the copy on $server/$rpool shares no snapshot with $name any more. Remove the copy on $server to send it in full again"
+    else fail "the newest snapshot of the copy on $server/$rpool, ${have[$newest]}, is gone here, and zfs only takes changes on top of it. On $server, delete the snapshots newer than $there, or the whole copy to send it in full again"; fi
+fi
+for n in "${after[@]}"; do
+    [ -z "${named[$n]:-}" ] || fail "$server already has a different snapshot named $n (not a copy of this one). Rename or delete one of them"
 done
 if [ ${#after[@]} -eq 0 ]; then
     n="autosnap_${ts}_$sfx"
@@ -114,7 +127,7 @@ if [ ${#after[@]} -eq 0 ]; then
     after=("$n")
 fi
 
-prev=$base
+prev=$base  # and its name there: $there
 for n in "${after[@]}"; do
     if [ "$fs" = zfs ]; then
         send=(zfs send "${raw[@]}")
@@ -135,7 +148,7 @@ for n in "${after[@]}"; do
     # In the background so a signal is handled at once; each part's exit
     # code goes to a file, as a failed send still ends the stream cleanly.
     (
-        "${send[@]}" 2>"$tmp/send.err" | tee >(sha256sum >"$tmp/sum") | remote recv "$rpool" "$rel" "$n" "$fs" "${prev:--}" "$name" >"$tmp/put" 2>"$tmp/err"
+        "${send[@]}" 2>"$tmp/send.err" | tee >(sha256sum >"$tmp/sum") | remote recv "$rpool" "$rel" "$n" "$fs" "${there:--}" "$name" >"$tmp/put" 2>"$tmp/err"
         echo "${PIPESTATUS[*]}" >"$tmp/st"
     ) &
     wait $!
@@ -155,15 +168,7 @@ for n in "${after[@]}"; do
     remote commit "$rpool" "$rel" "$n" "$size" "$sum" >/dev/null 2>"$tmp/err" || fail "$(why "$tmp/err")"
     say "  received $n on $server ($(numfmt --to=iec "$size" 2>/dev/null || echo "$size bytes"))"
     [ "$made" = "$src@$n" ] || [ "$made" = "${sdir:-}/$n" ] && made=""
-    prev=$n
-    # The new base there, kept so pruning here never takes it (lib.php shares).
-    # Under a lock: replications to other targets write the file too.
-    # shellcheck disable=SC2016 # PHP code, not shell
-    php -r '$f = $argv[1]; $l = fopen("/var/run/snapshot-browser-remote-bases.lock", "c"); flock($l, LOCK_EX);
-      $b = @json_decode(@file_get_contents($f), true) ?: [];
-      $b[$argv[2]][$argv[3]] = $argv[4];
-      @file_put_contents("$f.tmp", json_encode($b, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n") !== false && rename("$f.tmp", $f);' \
-      "$conf/remote-bases.json" "$name" "$server/$rpool" "$n" || say "  could not record $n as the base on $server/$rpool"
+    prev=$n there=$n
     rm -f "$tmp/sum"
 done
 rm -rf "$tmp"

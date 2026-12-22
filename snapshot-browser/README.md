@@ -99,8 +99,7 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - **Send to**: tick the servers to replicate to. The plug icon tests the
   login and fetches the pools that server offers (**Receives on**); each
   shows in Replicate under **Paired servers** as `server/pool` for sources of
-  the same kind (btrfs to btrfs, zfs to zfs). Unticking one forgets the bases
-  kept for it.
+  the same kind (btrfs to btrfs, zfs to zfs).
 - **Accept from**: tick the servers allowed to send here, the pools or disks
   each may send to and, optionally, the hosts it may connect from. Its key
   goes into root's authorized_keys locked down: one forced command
@@ -131,9 +130,19 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - **Scheduled replication** (Schedules tab) can target `server/pool` too, with
   the same Mirror source or retention policy pruning as a local target. The
   copies there are pruned through the same forced command, which deletes only
-  copies that server sent and never its newest one. The source keeps the last
-  snapshot sent to each server (`remote-bases.json` on flash) as its base. The
+  copies that server sent and never its newest one. The
   receiving server's own schedules leave received copies alone.
+- **Replication base**: the newest snapshot both servers have, found each time
+  by comparing the two servers' snapshots by zfs guid or btrfs uuid
+  (received_uuid on the copy), never by name. No record of it is kept, so
+  renaming or deleting snapshots outside the plugin can't put it out of step.
+  Before a schedule prunes anything on the source, it asks every server under
+  **Send to** (with pools of that kind) for its copies and keeps the bases. A
+  server that can't be asked could hold the only shared snapshot, so nothing is
+  pruned on those pools until it answers or is unticked; the log says so. When
+  nothing is shared any more, btrfs sends a full copy; zfs can't on top of an
+  existing copy, so the replication stops and says what to remove there. Both
+  servers need the same plugin version.
 
 ## File browser
 
@@ -144,8 +153,10 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   **Fast forward**
 - **Restore** (Action menu on a file or folder): pick a snapshot version, then
   restore a copy next to it or replace the current one
-- **History** (Action menu on a file): every snapshot version as gray rows under
-  the file, to download or restore; pick it again to hide them
+- **History** (Action menu on a file): its earlier versions as gray rows
+  under the file, to download or restore; pick it again to hide them. Each
+  version (by size and modified time) shows once, from the newest snapshot that
+  has it; those the same as the file now are left out
 - Deleted files and folders still in a snapshot show as gray rows where they
   were, and can be restored in place (newest 50 snapshots checked); a deleted
   folder opens its copy in the snapshot

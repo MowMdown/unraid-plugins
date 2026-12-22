@@ -46,7 +46,7 @@ if (in_array($cmd, ['versions', 'download', 'restore'])) {
       $i['name'] = $aw['name'] ?? $s;
       $i['pool'] = $aw['pool'] ?? $pool;
       $i['path'] = $sp;
-      $i['created'] = ($aw ?? $items[$crel]['snaps'][$s])['created'];
+      $i['created'] = $aw['created'] ?? $items[$crel]['snaps'][$s]['taken'];
       $i['same'] = $cur && $i['type'] == $cur['type'] && $i['size'] === $cur['size'] && $i['mtime'] == $cur['mtime'];
       $vers[] = $i;
     }
