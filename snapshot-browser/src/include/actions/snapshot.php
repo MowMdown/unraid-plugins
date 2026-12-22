@@ -28,6 +28,7 @@ case 'snapshots':
     if (!empty($_POST['recursive']))
       foreach ($items as $k => $_) if ($k !== '' && ($r === '' || strpos($k, "$r/") === 0) && $ok($k)) $todo[$k] = 1;
   }
+  $unknown = count($failed);
   $names = [];
   foreach (array_keys($todo) as $r) {
     $r = (string)$r;
@@ -46,7 +47,7 @@ case 'snapshots':
     if ($rc != 0) $failed[] = trim($err);
   }
   if ($cmd == 'snapshot' && $failed && count($todo) <= 1) fail(implode("\n", $failed));
-  reply(['ok' => true, 'failed' => $failed, 'count' => count($todo) - count($failed)]);
+  reply(['ok' => true, 'failed' => $failed, 'count' => count($todo) - (count($failed) - $unknown)]);
 
 case 'renamesnap':
   if (!$isSnap) fail('Unknown snapshot');

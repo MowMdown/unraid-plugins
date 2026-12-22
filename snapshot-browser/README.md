@@ -14,7 +14,8 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   tagged `snapshot-browser:manual`. btrfs has no holds.
 - **Destructive mode** (switch above the table, off by default) shows Delete,
   and on each snapshot **Rollback**. zfs keeps what the dataset was as
-  `<name>.prev`, with its newer snapshots, and **Revert** swaps the two back;
+  `<name>.prev` (`.<name>.prev` at the top of a pool, so it isn't a share),
+  with its newer snapshots, and **Revert** swaps the two back;
   only a pool's root dataset uses `zfs rollback`, which deletes the newer
   snapshots (held ones block it). btrfs swaps the subvolume for a writable copy
   of the snapshot and keeps all snapshots; changes since are lost. A btrfs

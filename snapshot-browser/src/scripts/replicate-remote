@@ -34,6 +34,13 @@ check_server() {
     [ "$kind" = "$fs" ] || fail "/mnt/$rpool on $server is $kind, not $fs"
     free=$(field pools "$rpool" free <<<"$answer")
 }
+# stream <snapshot>: the send itself. Each part's exit code goes to a file, as
+# a failed send still ends the stream cleanly.
+stream() {
+    "${send[@]}" 2>"$tmp/send.err" | tee >(sha256sum >"$tmp/sum") |
+        remote recv "$rpool" "$rel" "$1" "$fs" "${there:--}" "$name" $aside >"$tmp/got" 2>"$tmp/err"
+    echo "${PIPESTATUS[*]}" >"$tmp/st"
+}
 # send_one <snapshot>: sends it as the changes since $prev, if there is one.
 # The server answers with the size and sha256 it got; only when they match
 # what left here is the copy kept (commit).
@@ -41,15 +48,8 @@ send_one() {
     local send st sum size
     if [ "$fs" = zfs ]; then send=(zfs send "${raw[@]}" ${prev:+-i "@$prev"} "$src@$1")
     else send=(btrfs send -q ${prev:+-p "$sdir/$prev"} "$sdir/$1"); fi
-    # Each part's exit code goes to a file, as a failed send still ends the
-    # stream cleanly.
     rm -f "$tmp/sum"
-    (
-        "${send[@]}" 2>"$tmp/send.err" | tee >(sha256sum >"$tmp/sum") |
-            remote recv "$rpool" "$rel" "$1" "$fs" "${there:--}" "$name" $aside >"$tmp/got" 2>"$tmp/err"
-        echo "${PIPESTATUS[*]}" >"$tmp/st"
-    ) &
-    wait $!
+    in_background stream "$1"
     grep -v '^At subvol' "$tmp/send.err"
     read -ra st <"$tmp/st"
     # The server's reason first: a refused receive also stops the send.

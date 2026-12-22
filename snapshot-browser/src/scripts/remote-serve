@@ -137,12 +137,16 @@ function mine($rel) {
 // in_use: rel here holds something with no tag: a share of this server
 // that happens to be named <server>/<rel> (btrfs: the subvolume, and
 // .snapshots/<server>/<rel> holds its own snapshots), snapshots of it, or
-// copies from one of its own pools.
+// copies from one of its own pools. Folders that lead to copies of what is
+// inside rel don't count, nor does a copy that was cut off.
 function in_use($rel) {
   global $fs, $top, $peer;
   if ($fs == 'zfs') return is_dataset(ds($rel));
   if (file_exists("$top/$peer/$rel")) return true;
-  foreach (@scandir(sdir($rel)) ?: [] as $e) if ($e[0] !== '.') return true;
+  foreach (@scandir(sdir($rel)) ?: [] as $e) {
+    // A subvolume root is inode 256.
+    if ($e[0] !== '.' && @fileinode(sdir($rel)."/$e") === 256 && !file_exists(mark($rel, $e))) return true;
+  }
   return false;
 }
 // uncommitted: copies of rel that arrived but were never committed (the
@@ -278,7 +282,13 @@ function zfs_recv($rel, $snap, $parent, $aside) {
   $ds = ds($rel);
   $new = ['zfs', 'recv', '-u', '-o', 'canmount=noauto', '-o', 'readonly=on'];
   if (is_dataset($ds)) {
-    if ($parent !== '') return ['zfs', 'recv', '-u', "$ds@$snap"];
+    if ($parent !== '') {
+      // Dropping an uncommitted copy takes its snapshot but not its changes,
+      // and zfs only receives on top of an unchanged snapshot. While it is
+      // read-only nobody else changed it.
+      if (zprop($ds, 'readonly')[0] === 'on') run(['zfs', 'rollback', "$ds@$parent"]);
+      return ['zfs', 'recv', '-u', "$ds@$snap"];
+    }
     if (!$aside) bail("$ds already exists here; it can only take changes since a snapshot it has");
     $staged = true;
     return array_merge($new, [stage($rel)."@$snap"]);
@@ -320,6 +330,7 @@ function take_in($recv, $rel, $snap) {
     proc_terminate($p);
     proc_close($p);
     drop($rel, $snap);
+    if (file_exists(STOPPING)) bail('its array is stopping');
     exit(1);
   });
   $in = fopen('php://stdin', 'rb');
@@ -399,7 +410,12 @@ function serve_get($rel, $snap, $parent) {
   if ($fs == 'zfs') $send = ['zfs', 'send', '-w', ...($parent !== '' ? ['-i', "@$parent"] : []), ds($rel)."@$snap"];
   else $send = ['btrfs', 'send', '-q', ...($parent !== '' ? ['-p', sdir($rel)."/$parent"] : []), sdir($rel)."/$snap"];
   $p = proc_open($send, [0 => ['file', '/dev/null', 'r'], 1 => STDOUT, 2 => STDERR], $pipes);
-  exit(is_resource($p) && proc_close($p) == 0 ? 0 : 1);
+  if (!is_resource($p)) bail("cannot run $send[0]");
+  // The send must not outlive this: it would keep the pool busy. Polled, as
+  // proc_close would hold a signal up until the send ends.
+  on_hangup(function() use ($p) { proc_terminate($p); exit(1); });
+  while (($status = proc_get_status($p))['running']) usleep(100000);
+  exit($status['exitcode'] == 0 ? 0 : 1);
 }
 // delete: pruning by the sender's schedule. Never the newest copy, which the
 // next send builds on.

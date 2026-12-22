@@ -19,13 +19,12 @@ fail() {
 # ---- Stopped part way ----
 # Array stopping, plugin removed or task closed: take back the half-received
 # copy, so it is never used as a base, and the autosnap taken for this run if
-# it never made it across. Sends run in the background (& and wait), so a
-# signal is handled at once, not when they end.
+# it never made it across. Sends run in_background, so a signal is handled at
+# once, not when they end.
 abort() {
     trap - TERM INT HUP
     say "Stopping: cleaning up"
-    killtree $$
-    wait 2>/dev/null
+    stop_job
     drop_partial
     if [ -n "$made" ]; then
         # A send still letting go of it makes the delete fail for a moment.
@@ -34,7 +33,29 @@ abort() {
     fail "stopped before it finished; nothing was left half done"
 }
 trap abort TERM INT HUP
-killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; kill -TERM "$c" 2>/dev/null; done; }
+# in_background <function> [args]: runs it and waits for it. It gets a process
+# group of its own: stop-runs stops the shell that runs the function too, and
+# by the group stop_job still finds the send that shell leaves behind.
+job=""
+in_background() {
+    local rc
+    set -m
+    "$@" &
+    job=$!
+    set +m
+    wait "$job"
+    rc=$?
+    job=""
+    return $rc
+}
+# stop_job stops all of it; a pool can't unmount while a send goes on.
+stop_job() {
+    [ -n "$job" ] || return 0
+    kill -TERM -- "-$job" 2>/dev/null
+    wait "$job" 2>/dev/null
+    for _ in {1..50}; do kill -0 -- "-$job" 2>/dev/null || return 0; sleep 0.2; done
+    kill -KILL -- "-$job" 2>/dev/null
+}
 delete_snapshot() {
     if [ "$fs" = zfs ]; then zfs destroy "$1" 2>/dev/null; else btrfs subvolume delete "$1" >/dev/null 2>&1; fi
 }
@@ -44,8 +65,16 @@ drop_partial() {
         [ -e "$partial" ] && btrfs subvolume delete "$partial" >/dev/null
         rm -f "$(mark "$partial")"
     elif zfs list -H "$partial" >/dev/null 2>&1; then
-        # A dataset made by this receive goes with what it holds.
-        if [[ $partial == *@* ]]; then zfs destroy "$partial"; else zfs destroy -r "$partial"; fi
+        # A dataset made by this receive goes with what it holds. Without its
+        # last snapshot one goes back to the snapshot before, as zfs only
+        # receives on top of an unchanged one.
+        if [[ $partial == *@* ]]; then
+            local ds=${partial%@*}
+            zfs destroy "$partial"
+            zfs rollback "$(zfs list -H -o name -t snapshot -S createtxg -d 1 "$ds" | head -1)"
+        else
+            zfs destroy -r "$partial"
+        fi
     fi
     partial=""
 }

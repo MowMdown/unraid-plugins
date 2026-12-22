@@ -2,7 +2,7 @@
 // server holds from this one, the pool here to fetch it into, and what to do
 // with it once it is here.
 (() => {
-  const { esc, option, poolName, baseName, info, error, ask, post, pickRow } = sb;
+  const { esc, option, poolName, baseName, prevName, info, error, ask, post, pickRow } = sb;
   const WARNING = '#e68a00';
   const DANGER = '#d44';
   const colored = (color, text) => `<span style="color:${color}">${text}</span>`;
@@ -105,7 +105,7 @@
       $('#sbm-action').html(options.join(''));
 
       const { action } = picked();
-      const lost = copy.fs == 'zfs' ? `Old data is kept as ${esc(name)}.prev.` : 'This cannot be undone.';
+      const lost = copy.fs == 'zfs' ? `Old data is kept as ${esc(baseName(prevName(copy.rel)))}.` : 'This cannot be undone.';
       const notes = {
         next: 'Creates a new copy next to existing data, nothing overwritten.',
         restore: `Makes a writable <b>${esc(copy.rel)}</b> there.`,

@@ -4,7 +4,7 @@
 //   dataset or subvolume its snapshots, Take snapshot, Replicate, Roll back
 // - rows for received copies, and for deleted files still in a snapshot
 $(() => {
-  const { esc, icon, option, count, baseName, parentOf, trimSlash, size, stamp } = sb;
+  const { esc, icon, option, count, baseName, prevName, parentOf, trimSlash, size, stamp } = sb;
   const { browseLink, later, success, ask, askSnapshot, askRestore, askReplicate, picker, picked, wirePicker } = sb;
 
   const dir = new URLSearchParams(location.search).get('dir') || '';
@@ -279,6 +279,7 @@ $(() => {
     );
   }
 
+  const keptAs = (rel) => esc(baseName(prevName(rel)));
   // Rolls back or fast forwards the whole subvolume/dataset to a snapshot in
   // list, or to a copy replicated to another pool (btrfs).
   function goTo(path, list, copies, forward) {
@@ -292,7 +293,7 @@ $(() => {
       : `Everything in <b>${name}</b> goes back to the snapshot below. Changes made since then are lost.`;
     const kept =
       fs == 'zfs'
-        ? `What it is now is kept as <b>${name}.prev</b> with its newer snapshots. Revert undoes the rollback.`
+        ? `What it is now is kept as <b>${keptAs(rels[path])}</b> with its newer snapshots. Revert undoes the rollback.`
         : 'Its snapshots are kept.<br><br><b>This cannot be undone.</b>';
     const text = `${what}<br><br>${picker(all, pool)}${kept}`;
     const options = { type: 'warning', customClass: 'sb-pickw', confirmButtonText: word };
@@ -313,7 +314,7 @@ $(() => {
     const several = prevs.length > 1;
     const options = prevs.map((rel) => option(rel, baseName(rel))).join('');
     const text = `<b>${name}</b> goes back to how it was before ${several ? 'the rollback you pick' : 'its rollback'}.
-      What it is now is kept as <b>${name}.prev</b>, so you can revert to that too.
+      What it is now is kept as <b>${keptAs(browser.info.rels[path])}</b>, so you can revert to that too.
       ${several ? `<br><br><select id="sb-prev">${options}</select>` : ''}`;
     ask({ title: `Revert ${name}?`, type: 'warning', confirmButtonText: 'Revert', text }, () => {
       const rel = several ? $('#sb-prev').val() : prevs[0];

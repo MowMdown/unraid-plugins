@@ -13,7 +13,9 @@ if ($inner === '') fail('Use the '.ucfirst($kind)."s tab for a whole $kind");
 
 if ($cmd == 'versions') {
   $now = info($live);
-  $same = fn($v) => $now && $v['type'] == $now['type'] && $v['size'] === $now['size'] && $v['mtime'] == $now['mtime'];
+  // Never said of a folder: its time doesn't change with what is deeper in it.
+  $same = fn($v) => $now && $v['type'] != 'd'
+    && $v['type'] == $now['type'] && $v['size'] === $now['size'] && $v['mtime'] == $now['mtime'];
   $versions = [];
   foreach (snapkeys($items, $own, $fs) as $s) {
     $path = snappath($items, $own, $s, $inner);

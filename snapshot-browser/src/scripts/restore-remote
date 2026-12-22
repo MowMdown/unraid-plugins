@@ -70,11 +70,11 @@ else
 fi
 
 if [ -n "$parent" ]; then say "Fetching $want (changes since $parent)"; else say "Fetching $want (full copy)"; fi
-(
+fetch() {
     remote get "$rpool" "$rel" "$want" ${parent:+"$parent"} 2>"$tmp/err" | "${recv[@]}"
     echo "${PIPESTATUS[*]}" >"$tmp/st"
-) &
-wait $!
+}
+in_background fetch
 if [ "$(<"$tmp/st")" != "0 0" ]; then
     drop_partial
     fail "receiving $want: $(why "$tmp/err")"

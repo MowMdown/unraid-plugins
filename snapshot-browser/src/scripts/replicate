@@ -21,17 +21,16 @@ send_recv() {
     local send=()
     while [ "$1" != -- ]; do send+=("$1"); shift; done
     shift
-    "${send[@]}" | "$@" &
-    wait $!
+    "${send[@]}" | "$@"
 }
 send_zfs() {
     if [ -n "$prev" ]; then
         zfs list -H "$dst@$1" >/dev/null 2>&1 && fail "$dst@$1 already exists"
         partial="$dst@$1"
-        send_recv zfs send -i "@$prev" "$src@$1" -- zfs recv -u "$dst@$1"
+        in_background send_recv zfs send -i "@$prev" "$src@$1" -- zfs recv -u "$dst@$1"
     else
         partial=$dst
-        send_recv zfs send "$src@$1" -- zfs recv -u -o canmount=noauto -o readonly=on "$dst@$1"
+        in_background send_recv zfs send "$src@$1" -- zfs recv -u -o canmount=noauto -o readonly=on "$dst@$1"
     fi
 }
 send_btrfs() {
@@ -39,9 +38,9 @@ send_btrfs() {
     : >"$(mark "$tdir/$1")" || fail "cannot mark $tdir/$1 as receiving"
     partial="$tdir/$1"
     if [ -n "$prev" ]; then
-        send_recv btrfs send -p "$sdir/$prev" "$sdir/$1" -- btrfs receive "$tdir"
+        in_background send_recv btrfs send -p "$sdir/$prev" "$sdir/$1" -- btrfs receive "$tdir"
     else
-        send_recv btrfs send "$sdir/$1" -- btrfs receive "$tdir"
+        in_background send_recv btrfs send "$sdir/$1" -- btrfs receive "$tdir"
     fi || return
     keep_copy "$tdir/$1"
 }

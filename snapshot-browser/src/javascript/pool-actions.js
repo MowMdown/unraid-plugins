@@ -2,7 +2,8 @@
 // data-a in pool-table.js, called with the table, the row's subvolume or
 // dataset (rel), its snapshot and, on a plain folder's row, the folder.
 (() => {
-  const { esc, count, poolName, when, ask, error, info, success, askSnapshot, askRestore, askReplicate } = sb;
+  const { esc, count, poolName, baseName, prevName, when, ask, error, info, success } = sb;
+  const { askSnapshot, askRestore, askReplicate } = sb;
   const { sentTo } = SbPoolTable;
 
   const BASE_WARNING =
@@ -137,7 +138,7 @@
       const how = table.zfs
         ? 'which needs free space as big as the folder unless the pool has block cloning.'
         : 'with reflinks, which take no extra space.';
-      const kept = `${rel === '' ? '.' : ''}${folder}.prev`;
+      const kept = baseName(prevName(rel === '' ? folder : `${rel}/${folder}`));
       const text = `Makes <b>${esc(folder)}</b> a ${table.kind}. Its files are copied in${table.zfs ? ',' : ''} ${how}
         <br><br>The folder is kept as <b>${esc(kept)}</b> until you delete it.`;
       ask({ title: `Convert ${esc(folder)}?`, type: 'info', text, confirmButtonText: 'Convert' }, () =>
@@ -146,9 +147,10 @@
     },
 
     revert(table, rel) {
-      const prev = esc(table.items[rel].prev);
+      const { prev: live } = table.items[rel];
+      const prev = esc(live);
       const text = `<b>${prev}</b> goes back to how it was before its rollback (<b>${esc(rel)}</b>). What it is now
-        is kept as <b>${prev}.prev</b>, so you can revert to that too.`;
+        is kept as <b>${esc(prevName(live))}</b>, so you can revert to that too.`;
       ask({ title: `Revert ${prev}?`, text, type: 'warning', confirmButtonText: 'Revert' }, () =>
         table.post({ cmd: 'revert', rel }, (reply) => {
           table.load();
@@ -200,7 +202,7 @@
       ];
       if (!table.zfs) text.push('Its snapshots, newer ones included, are kept.');
       else if (!zfsRoot)
-        text.push(`What it is now is kept as <b>${name}.prev</b>
+        text.push(`What it is now is kept as <b>${esc(prevName(rel))}</b>
           ${newer.length ? `with its ${count(newer.length, 'newer snapshot')}` : ''}. Revert undoes the rollback.`);
       else if (newer.length) text.push(losesNewer(table, it, newer));
       if (!table.zfs || zfsRoot) text.push(NO_UNDO);
