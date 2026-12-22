@@ -137,9 +137,10 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   same kind. Only the changes since the newest earlier snapshot both ends
   still have are sent.
 - **Logins**: all requests to a server share one SSH login, which closes after
-  10 minutes without any (or when the array stops). The pages, pruning
-  and Replicate all ask the servers sent to, so a login shows up in
-  their syslog from time to time without a replication schedule too.
+  10 minutes without any (or when the array stops). Pages go by the servers'
+  last answer; **Refresh** asks them again, as does the first page opened after
+  a replication. Pruning always asks before it deletes, so an hourly snapshot
+  schedule shows up in their syslog without a replication schedule too.
 - **Scheduled replication** (Schedules tab) can target `server/pool` too, with
   the same Mirror source or retention policy pruning as a local target. The
   copies there are pruned through the same forced command, which deletes only

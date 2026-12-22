@@ -33,10 +33,11 @@ case 'remotetargets':
   reply(['targets' => (object)remote_targets((string)($_POST['fs'] ?? ''))]);
 
 case 'remotebases':
-  // The replication bases on every remote server sent to, asked now, and the
-  // servers that could not be asked. The pages fetch it after their listing,
-  // so a server that is off never holds them up.
-  reply(all_bases($pools));
+  // The replication bases on every remote server sent to, and the servers
+  // that could not be asked: by their last answer, or asked now with refresh
+  // (the Refresh button) or when there is none. The pages fetch it after
+  // their listing, so a server that is off never holds them up.
+  reply(all_bases($pools, !empty($_POST['refresh'])));
 
 case 'remoteinv':
   // Every copy kept for this server on one remote server, and where each
@@ -103,15 +104,15 @@ case 'restoreremote':
 
 // all_bases: ['bases' => pool => name => snapshot => ["<server>/<its pool>"],
 // 'unknown' => [server => why it could not be asked]].
-function all_bases($pools) {
+function all_bases($pools, $refresh) {
   $bases = $unknown = [];
-  $r = remote_copies();
+  $r = ($refresh ? null : remote_copies_saved()) ?? remote_copies();
   if (!$r['copies'] && !$r['unknown']) $pools = [];
   foreach ($pools as $id => $p) {
     // Only pools with copies on a server need to be listed.
     $has = array_filter(array_keys($r['copies']), fn($source) => strpos((string)$source, "$id/") === 0);
     $items = $has ? try_listing("/mnt/$id", $p['z'], $p['fs'], false) ?? [] : [];
-    $unknown += remote_shares($items, $id, $p['fs'], "/mnt/$id");
+    $unknown += remote_shares($items, $id, $p['fs'], "/mnt/$id", $r);
     foreach ($items as $rel => $it)
       foreach ($it['snaps'] as $s => $sn) if (isset($sn['remote'])) $bases[$id][$rel][$s] = $sn['remote'];
   }
