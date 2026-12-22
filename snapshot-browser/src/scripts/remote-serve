@@ -351,10 +351,12 @@ function write_all($to, $data) {
 // mark_pending keeps a copy out of use until it is committed with $sum, its
 // "<size> <sha256>", and tags it with where it came from.
 function mark_pending($rel, $snap, $sum, $from) {
-  global $fs, $staged;
+  global $fs, $staged, $top;
   if ($fs == 'btrfs') {
     file_put_contents(mark($rel, $snap), $sum);
     file_put_contents(sdir($rel).'/.snapshot-browser-from', "$from\n");
+    // On disk before the sender hears it arrived (keep_copy in common).
+    must(['btrfs', 'filesystem', 'sync', $top]);
     return;
   }
   run(['zfs', 'set', "snapshot-browser:pending=$sum", ($staged ? stage($rel) : ds($rel))."@$snap"]);
@@ -364,7 +366,7 @@ function mark_pending($rel, $snap, $sum, $from) {
 
 // commit: $args are <size> <sha256>. Keeps the copy if that is what arrived.
 function serve_commit($rel, $snap, $args) {
-  global $fs, $staged;
+  global $fs, $staged, $top;
   $sum = ($args[0] ?? '').' '.strtolower($args[1] ?? '');
   if ($fs == 'zfs') {
     $got = pending(stage($rel)."@$snap");
@@ -376,7 +378,10 @@ function serve_commit($rel, $snap, $args) {
   if ($got !== $sum) { drop($rel, $snap); bail('the copy did not arrive whole'); }
   if ($staged) answer(['ok' => true, 'aside' => swap($rel, $snap)]);
   if ($fs == 'zfs') must(['zfs', 'inherit', 'snapshot-browser:pending', ds($rel)."@$snap"]);
-  else unlink(mark($rel, $snap));
+  else {
+    unlink(mark($rel, $snap));
+    must(['btrfs', 'filesystem', 'sync', $top]);
+  }
   answer(['ok' => true]);
 }
 // pending: what a zfs copy waits to be committed with, '' when it doesn't.

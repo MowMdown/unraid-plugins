@@ -79,6 +79,9 @@ if [ "$(<"$tmp/st")" != "0 0" ]; then
     drop_partial
     fail "receiving $want: $(why "$tmp/err")"
 fi
-[ "$fs" = btrfs ] && rm -f "$(mark "$dst/$want")"
+if [ "$fs" = btrfs ] && ! keep_copy "$dst/$want"; then
+    drop_partial
+    fail "writing $want to disk"
+fi
 rm -rf "$tmp"
 say "Done: $want is in $dst"

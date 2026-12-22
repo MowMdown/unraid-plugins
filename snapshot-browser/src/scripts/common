@@ -52,6 +52,13 @@ drop_partial() {
 # mark <copy>: the file beside a btrfs copy while it is received.
 # scripts/clean-incomplete deletes a marked copy that never finished.
 mark() { echo "${1%/*}/.${1##*/}.receiving"; }
+# keep_copy <copy>: a btrfs copy that arrived counts from here on. btrfs
+# receive leaves the files in RAM: after a power loss the copy would look
+# whole but hold empty files. So they go to disk before the mark goes, and
+# then its removal does, or the mark could come back and the copy be deleted.
+keep_copy() {
+    btrfs filesystem sync "${1%/*}" && rm -f "$(mark "$1")" && btrfs filesystem sync "${1%/*}"
+}
 # start_receiving <pool mount>: cleans up after earlier runs, then keeps
 # clean-incomplete away until this script ends (it needs the lock alone).
 start_receiving() {

@@ -184,10 +184,10 @@ steps; replication kills its send/receive and deletes the half-received copy),
 and anything still going after 20 seconds is killed. Removing the plugin does
 the same. While a btrfs copy is received (replication, or a restore or
 rollback from another pool), a marker `.<name>.receiving` sits beside it in
-`/mnt/<pool>/.snapshots/<subvolume>/`, removed once it is done; until then it
-is hidden from the tree and never used as a replication base. A marked copy
-left unfinished by a crash or power loss (still writable) is deleted before
-the next replication and at array start; nothing unmarked is touched.
+`/mnt/<pool>/.snapshots/<subvolume>/`, removed once the copy is complete and on
+disk; until then it is hidden from the tree and never used as a replication
+base. A copy that still has its marker after a crash or power loss is deleted
+before the next replication and at array start; nothing unmarked is touched.
 
 btrfs snapshots live in `/mnt/<pool>/.snapshots/<subvolume>/<name>`. Snapshots of the top level go in
 `.snapshots/.root/<name>`.

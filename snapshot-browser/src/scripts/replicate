@@ -43,7 +43,7 @@ send_btrfs() {
     else
         send_recv btrfs send "$sdir/$1" -- btrfs receive "$tdir"
     fi || return
-    rm -f "$(mark "$tdir/$1")"
+    keep_copy "$tdir/$1"
 }
 
 say "Replicating $spool/$rel to $tpool ($fs)"

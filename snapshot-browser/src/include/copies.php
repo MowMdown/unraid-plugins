@@ -183,6 +183,7 @@ function pull($items, $pools, $pool, $fs, $top, $rel, $aw) {
     @unlink($mark);
     fail("Could not receive $n from {$aw['pool']}: $err");
   }
+  must(['btrfs', 'filesystem', 'sync', $dir]); // see keep_copy in scripts/common
   @unlink($mark);
   out("Received $dir/$n\n");
   return $n;
