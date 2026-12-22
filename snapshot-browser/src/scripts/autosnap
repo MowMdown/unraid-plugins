@@ -41,9 +41,6 @@ $now = time();
 $jobs = schedules()['jobs'];
 $pools = pools();
 $set = settings();
-// A schedule of its own wins over a recursive one above it.
-$own = [];
-foreach ($jobs as $j) if ($j['enabled']) $own[$j['pool']."\n".$j['rel']] = 1;
 $failed = 0; $ran = 0;
 foreach ($jobs as $j) {
   $label = $j['rel'] === '' ? $j['pool'] : $j['pool'].'/'.$j['rel'];
@@ -68,8 +65,8 @@ foreach ($jobs as $j) {
     if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
     // What it covers: the one named, and with recursive everything nested
     // in it, except received copies (a snapshot would stop replication
-    // into them), the .snapshots store, exclusions and children that
-    // a schedule of their own covers.
+    // into them), the .snapshots store, exclusions and what goes by a
+    // closer schedule.
     $zname = fn($t) => $t === '' ? $z : "$z/$t";
     $show = fn($t) => $t === '' ? $j['pool'] : $t;
     $targets = [$rel];
@@ -77,7 +74,7 @@ foreach ($jobs as $j) {
       foreach ($items as $k => $it) {
         $k = (string)$k;
         if ($k === $rel || ($rel !== '' && strpos($k, "$rel/") !== 0) || $k === '.snapshots') continue;
-        if (!empty($it['recv']) || hidden($k, $set) || isset($own[$j['pool']."\n".$k])) continue;
+        if (!empty($it['recv']) || hidden($k, $set) || schedule_of($jobs, $j['pool'], $k)['rel'] !== $rel) continue;
         $targets[] = $k;
       }
 

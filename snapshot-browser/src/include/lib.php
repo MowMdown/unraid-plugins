@@ -745,6 +745,18 @@ function schedules() {
   foreach ((array)($s['repls'] ?? []) as $r) if (is_array($r)) $repls[] = repl_job($r);
   return ['policies' => $pol, 'jobs' => $jobs, 'repls' => $repls];
 }
+// schedule_of: the snapshot schedule $rel on $pool goes by, on or off: its
+// own, else the closest recursive one above it (null when none). Only that
+// one snapshots and prunes it.
+function schedule_of($jobs, $pool, $rel) {
+  $best = null;
+  foreach ($jobs as $j) {
+    if ($j['pool'] !== $pool) continue;
+    if ($j['rel'] === $rel) return $j;
+    if ($j['recursive'] && ($j['rel'] === '' || strpos($rel, $j['rel'].'/') === 0) && ($best === null || strlen($j['rel']) > strlen($best['rel']))) $best = $j;
+  }
+  return $best;
+}
 function save_schedules($policies, $jobs, $repls) {
   $pol = [];
   foreach ((array)$policies as $n => $k) {
