@@ -4,7 +4,7 @@
 (() => {
   const { esc, icon, count, poolName, placeName, baseName, kindOf, size, day, dayName, when, browseLink } = sb;
 
-  // Holds of the replication, on the last autosnap sent to a paired server:
+  // Holds of the replication, on the last autosnap sent to a remote server:
   // snapshot-browser:<server>/<pool> (hold_tag in holds.php).
   const SENT = /^snapshot-browser:(?=[^/]+\/)/;
   // The period at the end of an autosnap_ name: h, d... now, hourly, daily...
@@ -16,7 +16,7 @@
     const m = /^autosnap_.+_([a-z]+)$/.exec(snap);
     return m ? PERIODS[OLD_PERIODS[m[1]] || m[1]] || '' : '';
   }
-  // sentTo: the paired servers' pools a snapshot is held for.
+  // sentTo: the remote servers' pools a snapshot is held for.
   const sentTo = (sn) => (sn.holds || []).filter((h) => SENT.test(h)).map((h) => h.replace(SENT, ''));
   const otherHolds = (sn) => (sn.holds || []).filter((h) => !SENT.test(h));
 
@@ -114,7 +114,7 @@
       this.post({ cmd: 'list', folders }, show, options);
     }
 
-    // Puts the replication bases found on paired servers into the snapshots:
+    // Puts the replication bases found on remote servers into the snapshots:
     // remote says where one is the base. base0: its bases here alone.
     markRemoteBases() {
       const bases = this.page.remoteBases()[this.pool] || {};
@@ -130,7 +130,7 @@
         });
       });
     }
-    // Called when the paired servers have answered.
+    // Called when the remote servers have answered.
     remotesChanged() {
       if (!this.data) return;
       this.markRemoteBases();
@@ -443,7 +443,7 @@
       });
     }
     // Orange when held, blue with a link icon when a replication base. A hold
-    // for a paired server shows as a lock here, all others as the pin.
+    // for a remote server shows as a lock here, all others as the pin.
     snapName(snap, sn) {
       let name = esc(snap);
       if (sn.holds?.length) {
@@ -476,7 +476,7 @@
           : action('hold', 'thumb-tack', 'Hold: zfs will not delete it until released');
       }
       if (live && sn.ro && !sn.recv && rel !== '' && this.canReplicate)
-        icons.send = action('replicate', 'clone', 'Send this snapshot to another pool or a paired server');
+        icons.send = action('replicate', 'clone', 'Send this snapshot to another pool or a remote server');
       icons.rename = action('renamesnap', 'pencil', 'Rename');
       // Delete and Rollback only in Destructive mode.
       if (this.data.destructive) icons.delete = action('deletesnap', 'trash', 'Delete', 'sb-danger');
@@ -504,7 +504,7 @@
     }
 
     // replication: where a snapshot went (-> backup/appdata) or, on the pool
-    // that received it, where it came from (<- cache/appdata). A paired server
+    // that received it, where it came from (<- cache/appdata). A remote server
     // shows by name only, with the full place in the tooltip: <- tower on what
     // it sent, -> tower on the newest snapshot sent there.
     replication(rel, sn) {
@@ -521,7 +521,7 @@
       }
       return out.join(' ');
     }
-    // sentFrom: the place on a paired server a received copy came from.
+    // sentFrom: the place on a remote server a received copy came from.
     sentFrom(rel) {
       const from = this.items[rel]?.from || '';
       return from.indexOf(':') > 0 ? from : '';

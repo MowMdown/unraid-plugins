@@ -1,4 +1,4 @@
-// The Restore popup of the Remote tab: picks one of the snapshots a paired
+// The Restore popup of the Remote tab: picks one of the snapshots a remote
 // server holds from this one, the pool here to fetch it into, and what to do
 // with it once it is here.
 (() => {

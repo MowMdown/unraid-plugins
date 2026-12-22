@@ -1,6 +1,6 @@
 #!/bin/bash
 # restore-remote <zfs|btrfs> <server> <host> <port> <its pool> <rel> <snap> <target pool> <target zfs root|->
-# Brings snapshot <snap> of <rel> back from <its pool> on a paired server
+# Brings snapshot <snap> of <rel> back from <its pool> on a remote server
 # that received it from this one: one send stream, the changes since the
 # newest earlier snapshot both ends have (by zfs guid or btrfs uuid, not by
 # name; a full copy when there is none), received:

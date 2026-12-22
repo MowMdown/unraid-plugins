@@ -77,7 +77,7 @@
   opacity: 0.7;
 }
 
-/* Keys: this server's own, and one for each paired server. */
+/* Keys: this server's own, and one for each remote server. */
 #sbm .k {
   font-weight: bold;
   min-width: 13em;

@@ -1,12 +1,25 @@
 #!/bin/bash
 # stop-runs [seconds]: stops everything the plugin has going, so the pools can
-# unmount: autosnap and replicate runs, restores from paired servers and
+# unmount: autosnap and replicate runs, restores from remote servers and
 # receives for them, and tasks (a convert, a restore).
 # SIGTERM first: autosnap stops between steps and replicate takes back its
 # half-received copy. A task only has the command it is running stopped, and
 # then undoes what it did, as when any command fails. Whatever is still going
 # after the given seconds (default 20) is killed, so this never holds up
 # stopping the array for longer than that.
+# The logins kept open to remote servers (include/ssh.php) close last, once
+# nothing uses them.
+# shellcheck disable=SC2317 # called by the trap
+close_logins() {
+    local s
+    for s in /var/run/snapshot-browser-ssh-*; do
+        [ -S "$s" ] || continue
+        ssh -O exit -o ControlPath="$s" any 2>/dev/null
+        rm -f "$s"
+    done
+}
+trap close_logins EXIT
+
 dir='plugins/snapshot-browser/(include/[.][.]/)?scripts/'
 runs="$dir(autosnap|autorepl|replicate|restore-remote|remote-serve)"
 task="${dir}snapshot-browser-task"

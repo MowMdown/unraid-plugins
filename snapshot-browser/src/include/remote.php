@@ -1,12 +1,12 @@
 <?php
-// Paired servers: replication to another Unraid server over SSH. The lists
+// Remote servers: replication to another Unraid server over SSH. The lists
 // the Remote tab saves. Part of lib.php, with ssh.php and bases.php.
 //
 // Both servers run this plugin. The sender logs in as root with its own key
 // (ssh/id_ed25519 on the flash); the receiver lists the keys it accepts, and
 // each goes into root's authorized_keys scoped to one command
 // (scripts/remote-serve <name>) with restrict (no shell, pty or forwarding)
-// and, when set, from= (only those hosts). So a paired sender can only list,
+// and, when set, from= (only those hosts). So a remote sender can only list,
 // receive, fetch and prune its own copies on the pools picked for it there,
 // and never names a path on the receiver.
 //
@@ -22,7 +22,7 @@ const REMOTES = CONFIG.'/remotes.json';
 
 // ---- remotes.json ----
 
-// remotes returns the paired servers:
+// remotes returns the remote servers:
 //   servers  [{name, key, host, port}], each named by its key
 //   send     those this one replicates to: [{name, host, port, pools}], pools
 //            being what it offered last (pool => fs)
@@ -101,7 +101,7 @@ function save_remotes($servers, $send, $accept, $pools) {
     $new = ['servers' => servers_checked((array)$servers, $old)];
     $new['send'] = send_checked((array)$send, $new['servers'], $old);
     $new['accept'] = accept_checked((array)$accept, $new['servers'], $old, $pools);
-    if (!remotes_write($new)) throw new RuntimeException('Cannot save the paired servers');
+    if (!remotes_write($new)) throw new RuntimeException('Cannot save the remote servers');
     // A server taken away, or now at another address: its host key goes.
     $address = fn($srv) => $srv ? "$srv[host]:$srv[port]" : '';
     $now = array_column($new['servers'], null, 'name');

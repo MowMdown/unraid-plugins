@@ -1,5 +1,5 @@
 <?php
-// Remote tab: paired servers, this server's key, the copies kept on a paired
+// Remote tab: remote servers, this server's key, the copies kept on a remote
 // server and restores from them. Included by actions.php before any pool is
 // picked.
 $server = (string)($_POST['server'] ?? '');
@@ -20,29 +20,30 @@ case 'saveremotes':
 case 'testremote':
   // Logs in and asks who it is: checks the host, the port and that the
   // other end accepts this server's key.
-  $d = remote_send($server) ?? fail('No such paired server');
+  $d = remote_send($server) ?? fail('No such remote server');
   [$info, $err] = remote_info($d);
   if ($err) fail($err);
   reply(['ok' => true, 'info' => $info] + remotes());
 
 case 'remotetargets':
-  // Replicate asks first: each paired server sent to says what it offers
+  // Replicate asks first: each remote server sent to says what it offers
   // now (as Test does), so a pool added there shows up. One that does not
   // answer in a few seconds keeps what it offered last.
   foreach (remotes()['send'] as $d) remote_info($d, 4);
   reply(['targets' => (object)remote_targets((string)($_POST['fs'] ?? ''))]);
 
 case 'remotebases':
-  // The replication bases on every paired server sent to, asked now, and the
-  // servers that could not be asked. The pages fetch it after their listing,
-  // so a server that is off never holds them up.
-  reply(all_bases($pools));
+  // The replication bases on every remote server sent to, and the servers
+  // that could not be asked: by their last answer, or asked now with refresh
+  // (the Refresh button) or when there is none. The pages fetch it after
+  // their listing, so a server that is off never holds them up.
+  reply(all_bases($pools, !empty($_POST['refresh'])));
 
 case 'remoteinv':
-  // Every copy kept for this server on one paired server, and where each
+  // Every copy kept for this server on one remote server, and where each
   // could come back to: the pools of its kind here.
-  $d = remote_send($server) ?? fail('No such paired server');
-  [$inv, $err] = remote_ask($d, ['inventory']);
+  $d = remote_send($server) ?? fail('No such remote server');
+  [$inv, $err] = remote_ask($d, ['inventory', 'restore']);
   if ($err) fail($err);
   $to = [];
   foreach ($pools as $id => $p) $to[$p['fs']][] = $id;
@@ -54,7 +55,7 @@ case 'restoreremote':
   // once fetched: keep (only the snapshot), next (a writable copy beside the
   // live one), restore (a writable one where there is none) or roll (the live
   // one rolls back or fast forwards to it).
-  $d = remote_send($server) ?? fail('No such paired server');
+  $d = remote_send($server) ?? fail('No such remote server');
   [$rpool, $name, $snap, $tpool] = array_map(fn($k) => (string)($_POST[$k] ?? ''), ['rpool', 'name', 'snap', 'target']);
   $act = (string)($_POST['action'] ?? 'keep');
   if (!valid_rel($name)) fail('Bad name');
@@ -103,15 +104,15 @@ case 'restoreremote':
 
 // all_bases: ['bases' => pool => name => snapshot => ["<server>/<its pool>"],
 // 'unknown' => [server => why it could not be asked]].
-function all_bases($pools) {
+function all_bases($pools, $refresh) {
   $bases = $unknown = [];
-  $r = remote_copies();
+  $r = ($refresh ? null : remote_copies_saved()) ?? remote_copies('refresh');
   if (!$r['copies'] && !$r['unknown']) $pools = [];
   foreach ($pools as $id => $p) {
     // Only pools with copies on a server need to be listed.
     $has = array_filter(array_keys($r['copies']), fn($source) => strpos((string)$source, "$id/") === 0);
     $items = $has ? try_listing("/mnt/$id", $p['z'], $p['fs'], false) ?? [] : [];
-    $unknown += remote_shares($items, $id, $p['fs'], "/mnt/$id");
+    $unknown += remote_shares($items, $id, $p['fs'], "/mnt/$id", $r);
     foreach ($items as $rel => $it)
       foreach ($it['snaps'] as $s => $sn) if (isset($sn['remote'])) $bases[$id][$rel][$s] = $sn['remote'];
   }
