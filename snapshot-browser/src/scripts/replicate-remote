@@ -1,6 +1,6 @@
 #!/bin/bash
 # replicate-remote <zfs|btrfs> <pool> <zfs dataset|-> <rel> <server> <host> <port> <its pool> [<suffix> [<snapshot>]]
-# Sends <pool>/<rel> to a paired server, which receives it natively on
+# Sends <pool>/<rel> to a remote server, which receives it natively on
 # <its pool> (one it offers this server, see include/remote.php). Which
 # snapshots go is as in scripts/replicate: the autosnaps after the newest
 # snapshot both servers have (the base), oldest first, each as the changes
@@ -60,7 +60,11 @@ send_one() {
     sum=$(cut -d' ' -f1 "$tmp/sum")
     if [ -z "$sum" ] || [ "$(field sha256 <"$tmp/got")" != "$sum" ]; then fail "send of $1 did not arrive whole $(why "$tmp/err")"; fi
     size=$(field size <"$tmp/got")
+    # The pages ask that server again (include/bases.php), also when the answer
+    # to the commit is lost.
+    touch /var/run/snapshot-browser-remote-sent
     ask commit "$rpool" "$rel" "$1" "$size" "$sum"
+    touch /var/run/snapshot-browser-remote-sent
     say "  received $1 on $server ($(numfmt --to=iec "$size" 2>/dev/null || echo "$size bytes"))"
 }
 # hold_sent <snapshot>: holds the autosnap just sent, then lets go of the one

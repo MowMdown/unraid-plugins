@@ -68,7 +68,7 @@ function prune($items, $rels, $pools, $pool, $expired, $label) {
     }
     return $go;
   };
-  // Paired servers are asked for their bases only when there is something to
+  // Remote servers are asked for their bases only when there is something to
   // prune. One that is off never holds it up: zfs has the last autosnap sent
   // there held, and btrfs falls back to a full send.
   if (!$list()) return 0;

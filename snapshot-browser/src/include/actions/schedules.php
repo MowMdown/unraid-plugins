@@ -31,7 +31,7 @@ if ($cmd == 'schedules') {
   reply(schedules() + ['pools' => (object)$can,
     'defaults' => array_map('keep_counts', POLICIES), 'settings' => $set, 'log' => array_slice($log, -200),
     'replstate' => (object)$replstate, 'replrunning' => $running,
-    // Paired servers' pools by kind: remote:<server>:<pool> => <server>/<pool>.
+    // Remote servers' pools by kind: remote:<server>:<pool> => <server>/<pool>.
     'remotes' => ['btrfs' => (object)remote_targets('btrfs'), 'zfs' => (object)remote_targets('zfs')]]);
 }
 if ($cmd == 'saveschedules') {

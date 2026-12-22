@@ -1,7 +1,7 @@
 #!/usr/bin/php -q
 <?php
 // remote-serve <server name>: the receiving end of replication from a
-// paired server. sshd runs it, and only it, for that server's key (the
+// remote server. sshd runs it, and only it, for that server's key (the
 // forced command include/remote.php writes); what the sender asked for is
 // in SSH_ORIGINAL_COMMAND, each argument URL-encoded, and nothing else
 // runs:
@@ -12,7 +12,8 @@
 //   commit    <pool> <rel> <snap> <size> <sha256>   keep it, if it all arrived
 //   get       <pool> <rel> <snap> [<parent>]        send one back (stdout)
 //   delete    <pool> <rel> <snap>                   prune one (never the newest)
-//   inventory                                       every copy this server sent here
+//   inventory [refresh|prune|restore]               every copy this server sent here
+//                                                   (and what for, for the syslog)
 // <pool> is one of those picked for that server (Remote > Accept from).
 // Copies land under the sender's name, apart from this server's own
 // shares and snapshots, and the Snapshot Browser shows and restores them
@@ -30,6 +31,8 @@ require_once __DIR__.'/../include/lib.php';
 function bail($msg) { fwrite(STDERR, "snapshot-browser: $msg\n"); exit(1); }
 function answer($data) { echo json_encode($data, JSON_UNESCAPED_SLASHES), "\n"; exit(0); }
 set_exception_handler(fn($e) => bail($e->getMessage()));  // a failed must()
+// note says in the syslog here what the sender asked for, in plain words.
+function note($what) { run(['logger', '-t', 'snapshot-browser', '--', "$GLOBALS[peer]: $what"]); }
 // is_dataset: $ds exists.
 function is_dataset($ds) { return run(['zfs', 'list', '-H', $ds])[0] == 0; }
 
@@ -43,13 +46,26 @@ $staged = false;               // the copy worked on is at stage(rel)
 
 $args = array_map('rawurldecode', preg_split('/\s+/', trim((string)getenv('SSH_ORIGINAL_COMMAND'))));
 $verb = array_shift($args);
-if ($verb === 'info') serve_info();
-if ($verb === 'inventory') serve_inventory();
+if ($verb === 'info') {
+  note('check connection and pools');
+  serve_info();
+}
+if ($verb === 'inventory') {
+  note(['refresh' => 'refresh snapshots', 'prune' => 'check snapshots before pruning there',
+    'restore' => 'list snapshots to restore'][$args[0] ?? ''] ?? 'list snapshots');
+  serve_inventory();
+}
 // Everything else names the pool first, then the copy.
 use_pool((string)array_shift($args));
 $rel = rel_arg(array_shift($args) ?? '');
-if ($verb === 'list') serve_list($rel);
+if ($verb === 'list') {
+  note("compare snapshots of $rel on $pool");
+  serve_list($rel);
+}
 $snap = snap_arg(array_shift($args) ?? '');
+// A commit is the end of a recv, so not said.
+$says = ['recv' => 'receive %s on %s', 'get' => 'send back %s from %s', 'delete' => 'prune %s on %s'][$verb] ?? null;
+if ($says) note(sprintf($says, "$rel@$snap", $pool));
 // Each of these answers and exits.
 switch ($verb) {
 case 'recv':   serve_recv($rel, $snap, $args);

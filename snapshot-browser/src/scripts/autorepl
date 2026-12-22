@@ -12,7 +12,7 @@
 //           it off must never delete anything.
 // A replication base is never pruned on either end.
 // A target is another pool here (scripts/replicate), or remote:<server>:<pool>
-// on a paired server (scripts/replicate-remote); copies there are pruned
+// on a remote server (scripts/replicate-remote); copies there are pruned
 // with remote-serve's delete, which takes only copies this server sent.
 // Its own lock, apart from autosnap's, so a long send never holds up the
 // scheduled snapshots; a run still going makes the next one skip.
@@ -21,7 +21,7 @@ require_once __DIR__.'/../include/cron.php';
 start('snapshot-browser-autorepl', 'a replication run is still going; skipping');
 
 // The last result of each schedule, for the Schedules tab: key => [time, ok,
-// msg, secs, and for a paired server upto: when the newest snapshot sent was
+// msg, secs, and for a remote server upto: when the newest snapshot sent was
 // taken].
 const STATE = '/var/run/snapshot-browser-autorepl.json';
 const RUNNING = '/var/run/snapshot-browser-autorepl.running';
@@ -67,7 +67,7 @@ function run_repl($r, $key, $label) {
   if (!isset($pools[$pool])) throw new RuntimeException("$pool not mounted");
   ['fs' => $fs, 'z' => $z] = $pools[$pool];
   $to = target($r['target'], $pools, $fs);
-  // Only the disks here can be seen, not a paired server's.
+  // Only the disks here can be seen, not a remote server's.
   if ($r['quiet'] && left_asleep("repl:$key", $label, $pools, $to['server'] ? [$pool] : [$pool, $to['pool']])) return null;
   $items = listing("/mnt/$pool", $z, $fs, false);
   if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
@@ -109,7 +109,7 @@ function target($target, $pools, $fs) {
     return ['server' => null, 'pool' => $pool];
   }
   $server = remote_send($name);
-  if (!$server) throw new RuntimeException("no paired server $name (Remote tab)");
+  if (!$server) throw new RuntimeException("no remote server $name (Remote tab)");
   if (($server['pools'][$pool] ?? '') !== $fs) throw new RuntimeException("$name/$pool is not a $fs pool offered by $name (test it on the Remote tab)");
   return ['server' => $server, 'pool' => $pool];
 }
@@ -131,7 +131,7 @@ function due($r, $key, $to, $items, $pools) {
   foreach ($both as $n) if ((autosnap_parse($n)[0] ?? $snaps[$n]['created']) >= $since) return false;
   return true;
 }
-// shared_with asks a paired server for its copies of $rel: [those that
+// shared_with asks a remote server for its copies of $rel: [those that
 // $snaps has too (name here => name there), all of their names there, oldest
 // first].
 function shared_with($to, $rel, $snaps, $pool, $pools) {
@@ -144,7 +144,7 @@ function shared_with($to, $rel, $snaps, $pool, $pools) {
 }
 
 // send runs the replication of $rel; returns when the newest autosnap a
-// paired server received was taken.
+// remote server received was taken.
 function send($r, $rel, $to, $pools) {
   ['fs' => $fs, 'z' => $z] = $pools[$r['pool']];
   $suffix = SUFFIX[$r['every']];
@@ -178,7 +178,7 @@ function prune_target($r, $rel, $policy, $pools, $label) {
   };
   return prune(list_pool($pools, $r['target']), [$rel], $pools, $r['target'], $expired, $label);
 }
-// On a paired server, the same by what it answers. The newest copy there is
+// On a remote server, the same by what it answers. The newest copy there is
 // the base, which remote-serve refuses to delete too.
 function prune_remote($r, $rel, $to, $policy, $pools, $label) {
   global $dry;

@@ -36,7 +36,7 @@ function like($dir, $src) {
 }
 
 // parents makes the missing folders above $top/$rel, each like the matching
-// one in $store (a pool's .snapshots). A paired server's copies don't carry
+// one in $store (a pool's .snapshots). A remote server's copies don't carry
 // that: with no $store they are made as Unraid makes a share's folder.
 function parents($top, $rel, $store) {
   $sub = '';

@@ -33,7 +33,7 @@ $cmd = $_POST['cmd'] ?? '';
 $file = action_file($cmd);
 if (in_array(basename($file, '.php'), ['settings', 'schedules', 'remote'], true)) {
   require $file;
-  // A rollback to a snapshot fetched from a paired server goes on as one of
+  // A rollback to a snapshot fetched from a remote server goes on as one of
   // the pool's own (actions/remote.php has set $cmd and $_POST).
   $file = action_file($cmd);
 }

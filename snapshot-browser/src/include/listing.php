@@ -11,7 +11,7 @@
 //   recv    received by a replication, not one of this pool's own
 //   orphan  btrfs: only a .snapshots/<rel> folder, no subvolume <rel> here
 //   from    where a received one came from: <pool>/<rel>, or
-//           <server>:<pool>/<rel> from a paired server
+//           <server>:<pool>/<rel> from a remote server
 //   prev    zfs: the dataset a rollback swapped it out for
 //   at      btrfs: the snapshot of its own it was made from
 // $sizes false leaves out the btrfs sizes, for callers that never show them.
@@ -143,7 +143,7 @@ function orphan() { return ['used' => null, 'snaps' => [], 'mnt' => null, 'ro' =
 // btrfs_from: where the copies in .snapshots/<rel> came from ('' when that was
 // never noted), as zfs keeps in snapshot-browser:from.
 function btrfs_from($top, $rel) { return trim((string)@file_get_contents("$top/.snapshots/$rel/.snapshot-browser-from")); }
-// server_of: the paired server in a from, null when it is a pool here.
+// server_of: the remote server in a from, null when it is a pool here.
 function server_of($from) { return preg_match('#^([^/:]+):#', $from, $m) ? $m[1] : null; }
 
 // children: the subvolumes/datasets inside $rel, at any depth.

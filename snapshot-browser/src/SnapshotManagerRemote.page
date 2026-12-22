@@ -6,7 +6,7 @@ Markdown="false"
 <div id="sbm">
 <div class="title"><span class="left"><i class="fa fa-key title"></i>This server</span></div>
 <blockquote class="inline_help">
-<p>Replication to another Unraid server works in pairs: both run this plugin. The <b>SSH key</b> is how this server logs in to the servers it sends to, and its name there: add it under <b>Paired servers</b> on each of them.</p>
+<p>Replication to another Unraid server works in pairs: both run this plugin. The <b>SSH key</b> is how this server logs in to the servers it sends to, and its name there: add it under <b>Remote Servers</b> on each of them.</p>
 <p>The other server receives each snapshot natively, as a replication between two of its own pools would: btrfs into <b>/mnt/&lt;pool&gt;/.snapshots/&lt;name&gt;</b>, zfs as <b>&lt;pool&gt;/&lt;name&gt;</b> (read-only). They show in its Snapshot Browser like any received copy, to browse and restore from there too. An encrypted zfs dataset is sent raw: it stays encrypted there.</p>
 </blockquote>
 <div class="sbs-sec">
@@ -15,7 +15,7 @@ Markdown="false"
 <div class="sbs-row"><input type="button" id="sbm-copy" value="Copy key"></div>
 </div>
 
-<div class="title"><span class="left"><i class="fa fa-server title"></i>Paired servers</span></div>
+<div class="title"><span class="left"><i class="fa fa-server title"></i>Remote Servers</span></div>
 <blockquote class="inline_help">
 <p>The other Unraid servers this one works with. Paste the <b>SSH key</b> from that server's Remote tab: the server takes its <b>Name</b> from the end of the key (snapshot-browser@<i>name</i>). <b>Host</b> is its name or IP address and <b>SSH port</b> its port, as this server reaches it; leave Host empty for a server this one only accepts copies from.</p>
 <p>Then pick below which servers this one sends to and which it accepts copies from. Each section has its own <b>Apply</b> and <b>Reset</b>; a new server can be picked below once it is applied here. Removing a server, or changing its host or port, forgets its SSH host key (for a reinstalled server).</p>
@@ -32,7 +32,7 @@ Markdown="false"
 <div class="title"><span class="left"><i class="fa fa-upload title"></i>Send to</span></div>
 <blockquote class="inline_help">
 <p>Tick the servers this one replicates to. We log in as root with the SSH key above; the first login remembers the server's host key, and a different one later is refused.</p>
-<p><i class="fa fa-plug"></i> checks that the server answers and accepts this server's key, and fetches the pools it offers this server (<b>Receives on</b>). Each of those shows as a target in <b>Replicate</b>, under <b>Paired servers</b>, for sources of the same kind: btrfs to a btrfs pool, zfs to a zfs pool. Unticking a server releases what zfs holds for it here; its copies stay there.</p>
+<p><i class="fa fa-plug"></i> checks that the server answers and accepts this server's key, and fetches the pools it offers this server (<b>Receives on</b>). Each of those shows as a target in <b>Replicate</b>, under <b>Remote Servers</b>, for sources of the same kind: btrfs to a btrfs pool, zfs to a zfs pool. Unticking a server releases what zfs holds for it here; its copies stay there.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbm-send">
@@ -54,9 +54,9 @@ Markdown="false"
 <div class="sbs-row"><input type="button" class="sbm-save" data-section="accept" value="Apply" disabled><input type="button" class="sbm-undo" data-section="accept" value="Reset" disabled></div>
 </div>
 
-<div class="title"><span class="left"><i class="fa fa-undo title"></i>Restore from paired servers</span></div>
+<div class="title"><span class="left"><i class="fa fa-undo title"></i>Restore from remote servers</span></div>
 <blockquote class="inline_help">
-<p>What a paired server received from this one, on each pool it offers. <b>Restore Snapshot</b> next to a server: choose the source, the snapshot and the target pool here, of the same kind. The snapshot is fetched (only the changes since the newest earlier snapshot the target still has), then <b>Action</b> picks what happens: <b>Restore</b> it where there is none, <b>Restore a copy next to it</b> (<b>&lt;name&gt;.restore</b>, or <b>.&lt;name&gt;</b> at the top of the pool so no share is made), <b>Roll back</b> or <b>Fast forward</b> the live one (cannot be undone on btrfs), or <b>Only fetch the snapshot</b> to look at first.</p>
+<p>What a remote server received from this one, on each pool it offers. <b>Restore Snapshot</b> next to a server: choose the source, the snapshot and the target pool here, of the same kind. The snapshot is fetched (only the changes since the newest earlier snapshot the target still has), then <b>Action</b> picks what happens: <b>Restore</b> it where there is none, <b>Restore a copy next to it</b> (<b>&lt;name&gt;.restore</b>, or <b>.&lt;name&gt;</b> at the top of the pool so no share is made), <b>Roll back</b> or <b>Fast forward</b> the live one (cannot be undone on btrfs), or <b>Only fetch the snapshot</b> to look at first.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbm-inv"><tbody></tbody></table>

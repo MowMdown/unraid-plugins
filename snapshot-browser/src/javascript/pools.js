@@ -15,12 +15,13 @@
 
   // ---- What the tables share ----
 
-  // Paired servers are asked for their copies after the tables show (cmd
+  // Remote servers are asked for their copies after the tables show (cmd
   // remotebases), so one that is off never holds the page up.
   const remote = {
     answer: null, // the last one, {bases, unknown}, or null before the first
     timer: null,
     asked: 0,
+    fresh: false, // ask the servers now, not by their last answer
   };
   const page = {
     multi,
@@ -60,7 +61,8 @@
     },
 
     remoteBases: () => remote.answer?.bases || {},
-    // Once for all the pools that load together.
+    // Once for all the pools that load together. The server gives their last
+    // answer; Refresh has them asked again (fresh, until that is answered).
     askRemotes() {
       clearTimeout(remote.timer);
       remote.timer = setTimeout(() => {
@@ -68,17 +70,19 @@
         const asked = ++remote.asked;
         const show = (answer) => {
           if (asked != remote.asked) return;
+          remote.fresh = false;
           remote.answer = answer;
           tables.forEach((t) => t.remotesChanged());
         };
-        post({ cmd: 'remotebases' }, show, { quiet: true, failed: () => {} });
+        const refresh = remote.fresh ? 1 : '';
+        post({ cmd: 'remotebases', refresh }, show, { quiet: true, failed: () => {} });
       }, 200);
     },
-    // What a delete popup adds when a paired server's bases are not known, as
+    // What a delete popup adds when a remote server's bases are not known, as
     // the snapshot could be one.
     remoteWarning(list) {
       if (!list.some((t) => t.hasRemotes)) return '';
-      if (!remote.answer) return 'The paired servers have not answered yet: this could be a replication base for one.';
+      if (!remote.answer) return 'The remote servers have not answered yet: this could be a replication base for one.';
       const silent = Object.keys(remote.answer.unknown);
       if (!silent.length) return '';
       return `Could not ask <b>${esc(silent.join(', '))}</b> which snapshots it has: this could be its
@@ -208,7 +212,10 @@
     ask({ title: 'Turn on Destructive mode?', type: 'warning', confirmButtonText: 'Turn on', text }, () => save(true));
   }
 
-  $find('.sb-refresh').click(loadAll);
+  $find('.sb-refresh').click(() => {
+    remote.fresh = true;
+    loadAll();
+  });
   $find('.sb-folders').change(loadAll);
   $find('.sb-add').click(add);
   $find('.sb-snapshot').click(snapshot);

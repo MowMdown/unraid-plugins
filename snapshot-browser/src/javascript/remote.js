@@ -1,10 +1,10 @@
-// The Remote tab: this server's key, the paired servers, which of them this
+// The Remote tab: this server's key, the remote servers, which of them this
 // one sends to and accepts copies from. Restoring from one is in
 // remote-restore.js.
 $(() => {
   const { esc, icon, poolName, post } = sb;
 
-  // One row per paired server, with what is picked for it in each section:
+  // One row per remote server, with what is picked for it in each section:
   //   key, host, port      as on the page
   //   was                  the name it is saved under
   //   send, offer          sent to; the pools it offers, by name
@@ -87,10 +87,10 @@ $(() => {
       <td><input type="text" class="port" data-field="port" value="${esc(row.port)}"></td>
       <td>${icon('trash act del', 'title="Remove (its copies stay)"')}</td></tr>`;
   }
-  // Not saved yet: picked once Paired servers is applied.
+  // Not saved yet: picked once Remote Servers is applied.
   function unsavedRow(row, i, columns) {
     return `<tr data-i="${i}" class="off">${checkbox('', false, true)}<td class="nm">${listName(row, i)}</td>
-      <td colspan="${columns}" class="sbs-empty">Apply Paired servers first</td></tr>`;
+      <td colspan="${columns}" class="sbs-empty">Apply Remote Servers first</td></tr>`;
   }
   function sendRow(row, i) {
     // Sent to as saved: its saved host, which Apply above would change.
@@ -118,7 +118,7 @@ $(() => {
       <td class="nm">${listName(row, i)}</td><td>${pools.join('')}</td>
       <td><input type="text" class="from" value="${esc(row.from)}" placeholder="any host"></td></tr>`;
   }
-  // Restore from paired servers: the servers sent to, as saved.
+  // Restore from remote servers: the servers sent to, as saved.
   function restoreRow(row) {
     const name = esc(serverName(row));
     return `<tr><td class="nm">${name}</td><td>${address(row)}</td>

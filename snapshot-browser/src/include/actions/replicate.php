@@ -1,5 +1,5 @@
 <?php
-// Replicate a subvolume/dataset to another pool, or a paired server
+// Replicate a subvolume/dataset to another pool, or a remote server
 // (runs as a task).
 // Included by actions.php, which has checked the pool and listed it ($items).
 if (!$isItem || $rel === '') fail('Pick a dataset or subvolume, not the pool root');
@@ -17,7 +17,7 @@ foreach (schedules()['repls'] as $r)
 
 if ($remote = remote_target($target)) {
   [$server, $rpool] = $remote;
-  $d = remote_send($server) ?? fail("No paired server $server");
+  $d = remote_send($server) ?? fail("No remote server $server");
   if (!valid_pool($rpool)) fail("Pick a pool on $server");
   try { own_key(); } catch (RuntimeException $e) { fail($e->getMessage()); }
   $argv = ['replicate-remote', $fs, $pool, $z ?? '-', $rel, $d['name'], $d['host'], (string)$d['port'], $rpool, $suffix, $snap];

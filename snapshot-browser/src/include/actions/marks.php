@@ -71,7 +71,7 @@ function copies_away($it) {
 }
 // ghost: a received subvolume/dataset with nothing writable at $place, its
 // place. in is the folder that shows it: the one it would be in, or the closest
-// above that is there. Copies from a paired server are in a folder of that
+// above that is there. Copies from a remote server are in a folder of that
 // server's name, which is often only there once something is restored.
 function ghost($rel, $it, $pool, $place) {
   $in = dirname($place);

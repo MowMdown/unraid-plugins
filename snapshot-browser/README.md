@@ -93,21 +93,21 @@ Apply and Reset. Log (its own tab):
 Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
 `scripts/autorepl [--dry-run] [--job 'pool/name>target']`.
 
-### Remote tab: paired servers
+### Remote tab: remote servers
 
 Replicate to another Unraid server you own that runs this plugin, over SSH.
 
 - **This server** shows its SSH public key (made on first use, kept in
   `/boot/config/plugins/snapshot-browser/ssh/`). It ends in
   `snapshot-browser@<hostname>`, the name other servers know it by.
-- **Paired servers**: paste each other server's key, with its host and SSH
+- **Remote Servers**: paste each other server's key, with its host and SSH
   port as this server reaches it (no host: only accepted from). A server is
   named by its key (`snapshot-browser@PlexRAID` is PlexRAID); this server's
   own key is refused. Removing a server, or changing its host or port,
   forgets its SSH host key (for a reinstalled server).
 - **Send to**: tick the servers to replicate to. The plug icon tests the
   login and fetches the pools that server offers (**Receives on**); each
-  shows in Replicate under **Paired servers** as `server/pool` for sources of
+  shows in Replicate under **Remote Servers** as `server/pool` for sources of
   the same kind (btrfs to btrfs, zfs to zfs).
 - **Accept from**: tick the servers allowed to send here, the pools or disks
   each may send to and, optionally, the hosts it may connect from. Its key
@@ -131,11 +131,21 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   share of the receiving server's own (it would become that share's
   snapshot) nor among copies of something else. One replication of a source
   to a target runs at a time.
-- **Restore from paired servers**: **Restore Snapshot** next to a server
+- **Restore from remote servers**: **Restore Snapshot** next to a server
   opens a popup with what it received from this one (source, date, snapshot,
   the replication base marked) and the pool here to fetch it into, of the
   same kind. Only the changes since the newest earlier snapshot both ends
   still have are sent.
+- **Logins**: all requests to a server share one SSH login, which closes after
+  10 minutes without any (or when the array stops). Pages go by the servers'
+  last answer; **Refresh** asks them again, as does the first page opened after
+  a replication. Pruning always asks before it deletes, so an hourly snapshot
+  schedule shows up in their syslog without a replication schedule too.
+- **Syslog**: a server says what others ask of it, as
+  `snapshot-browser: PlexRAID: refresh snapshots`. The `sshd-session` lines
+  around it are sshd's own; with `LogLevel VERBOSE` it writes two per request.
+  At the end of its `sshd_config`, `Match Address <the other server>` with
+  `LogLevel INFO` under it leaves only the logins.
 - **Scheduled replication** (Schedules tab) can target `server/pool` too, with
   the same Mirror source or retention policy pruning as a local target. The
   copies there are pruned through the same forced command, which deletes only
@@ -174,7 +184,7 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   were, and can be restored in place (newest 50 snapshots checked); a deleted
   folder opens its copy in the snapshot
 - The same ghost rows as in the Snapshot Browser, with **Restore**, in the folder
-  they would be in; one from a paired server shows as `<server>/<rel>`
+  they would be in; one from a remote server shows as `<server>/<rel>`
 
 Restores and replicates run as Unraid background tasks, so they can't time out.
 
@@ -208,11 +218,11 @@ Where things are, in `src/`:
 | `*.page` | the tabs, as Unraid finds them: markup and help text only |
 | `javascript/`, `styles/` | one file for each page; `common.js` and `dialogs.js` are shared |
 | `include/actions.php`, `include/actions/` | what the pages post to, one file for each group of commands |
-| `include/lib.php` and the files it loads | pools, listings, replicated copies, holds, schedules, paired servers |
+| `include/lib.php` and the files it loads | pools, listings, replicated copies, holds, schedules, remote servers |
 | `include/checks.php` | what is asked before something in use is touched |
 | `include/cron.php`, `scripts/autosnap`, `scripts/autorepl` | the 15-minute checks |
 | `scripts/replicate`, `scripts/replicate-remote`, `scripts/restore-remote` | sending and fetching; `common` and `remote-ssh` are shared |
-| `scripts/remote-serve` | the one command a paired server may run here |
+| `scripts/remote-serve` | the one command a remote server may run here |
 | `event/`, `scripts/stop-runs`, `scripts/clean-incomplete` | array stop and start |
 
 From the repo root: `./lint.sh snapshot-browser` checks the PHP, shell scripts, page JavaScript and XML. `./build.sh snapshot-browser --local` builds the package; `./build.sh snapshot-browser` also publishes a GitHub release tagged `snapshot-browser-<version>`, versioned by date with the next free letter (2026.12.15, 2026.12.15a, ...), and adds its notes to the top of the .plg's CHANGES.

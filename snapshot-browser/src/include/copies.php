@@ -1,7 +1,7 @@
 <?php
 // Snapshots that several pools of this server have, by replication: which
 // ones, the bases for the next send, and getting a copy back from another
-// pool. Part of lib.php; paired servers are in remote.php.
+// pool. Part of lib.php; remote servers are in remote.php.
 
 // btrfs_ids: every subvolume on $top by path => [uuid, received_uuid].
 function btrfs_ids($top) {
@@ -24,7 +24,7 @@ function zfs_guids($z) {
 //   base   [pools] it is the replication base for: the newest one shared
 //          with that pool, which scripts/replicate sends changes from
 // It is the same snapshot by zfs guid or btrfs uuid, whatever its name.
-// Paired servers are not asked here: remote_shares (remote.php) does.
+// Remote servers are not asked here: remote_shares (remote.php) does.
 function shares(&$items, $pools, $pool, $fs, $top) {
   $ids = $fs == 'btrfs' ? btrfs_ids($top) : [];
   foreach ($items as $rel => &$it) {
@@ -52,7 +52,7 @@ function shares(&$items, $pools, $pool, $fs, $top) {
     }
     unset($it);
   }
-  // The newest copy received from a paired server is what its next send
+  // The newest copy received from a remote server is what its next send
   // builds on, and remote-serve never prunes it: a base here too.
   foreach ($items as &$it) {
     $server = server_of($it['from'] ?? '');
@@ -106,7 +106,7 @@ function away($items, $pools, $pool) {
       if (!isset($items[$rel])) continue;
       // Ones taken there are of a subvolume there: used only when it is here too.
       if ($sv['received_uuid'] == '-' && ($rel === '' || !$items[$rel]['mnt'])) continue;
-      // Two pools can hold the same name from different pools of a paired server.
+      // Two pools can hold the same name from different pools of a remote server.
       $from = btrfs_from("/mnt/$peer", $rel);
       if (server_of($from) !== null && $from != btrfs_from("/mnt/$pool", $rel)) continue;
       $path = "/mnt/$peer/$p";

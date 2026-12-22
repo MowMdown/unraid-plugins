@@ -12,7 +12,7 @@ require_once __DIR__.'/copies.php';     // snapshots that pools share
 require_once __DIR__.'/place.php';      // putting a subvolume or dataset in place
 require_once __DIR__.'/holds.php';      // zfs holds
 require_once __DIR__.'/schedules.php';  // snapshot and replication schedules
-require_once __DIR__.'/remote.php';     // paired servers
+require_once __DIR__.'/remote.php';     // remote servers
 require_once __DIR__.'/ssh.php';        // logging in to them, and their keys here
 require_once __DIR__.'/bases.php';      // replication bases on them
 
