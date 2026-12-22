@@ -141,6 +141,11 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   last answer; **Refresh** asks them again, as does the first page opened after
   a replication. Pruning always asks before it deletes, so an hourly snapshot
   schedule shows up in their syslog without a replication schedule too.
+- **Syslog**: a server says what others ask of it, as
+  `snapshot-browser: PlexRAID: refresh snapshots`. The `sshd-session` lines
+  around it are sshd's own; with `LogLevel VERBOSE` it writes two per request.
+  At the end of its `sshd_config`, `Match Address <the other server>` with
+  `LogLevel INFO` under it leaves only the logins.
 - **Scheduled replication** (Schedules tab) can target `server/pool` too, with
   the same Mirror source or retention policy pruning as a local target. The
   copies there are pruned through the same forced command, which deletes only

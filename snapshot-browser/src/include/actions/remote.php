@@ -43,7 +43,7 @@ case 'remoteinv':
   // Every copy kept for this server on one remote server, and where each
   // could come back to: the pools of its kind here.
   $d = remote_send($server) ?? fail('No such remote server');
-  [$inv, $err] = remote_ask($d, ['inventory']);
+  [$inv, $err] = remote_ask($d, ['inventory', 'restore']);
   if ($err) fail($err);
   $to = [];
   foreach ($pools as $id => $p) $to[$p['fs']][] = $id;
@@ -106,7 +106,7 @@ case 'restoreremote':
 // 'unknown' => [server => why it could not be asked]].
 function all_bases($pools, $refresh) {
   $bases = $unknown = [];
-  $r = ($refresh ? null : remote_copies_saved()) ?? remote_copies();
+  $r = ($refresh ? null : remote_copies_saved()) ?? remote_copies('refresh');
   if (!$r['copies'] && !$r['unknown']) $pools = [];
   foreach ($pools as $id => $p) {
     // Only pools with copies on a server need to be listed.

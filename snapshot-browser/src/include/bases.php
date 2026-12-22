@@ -34,8 +34,9 @@ function shared_snaps($here, $there) {
 // [snapshot => id]]], 'unknown' => [server => [why, [kinds of its pools]]]]:
 // unknown ones did not answer, or not for every pool. An answer is reused
 // for a minute; remote_ask_again drops it (after a send). A whole answer is
-// also saved, for the pages (remote_copies_saved).
-function remote_copies() {
+// also saved, for the pages (remote_copies_saved). $why (refresh or prune) is
+// for the syslog there.
+function remote_copies($why) {
   $got = $GLOBALS['sb_remote_copies'] ?? null;
   if ($got && time() - $got['time'] < 60) return $got;
   $got = ['copies' => [], 'unknown' => []];
@@ -45,7 +46,7 @@ function remote_copies() {
     // Never offered a pool (not tested yet): nothing was sent there.
     if (!$d['pools']) continue;
     $kinds = array_values(array_unique($d['pools']));
-    [$inv, $err] = remote_ask($d, ['inventory'], 5);
+    [$inv, $err] = remote_ask($d, ['inventory', $why], 5);
     if ($err === null && ($inv['protocol'] ?? 0) != REMOTE_PROTOCOL) $err = 'it '.OTHER_VERSION;
     if ($err !== null) {
       $got['unknown'][$d['name']] = [$err, $kinds];
@@ -77,9 +78,9 @@ function remote_ask_again() { unset($GLOBALS['sb_remote_copies']); }
 // (a listing of $pool), as shares does for the pools here: base, and
 // remote => ["<server>/<its pool>"] for the Replication column. Returns
 // the servers with $fs pools that could not be asked: name => why. $r: the
-// answer to go by, asked for now when not given.
+// answer to go by, asked for now (to prune) when not given.
 function remote_shares(&$items, $pool, $fs, $top, $r = null) {
-  $r ??= remote_copies();
+  $r ??= remote_copies('prune');
   $uuids = $fs == 'btrfs' && $r['copies'] ? btrfs_ids($top) : [];
   foreach ($r['copies'] as $src => $there) {
     if (strpos((string)$src, "$pool/") !== 0) continue;
