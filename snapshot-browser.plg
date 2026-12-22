@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.21b">
-<!ENTITY md5       "b9cfdf27ee13b715d75480ddf80ce96a">
+<!ENTITY version   "2026.12.21c">
+<!ENTITY md5       "1db0b8b59dddd90e5e5d5d57078df45e">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,10 @@
 
 <CHANGES>
 ###&version;
+- Fixed: with one recursive snapshot schedule under another, both pruned the children they shared, down to the lower keep count. Each subvolume or dataset now goes by one schedule: its own, else the nearest recursive one above it
+- Changed: a schedule that is off counts too, and leaves what it covers alone, neither snapshotted nor pruned. To have the schedule above cover it, delete the one that is off
+
+###2026.12.21b
 - Fixed: after a zfs rollback or revert (since 2026.12.18) the dataset was left at canmount=noauto and did not mount at the next array start. If you did one, run: zfs set canmount=on &lt;pool&gt;/&lt;dataset&gt;
 - Fixed: a recursive snapshot schedule could snapshot and prune subvolumes and datasets that have a schedule of their own
 - Fixed: rollback and revert of an unmounted zfs dataset; Preview and Run now for paired servers and Unassigned Devices drives; one unreadable pool no longer breaks the Schedules tab
