@@ -117,6 +117,13 @@ the replication base is always kept. A **Quiet** schedule skips a pool while
 any of its hard drives is spun down (read without waking it), and takes what is
 due once it is awake.
 
+**Coming from sanoid and syncoid**: sanoid's snapshots
+(`autosnap_YYYY-MM-DD_HH:MM:SS_hourly`, `_frequently` and so on) count as this
+plugin's own, so a schedule goes on from them and prunes them by its policy.
+Turn sanoid off first, or both will prune. Syncoid's (`syncoid_<host>_<time>`)
+show as Syncoid and can be the replication base, but no schedule sends or
+deletes them: delete them yourself once syncoid no longer runs.
+
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily or weekly, optionally
 recursive. The same cron check runs it (`scripts/autorepl`) after the snapshots

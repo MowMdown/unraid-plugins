@@ -9,19 +9,20 @@
   // snapshot-browser:<server>/<pool> (hold_tag in holds.php).
   const SENT = /^snapshot-browser:(?=[^/]+\/)/;
   // The period at the end of an autosnap_ name, or a held btrfs one's (hold_):
-  // h, d... now, hourly, daily... in older names.
+  // h, d... in this plugin's, hourly, daily... in sanoid's.
   const PERIODS = { f: 'Frequent', h: 'Hourly', d: 'Daily', w: 'Weekly', m: 'Monthly', y: 'Yearly' };
-  const OLD_PERIODS = { frequent: 'f', hourly: 'h', daily: 'd', weekly: 'w', monthly: 'm', yearly: 'y' };
+  const LONG_PERIODS = { frequent: 'f', frequently: 'f', hourly: 'h', daily: 'd', weekly: 'w', monthly: 'm', yearly: 'y' };
 
   function interval(snap) {
+    if (/^syncoid_/.test(snap)) return 'Syncoid';
     const m = /^(?:autosnap|hold)_[\d:_-]+_([a-z]+)$/.exec(snap);
-    return m ? PERIODS[OLD_PERIODS[m[1]] || m[1]] || '' : '';
+    return m ? PERIODS[LONG_PERIODS[m[1]] || m[1]] || '' : '';
   }
   // The counts a policy keeps, as "24H 7D 4W 3M", and in words for the tooltip.
   const kept = (policy) => Object.entries(policy.keep).filter(([, n]) => n > 0);
   const policyText = (policy) =>
     kept(policy)
-      .map(([period, n]) => `${n}${OLD_PERIODS[period].toUpperCase()}`)
+      .map(([period, n]) => `${n}${LONG_PERIODS[period].toUpperCase()}`)
       .join(' ') || 'none';
   function policyTitle({ name, off, ...policy }) {
     const counts = kept(policy).map(([period, n]) => `${n} ${period}`);

@@ -162,8 +162,7 @@ function valid_pool($id) { return (bool)preg_match('#^[A-Za-z0-9_.-]+(/[A-Za-z0-
 function valid_snap($s) { return (bool)preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.:+-]*$/', $s); }
 
 // stamp_time reads the time in a snapshot name: YYYYMMDD-HHMMSS (what
-// this plugin writes now), or the older YYYY-MM-DD_HH-MM-SS (colons too,
-// as sanoid writes on zfs). null if it is neither.
+// this plugin writes), or sanoid's YYYY-MM-DD_HH:MM:SS (dashes too). null if it is neither.
 const STAMP = '(\d{8}-\d{6}|\d{4}-\d\d-\d\d_\d\d[-:]\d\d[-:]\d\d)';
 
 function stamp_time($s) {

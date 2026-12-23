@@ -187,16 +187,18 @@ function asleep_once($key, $on) {
 // ---- Autosnaps: names, what is due and what is past its count ----
 
 // autosnap_parse returns [time, period] for an autosnap name, or null.
-// New ones are autosnap_YYYYMMDD-HHMMSS_<suffix> (SUFFIX: h, d...);
-// older ones (and sanoid's, colons on zfs) spell the period
-// out: autosnap_YYYY-MM-DD_HH-MM-SS_hourly. Both count the same.
+// This plugin's are autosnap_YYYYMMDD-HHMMSS_<suffix> (SUFFIX: h, d...).
+// Sanoid's spell the period out: autosnap_YYYY-MM-DD_HH:MM:SS_hourly, and
+// _frequently for frequent. Both count the same, so that a schedule goes on
+// from what sanoid took.
 const SUFFIX = ['frequent' => 'f', 'hourly' => 'h', 'daily' => 'd', 'weekly' => 'w', 'monthly' => 'm', 'yearly' => 'y'];
 
 function autosnap_name($stamp, $period) { return "autosnap_{$stamp}_".SUFFIX[$period]; }
 
 function autosnap_parse($name) {
   if (!preg_match('/^autosnap_'.STAMP.'_([a-z]+)$/', $name, $m)) return null;
-  $p = in_array($m[2], PERIODS, true) ? $m[2] : array_search($m[2], SUFFIX, true);
+  $p = $m[2] == 'frequently' ? 'frequent' : $m[2];
+  if (!in_array($p, PERIODS, true)) $p = array_search($p, SUFFIX, true);
   $t = stamp_time($m[1]);
   return $t === null || $p === false ? null : [$t, $p];
 }
