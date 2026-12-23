@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.23a">
-<!ENTITY md5       "69fa35a806a4215c5a3d25325f7975ae">
+<!ENTITY version   "2026.12.23b">
+<!ENTITY md5       "f955585bee0571381ddfa9ab7e5182e6">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,30 @@
 
 <CHANGES>
 ###&version;
+- Added: coming from sanoid, its snapshots count as the plugin's own, now also those it names _frequently: a schedule goes on from them and prunes them by its policy. Turn sanoid off first
+- Added: syncoid's snapshots show as Syncoid in the Interval column. No schedule sends or deletes them
+- snapshot-browser: remove leftovers of early versions
+- Main page: the link to the Snapshot Browser no longer adds the pool to the address, as that page lists them all
+- Changed: sending a snapshot has the crossed arrows as its icon, so it no longer looks like Replicate, and Create here has a plus
+- Changed: the tooltips of Hold and Release are shorter
+- Added: on the Diff tab you pick a date and then one of its snapshots, for From and To, so two of the same day can be compared too. As before, From starts at the first of its day and To at the last
+- Added: Hold (the pin) works on btrfs snapshots too. btrfs has no holds of its own, so the snapshot is renamed from autosnap_... to hold_... and shows in orange. Schedules, Prune and Delete leave it alone until you release it, and it takes none of the policy's counts. Release gives the old name back, and the schedule then prunes it as any other
+- Main page: the rows have the same icons as in the Snapshot Browser: Replicate, Rename and, on zfs snapshots, Hold are there too
+- A grayed out subvolume or dataset, of which a pool only has snapshots, now has Create here (it was called Restore), with a new icon. It makes a writable copy from one of them, as before
+- Main page: it is there too, next to Browse
+- Revert has a new icon
+- Added: Add Dataset (btrfs: Add Subvolume) on the Main page, beside each pool's line once it is open, and beside the array's line, where you pick the disk. An array with both btrfs and zfs disks has one Add Dataset/Subvol button
+- Changed: the Add button of the Snapshot Browser and the pool tabs says what it adds: +Add Dataset, +Add Subvolume or, with both kinds of pools, +Add Dataset/Subvol. Its list of pools then shows which is which
+- Fixed: a dataset or subvolume you add belongs to nobody:users with permissions 777, as Unraid's shares do. Before, it belonged to root and SMB users couldn't write to it
+- Main page: a line below the array lists its btrfs and zfs disks, each with its subvolumes or datasets and their snapshots. A disk is only read when you open it
+- Main page: a line under each pool's disks opens its subvolumes or datasets and their snapshots, with Browse and Snapshot. It starts collapsed, and nothing is read from a pool until you open it
+- Show folders, Relative and Destructive mode count there too: folders have Convert, and Destructive mode adds Delete, Rollback and Revert
+- Used and Free show there as bars or text, in line with the pool's own; Free counts a dataset's or subvolume's quota (btrfs: with quotas on)
+- Show on Main, above the Snapshot Browser's table, turns it off
+- Show folders is remembered in your browser
+- Convert has a magic wand icon, so it no longer looks like a subvolume or dataset
+
+###2026.12.23a
 - Rebuild, no changes
 
 ###2026.12.23
@@ -256,8 +280,6 @@ mkdir -p &emhttp;
 tar -C &emhttp; -xzf /boot/config/plugins/&name;/&name;-&version;.tgz
 chmod +x &emhttp;/scripts/* &emhttp;/event/*
 find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete
-# Replication bases are found on the servers themselves now; drop the old record.
-rm -f /boot/config/plugins/&name;/remote-bases.json
 # Remote servers allowed to send here (Remote tab) into authorized_keys.
 &emhttp;/scripts/remote-keys
 # Scheduled snapshots, then replications: one check every 15 minutes (see the
