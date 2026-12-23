@@ -72,7 +72,12 @@ and nothing is read from a pool until you open it. Used and Free show as bars
 or text, as Unraid's own rows do (Display Settings). Free is what the dataset
 or subvolume can still grow by, within its quota if it has one; btrfs needs
 quotas on for sizes. **Show on Main** above the Snapshot Browser's table turns
-it off. Array disks and a boot pool don't have it.
+it off. A boot pool doesn't have it.
+
+The array has one such line below its last disk, when it has btrfs or zfs
+disks. It lists each of those as a pool, collapsed: a disk is read when you
+open it. Finding its replicated copies also looks at the other disks and pools
+of its kind.
 
 ### Diff tab
 

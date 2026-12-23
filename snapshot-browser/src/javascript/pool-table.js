@@ -65,7 +65,8 @@
   // page is what the tables share: {multi, changed(), destructive(on),
   // columnWidths(), and those of remotes() below}, see pools.js and main.js.
   // Main also has brief, for no Hold, Restore, Replicate and Rename icons and no
-  // pool row, and bars (see bar).
+  // pool row, and bars (see bar). For the array it has multi, for a row for each
+  // disk, and array.
   class PoolTable {
     constructor($body, pool, index, page) {
       this.columns = page.brief ? MAIN_COLUMNS : COLUMNS;
@@ -249,7 +250,7 @@
       // The pool row's depth. Main has a row of its own for the pool, so ours is
       // only for its own snapshots; without it the rest starts at the left.
       const own = !this.inStore('') && Object.keys(items['']?.snaps || {}).length;
-      this.top = this.page.brief && !own ? -1 : 0;
+      this.top = this.page.brief && !this.page.multi && !own ? -1 : 0;
     }
     // The nearest ancestor that has a row; '' is the pool root.
     listedParent(rel) {
@@ -353,7 +354,7 @@
       return `<span class="sb-count">${n}</span><span class="${cls}" title="${esc(policyTitle(policy))}">${policyText(policy)}</span>`;
     }
     typeName(it, root) {
-      if (root) return this.pool.includes('/') ? 'Drive' : 'Pool';
+      if (root) return this.pool.includes('/') ? 'Drive' : this.page.array ? 'Disk' : 'Pool';
       if (it.fetched) return '<span title="Fetched from a remote server">Fetched</span>';
       if (it.recv) return received(it) ? 'Received' : 'Deleted';
       if (it.prev !== undefined) return `<span title="${esc(it.prev)} before a rollback">Rollback</span>`;

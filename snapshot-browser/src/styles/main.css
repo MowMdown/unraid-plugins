@@ -9,6 +9,9 @@ table.disk_status .sb-main > tr > td:last-child {
   padding: 0;
   overflow: visible;
 }
+.sb-main .sb-disk {
+  cursor: pointer;
+}
 .sb-main .sb-open,
 .sb-main .sb-tools a {
   color: #486dba;

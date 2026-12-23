@@ -1,10 +1,12 @@
 // Additions to Unraid's Main page: a line under each pool's disks that opens
 // its subvolumes or datasets and their snapshots, in the table of the Snapshot
-// Browser (pool-table.js). Nothing is asked of a pool until it is opened.
+// Browser (pool-table.js), and one under the array for its disks. Nothing is
+// asked of a pool or disk until it is opened.
 $(() => {
   const { esc, icon, kindOf } = sb;
   const left = { ...window.sbMain.pools }; // pool => fs, those without a line yet
-  const views = [];
+  const views = []; // {$table, tables}, one for each line
+  let count = 0; // tables made
   // Unraid's Used / Free display setting: text, bars, or one of each. As in its
   // fs_info and usage_color (nchan/device_list, Helpers.php).
   const { text, warning, critical } = window.sbMain.display;
@@ -22,7 +24,7 @@ $(() => {
   // What the tables share, as in pools.js. brief: only Browse, Snapshot and
   // Convert, and in Destructive mode Delete, Rollback and Revert; the rest is
   // done in the Snapshot Browser.
-  const remotes = SbPoolTable.remotes(() => views.map((view) => view.table).filter(Boolean));
+  const remotes = SbPoolTable.remotes(() => views.flatMap((view) => view.tables));
   const page = {
     ...remotes,
     multi: false,
@@ -51,20 +53,22 @@ $(() => {
     `<thead><tr>${HEAD.map((name, i) => `<td${i ? '' : ' class="sb-cb"'}>${name}</td>`).join('')}</tr></thead>` +
     '<tbody><tr><td class="sb-cb"></td><td colspan="9">Loading…</td></tr></tbody></table>';
 
-  // The line of one pool, in a tbody of its own: Unraid fills its own again
-  // every second.
-  function addLine(pool, fs, $after) {
-    const title = `${kindOf(fs) == 'dataset' ? 'Datasets' : 'Subvolumes'} and snapshots`;
-    const url = `/Settings/SnapshotManager?pool=${encodeURIComponent(pool)}`;
+  // addLine adds one line, in a tbody of its own: Unraid fills its own again
+  // every second. pools: [[pool, fs]], one, or all disks of the array.
+  function addLine(pools, $after, array = false) {
+    const kinds = new Set(pools.map(([, fs]) => kindOf(fs)));
+    const names = ['subvolume', 'dataset'].filter((kind) => kinds.has(kind)).map((kind) => `${kind}s`);
+    const title = names.length > 1 ? 'Subvolumes, datasets and snapshots' : `${names[0]} and snapshots`;
+    const url = `/Settings/SnapshotManager${array ? '' : `?pool=${encodeURIComponent(pools[0][0])}`}`;
     const $body = $(
       `<tbody class="sb-main"><tr><td colspan="10">
-        <a class="sb-open">${icon('plus-square-o')} ${title}</a>
+        <a class="sb-open">${icon('plus-square-o')} ${title[0].toUpperCase()}${title.slice(1)}</a>
         <span class="sb-tools" style="display:none"><a class="sb-reload" title="Refresh">${icon('refresh')}</a>
         <a href="${esc(url)}" title="Open in the Snapshot Browser">${icon('external-link')}</a></span>
         <div class="sb-view" style="display:none">${tableHtml}</div></td></tr></tbody>`,
     ).insertAfter($after);
-    const view = { $table: $body.find('.sb-table'), table: null };
-    const index = views.push(view) - 1;
+    const view = { $table: $body.find('.sb-table'), tables: [] };
+    views.push(view);
 
     // Used and Free are as wide as Unraid's, its last two columns, so they line
     // up: the tables are equally wide, and percentages are kept exactly.
@@ -77,9 +81,15 @@ $(() => {
     });
     heads.forEach((head) => align.observe(head));
 
+    const add = ($rows, pool) => {
+      const table = new SbPoolTable($rows, pool, count++, array ? { ...page, multi: true, array } : page);
+      view.tables.push(table);
+      return table;
+    };
+    if (array) addDisks(view.$table, pools, add);
     const load = () => {
-      if (view.table) view.table.load();
-      else view.table = new SbPoolTable(view.$table.children('tbody'), pool, index, page);
+      if (!array && !view.tables.length) add(view.$table.children('tbody'), pools[0][0]);
+      else view.tables.forEach((table) => table.load());
     };
     $body.on('click', '.sb-reload', () => {
       remotes.fresh();
@@ -91,6 +101,25 @@ $(() => {
       $view.add($body.find('.sb-tools')).toggle(open);
       $body.find('.sb-open i').toggleClass('fa-plus-square-o', !open).toggleClass('fa-minus-square-o', open);
       if (open) load();
+    });
+  }
+
+  // A row for each disk of the array. A disk is only read once its row is
+  // opened, so that looking at one doesn't spin up the whole array. Its table
+  // then takes the place of the row.
+  function addDisks($table, pools, add) {
+    $table.children('tbody').remove();
+    pools.forEach(([disk]) => {
+      const name = `${icon('plus-square-o')} ${icon('database', 'style="color:#486dba"')} <b>${esc(disk)}</b>`;
+      const $rows = $(
+        `<tbody><tr><td class="sb-cb"></td><td class="sb-disk">${name}</td><td></td><td></td><td>Disk</td>
+          <td colspan="5"></td></tr></tbody>`,
+      ).appendTo($table);
+      let table = null;
+      $rows.on('click', '.sb-disk', () => {
+        if (table) table.load();
+        else table = add($rows, disk);
+      });
     });
   }
 
@@ -108,12 +137,14 @@ $(() => {
         });
     });
     Object.entries(last).forEach(([pool, body]) => {
-      if (body.id == 'array_devices') return;
-      addLine(pool, left[pool], $(body));
+      addLine([[pool, left[pool]]], $(body));
       delete left[pool];
     });
     return !Object.keys(left).length;
   }
+  const disks = Object.entries(window.sbMain.disks);
+  const $array = $('#array_devices');
+  if (disks.length && $array.length) addLine(disks, $array, true);
   if (place()) return;
   const watch = new MutationObserver(() => place() && watch.disconnect());
   $('table.disk_status').each((i, table) => watch.observe(table, { childList: true, subtree: true }));

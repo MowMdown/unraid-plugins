@@ -3,25 +3,27 @@ Link="nav-user"
 Cond="strtok($_SERVER['REQUEST_URI'], '?') == '/Main'"
 ---
 <?php
-// Additions to Unraid's Main page: under each pool's disks a line that opens
-// its subvolumes or datasets and their snapshots. The Cond above loads this
-// only there, and it reads nothing from a pool until that line is clicked.
+// Additions to Unraid's Main page: under each pool's disks, and under the
+// array, a line that opens its subvolumes or datasets and their snapshots. The
+// Cond above loads this only there, and it reads nothing from a pool or disk
+// until that is opened.
 // It shares the page with Unraid and other plugins, so it doesn't load lib.php
 // with all its functions: the pools and settings are what Unraid has in $disks
 // and $display. main is Show on Main (settings in lib.php).
 require_once '/usr/local/emhttp/plugins/snapshot-browser/include/assets.php';
 $sbSaved = @json_decode(@file_get_contents('/boot/config/plugins/snapshot-browser/settings.json'), true);
-$sbMain = ['pools' => [], 'display' => []];
+$sbMain = ['pools' => [], 'disks' => [], 'display' => []];
 $sbDisks = ($sbSaved['main'] ?? true) ? $disks ?? [] : [];
 foreach ($sbDisks as $sbDisk) {
   $sbFs = preg_replace('/^luks:/', '', $sbDisk['fsType'] ?? '');
+  $sbList = ['Cache' => 'pools', 'Data' => 'disks'][$sbDisk['type'] ?? ''] ?? null;
   // A subpool (<pool>~special...) is part of its pool.
-  if (($sbDisk['type'] ?? '') == 'Cache' && strpos($sbDisk['name'], '~') === false
+  if ($sbList && strpos($sbDisk['name'], '~') === false
       && ($sbDisk['fsStatus'] ?? '') == 'Mounted' && in_array($sbFs, ['btrfs', 'zfs']))
-    $sbMain['pools'][$sbDisk['name']] = $sbFs;
+    $sbMain[$sbList][$sbDisk['name']] = $sbFs;
 }
 foreach (['text', 'warning', 'critical'] as $sbKey) $sbMain['display'][$sbKey] = (int)($display[$sbKey] ?? 0);
-if ($sbMain['pools']):
+if ($sbMain['pools'] || $sbMain['disks']):
 ?>
 <script>
 window.sbMain = <?=json_encode($sbMain, JSON_HEX_TAG)?>;
