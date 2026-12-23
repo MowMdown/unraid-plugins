@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.22a">
-<!ENTITY md5       "b6e344728dd7590c9144fd629de97bdc">
+<!ENTITY version   "2026.12.22b">
+<!ENTITY md5       "a979790d26a2d0bd6d84789f414a9f0d">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,20 @@
 
 <CHANGES>
 ###&version;
+- Fixed: on btrfs, once a subvolume was made from a snapshot (Restore, Rollback), every snapshot taken of it afterwards showed Fast forward, which saves nothing. Those show Roll back now, which saves the current version first
+- Added: a btrfs rollback saves what the subvolume was as a snapshot, rollback_&lt;time&gt;, which schedules never prune. Fast forward to it undoes the rollback. Fast forward itself saves nothing
+- Changed: a zfs rollback keeps the version before as &lt;name&gt;_rollback_&lt;time&gt;, not mounted. Revert puts it back and deletes the rolled back version with the snapshots taken since. One rollback at a time: revert it, or delete that one to keep it, before the next
+- Changed: recursive schedules leave out what a zfs rollback keeps
+- Changed: Convert keeps the old folder as .&lt;name&gt;.old-&lt;time&gt;
+- Changed: the rollback and revert popups are shorter and say what happens to the current version
+- Added: View snapshots in the file browser has a Date picker
+- Fixed: a manual_ or rollback_ snapshot received from another pool or server goes by the time in its name, not by when it arrived
+- Changed: Restore Snapshot on the Remote tab restores a snapshot, restores a copy next to the live one, or only fetches it. It no longer rolls back or fast forwards live data
+- Changed: on zfs each snapshot fetched from a remote server is a dataset of its own, &lt;name&gt;_&lt;snapshot&gt;, not mounted, to restore from
+- Changed: Receive on (Remote tab, Accept from) is a dropdown of checkboxes, so many pools or disks no longer make the page long
+- Fixed: a scheduled replication said "1 sent" however many snapshots went. The log now lists each snapshot sent, and it and Last run count those
+
+###2026.12.22a
 - Fixed: the gaps between the icons in the Actions column are equal. They grew to the right, as the icons differ in width
 - Added: a server says in its syslog what other servers ask of it, and why: "snapshot-browser: tower: refresh snapshots", a check before pruning, a copy received, sent back or pruned
 - Changed: opening a page no longer logs in to the remote servers. The Replication column goes by their last answer; Refresh asks them again, as does the first page opened after a replication or a change to the servers sent to
