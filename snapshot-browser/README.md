@@ -134,8 +134,12 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - **Restore from remote servers**: **Restore Snapshot** next to a server
   opens a popup with what it received from this one (source, date, snapshot,
   the replication base marked) and the pool here to fetch it into, of the
-  same kind. Only the changes since the newest earlier snapshot both ends
-  still have are sent.
+  same kind. On btrfs only the changes since the newest earlier snapshot both
+  ends still have are sent. It restores to where there is none, or as a copy next
+  to the live one, or only fetches the snapshot; it never replaces live data.
+  On btrfs a fetched one is among the subvolume's snapshots, to roll back to; on
+  zfs it is a full copy in an unmounted dataset of its own,
+  `<name>_<snapshot>`, shown as a **Fetched** row, to restore from.
 - **Logins**: all requests to a server share one SSH login, which closes after
   10 minutes without any (or when the array stops). Pages go by the servers'
   last answer; **Refresh** asks them again, as does the first page opened after

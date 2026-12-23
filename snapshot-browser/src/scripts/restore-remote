@@ -5,8 +5,9 @@
 # newest earlier snapshot both ends have (by zfs guid or btrfs uuid, not by
 # name; a full copy when there is none), received:
 #   btrfs: into /mnt/<target>/.snapshots/<rel>/, as a snapshot of <rel>
-#   zfs:   into <target>/<this server>/<rel> (read-only, unmounted; its
-#          parents unmounted too), never into a live dataset
+#   zfs:   as a dataset of its own, <target>/<rel>_<snap> (read-only,
+#          unmounted), always a full copy: an incremental one would tie it to
+#          the live dataset
 # From there the Snapshot Browser restores files or the whole thing.
 set -uo pipefail
 fs=$1 server=$2 host=$3 port=$4 rpool=$5 rel=$6 want=$7 tpool=$8 tz=$9
@@ -19,11 +20,10 @@ doing="restore of $rel@$want from $server"
 say "Restoring $rel@$want from $server to $tpool"
 read_theirs
 declare -A mine=()  # id => name here
-exists=false
+here=()
 if [ "$fs" = zfs ]; then
-    dst=$tz/$(hostname)/$rel
-    zfs list -H "$dst" >/dev/null 2>&1 && exists=true
-    $exists && mapfile -t here < <(snaps_here zfs "$dst")
+    dst=$tz/${rel}_$want
+    zfs list -H "$dst@$want" >/dev/null 2>&1 && { say "Already here: $want"; rm -rf "$tmp"; exit 0; }
 else
     dst="/mnt/$tpool/.snapshots/$rel"
     mapfile -t here < <(snaps_here btrfs "/mnt/$tpool" "$rel")
@@ -52,21 +52,17 @@ if [ "$fs" = btrfs ]; then
     : >"$(mark "$dst/$want")" || fail "cannot mark $dst/$want as receiving"
     partial="$dst/$want"
     recv=(btrfs receive -q "$dst")
-elif $exists; then
-    [ -n "$parent" ] || fail "$dst exists here but shares no snapshot with the copy on $server: delete it to fetch a full copy"
-    zfs list -H "$dst@$want" >/dev/null 2>&1 && fail "$dst@$want already exists"
-    partial="$dst@$want"
-    recv=(zfs recv -u "$dst@$want")
 else
-    # Its parents unmounted, so no folder or share shows up for them.
-    IFS=/ read -ra parts <<<"$(hostname)/$rel"
+    zfs list -H "$dst" >/dev/null 2>&1 && fail "$dst already exists"
+    # Parents not here are not mounted: that would cover a folder of the name.
     up=$tz
-    for part in "${parts[@]:0:${#parts[@]}-1}"; do
-        up=$up/$part
+    IFS=/ read -ra parts <<<"$rel"
+    for part in "${parts[@]::${#parts[@]}-1}"; do
+        up+=/$part
         zfs list -H "$up" >/dev/null 2>&1 || zfs create -o canmount=off "$up" || fail "create $up"
     done
     partial=$dst
-    recv=(zfs recv -u -o canmount=noauto -o readonly=on "$dst@$want")
+    recv=(zfs recv -u -o canmount=noauto -o readonly=on -o "snapshot-browser:fetched=$rel" "$dst@$want")
 fi
 
 if [ -n "$parent" ]; then say "Fetching $want (changes since $parent)"; else say "Fetching $want (full copy)"; fi

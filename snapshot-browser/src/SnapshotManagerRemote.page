@@ -44,7 +44,7 @@ Markdown="false"
 
 <div class="title"><span class="left"><i class="fa fa-sign-in title"></i>Accept from</span></div>
 <blockquote class="inline_help">
-<p>Tick the servers allowed to replicate to this one, and the <b>pools or disks</b> each may send to. It picks one of them for each replication, of the same kind (btrfs or zfs) as what it sends. Each key is locked to one command: it can only receive copies onto those pools and send back the copies it sent. No shell, no terminal, no port forwarding. <b>Only from</b> limits it to those hosts or IP addresses, as this server sees them (comma separated; * and CIDR like 192.168.1.0/24 work); empty allows any. Unticking a server stops taking copies but keeps its pools picked; its copies stay.</p>
+<p>Tick the servers allowed to replicate to this one, and under <b>Receive on</b> the pools or disks each may send to. It picks one of them for each replication, of the same kind (btrfs or zfs) as what it sends. Each key is locked to one command: it can only receive copies onto those pools and send back the copies it sent. No shell, no terminal, no port forwarding. <b>Only from</b> limits it to those hosts or IP addresses, as this server sees them (comma separated; * and CIDR like 192.168.1.0/24 work); empty allows any. Unticking a server stops taking copies but keeps its pools picked; its copies stay.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbm-accept">
@@ -56,7 +56,7 @@ Markdown="false"
 
 <div class="title"><span class="left"><i class="fa fa-undo title"></i>Restore from remote servers</span></div>
 <blockquote class="inline_help">
-<p>What a remote server received from this one, on each pool it offers. <b>Restore Snapshot</b> next to a server: choose the source, the snapshot and the target pool here, of the same kind. The snapshot is fetched (only the changes since the newest earlier snapshot the target still has), then <b>Action</b> picks what happens: <b>Restore</b> it where there is none, <b>Restore a copy next to it</b> (<b>&lt;name&gt;.restore</b>, or <b>.&lt;name&gt;</b> at the top of the pool so no share is made), <b>Roll back</b> or <b>Fast forward</b> the live one (cannot be undone on btrfs), or <b>Only fetch the snapshot</b> to look at first.</p>
+<p>What a remote server received from this one, on each pool it offers. <b>Restore Snapshot</b> next to a server: choose the source, the snapshot and the target pool here, of the same kind. The snapshot is fetched (btrfs: only the changes since the newest earlier snapshot the target still has; zfs: all of it), then <b>Action</b> picks what happens: <b>Restore</b> it where there is none, <b>Restore a copy next to it</b> (<b>&lt;name&gt;.restore</b>, or <b>.&lt;name&gt;</b> at the top of the pool so no share is made), or <b>Only fetch the snapshot</b>, to roll back to it (btrfs) or restore from it (zfs) on the pool. Your live data is never replaced.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbm-inv"><tbody></tbody></table>
