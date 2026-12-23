@@ -102,7 +102,7 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   `snapshot-browser@<hostname>`, the name other servers know it by.
 - **Remote Servers**: paste each other server's key, with its host and SSH
   port as this server reaches it (no host: only accepted from). A server is
-  named by its key (`snapshot-browser@PlexRAID` is PlexRAID); this server's
+  named by its key (`snapshot-browser@tower` is tower); this server's
   own key is refused. Removing a server, or changing its host or port,
   forgets its SSH host key (for a reinstalled server).
 - **Send to**: tick the servers to replicate to. The plug icon tests the
@@ -142,7 +142,7 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   a replication. Pruning always asks before it deletes, so an hourly snapshot
   schedule shows up in their syslog without a replication schedule too.
 - **Syslog**: a server says what others ask of it, as
-  `snapshot-browser: PlexRAID: refresh snapshots`. The `sshd-session` lines
+  `snapshot-browser: tower: refresh snapshots`. The `sshd-session` lines
   around it are sshd's own; with `LogLevel VERBOSE` it writes two per request.
   At the end of its `sshd_config`, `Match Address <the other server>` with
   `LogLevel INFO` under it leaves only the logins.
