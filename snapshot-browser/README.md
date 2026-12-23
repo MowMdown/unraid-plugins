@@ -14,13 +14,18 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   tagged `snapshot-browser:manual`. btrfs has no holds.
 - **Destructive mode** (switch above the table, off by default) shows Delete,
   and on each snapshot **Rollback**. zfs keeps what the dataset was as
-  `<name>.prev` (`.<name>.prev` at the top of a pool, so it isn't a share),
-  with its newer snapshots, and **Revert** swaps the two back;
+  `<name>_rollback_<time>` beside it (not mounted, so it isn't a share),
+  with its newer snapshots, and **Revert** puts it back and deletes the rolled
+  back version, with the snapshots taken of it since. There is one rollback at
+  a time: revert it, or delete that one to keep it, before the next;
   only a pool's root dataset uses `zfs rollback`, which deletes the newer
   snapshots (held ones block it). btrfs swaps the subvolume for a writable copy
-  of the snapshot and keeps all snapshots; changes since are lost. A btrfs
-  subvolume made from one of its snapshots (Restore, Rollback) gets **Fast
-  forward** on newer ones, e.g. newer replications received since the restore.
+  of the snapshot, keeps all snapshots and saves what it was as a new one,
+  `rollback_<time>`, which schedules never prune. A btrfs subvolume made from
+  one of its snapshots (Restore, Rollback) gets **Fast forward** on newer ones:
+  the `rollback_<time>`, which undoes the rollback, or newer replications
+  received since the restore. Snapshots taken of it since are rolled back to. A
+  fast forward doesn't save what was there.
 - Replicate to another pool of the same type, incrementally after the first run:
   - zfs: `pool/name@autosnap_<time>` → `target/name@autosnap_<time>` (read-only, not mounted)
   - btrfs: `pool/.snapshots/name/autosnap_<time>` → `target/.snapshots/name/autosnap_<time>`
@@ -102,7 +107,7 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   `snapshot-browser@<hostname>`, the name other servers know it by.
 - **Remote Servers**: paste each other server's key, with its host and SSH
   port as this server reaches it (no host: only accepted from). A server is
-  named by its key (`snapshot-browser@PlexRAID` is PlexRAID); this server's
+  named by its key (`snapshot-browser@tower` is tower); this server's
   own key is refused. Removing a server, or changing its host or port,
   forgets its SSH host key (for a reinstalled server).
 - **Send to**: tick the servers to replicate to. The plug icon tests the
@@ -134,15 +139,19 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - **Restore from remote servers**: **Restore Snapshot** next to a server
   opens a popup with what it received from this one (source, date, snapshot,
   the replication base marked) and the pool here to fetch it into, of the
-  same kind. Only the changes since the newest earlier snapshot both ends
-  still have are sent.
+  same kind. On btrfs only the changes since the newest earlier snapshot both
+  ends still have are sent. It restores to where there is none, or as a copy next
+  to the live one, or only fetches the snapshot; it never replaces live data.
+  On btrfs a fetched one is among the subvolume's snapshots, to roll back to; on
+  zfs it is a full copy in an unmounted dataset of its own,
+  `<name>_<snapshot>`, shown as a **Fetched** row, to restore from.
 - **Logins**: all requests to a server share one SSH login, which closes after
   10 minutes without any (or when the array stops). Pages go by the servers'
   last answer; **Refresh** asks them again, as does the first page opened after
   a replication. Pruning always asks before it deletes, so an hourly snapshot
   schedule shows up in their syslog without a replication schedule too.
 - **Syslog**: a server says what others ask of it, as
-  `snapshot-browser: PlexRAID: refresh snapshots`. The `sshd-session` lines
+  `snapshot-browser: tower: refresh snapshots`. The `sshd-session` lines
   around it are sshd's own; with `LogLevel VERBOSE` it writes two per request.
   At the end of its `sshd_config`, `Match Address <the other server>` with
   `LogLevel INFO` under it leaves only the logins.

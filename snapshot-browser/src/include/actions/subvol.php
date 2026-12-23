@@ -35,14 +35,20 @@ case 'delete':
   if ($fs == 'zfs') {
     // zfs snapshots belong to the dataset: destroying it would take them
     // too. Child datasets stop it as well.
-    // What a rollback swapped out goes with its snapshots: deleting it
-    // keeps the rollback.
-    $prev = isset($items[$rel]['prev']);
+    // What a rollback set aside goes with its snapshots (deleting it keeps the
+    // rollback), and so does one fetched from a remote server.
+    $prev = isset($items[$rel]['prev']) || isset($items[$rel]['fetched']);
     if ($items[$rel]['snaps'] && !$prev) fail("$rel contains snapshots: delete them first");
     foreach ($items as $k => $it) if (strpos((string)$k, "$rel/") === 0) fail("$rel contains $k: delete or move it first");
     if ($prev) {
       foreach ($items[$rel]['snaps'] as $n => $sn)
         if (in_array(null, array_map('sent_to', $sn['holds'] ?? []), true)) fail("$rel@$n is held: release it first");
+      // A fetched one restored from is what that is a clone of. zfs would suggest -R, which destroys the clone too.
+      foreach ($items[$rel]['snaps'] as $n => $sn) {
+        $clones = zprop("$ds@$n", 'clones')[0];
+        if ($clones !== '' && $clones !== '-')
+          fail("$rel can't be deleted: ".str_replace(["$z/", ','], ['', ', '], $clones).' was made from it and still needs it');
+      }
       release_sent($ds);
     }
     must(array_merge(['zfs', 'destroy'], $prev ? ['-r'] : [], [$ds]));

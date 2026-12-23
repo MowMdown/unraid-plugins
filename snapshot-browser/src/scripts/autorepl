@@ -85,9 +85,10 @@ function run_repl($r, $key, $label) {
     say("$label: replicate ".label($pool, $one));
     try {
       if (!$dry) {
-        $upto = send($r, $one, $to, $pools);
+        $snaps = send($r, $one, $to, $pools, $label);
+        $upto = autosnap_parse((string)end($snaps))[0] ?? null;
         if ($one === $rel && $upto) $GLOBALS['state'][$key]['upto'] = $upto;
-        $sent++;
+        $sent += count($snaps);
       }
       if (!schedule_of($schedules['jobs'], $pool, $one)) $pruned += prune_source($r, $one, $pools, $label);
       if ($pruneThere) $pruned += $to['server'] ? prune_remote($r, $one, $to, $policy, $pools, $label) : prune_target($r, $one, $policy, $pools, $label);
@@ -97,7 +98,7 @@ function run_repl($r, $key, $label) {
     }
   }
   if ($errors) throw new RuntimeException(implode('; ', array_unique($errors)));
-  return $dry ? count($rels).' to send' : "$sent sent, $pruned pruned";
+  return $dry ? counted(count($rels), $fs == 'zfs' ? 'dataset' : 'subvolume').' to replicate' : "$sent sent, $pruned pruned";
 }
 
 // target: [server (as remote_send gives it, null for a pool here), pool].
@@ -143,9 +144,9 @@ function shared_with($to, $rel, $snaps, $pool, $pools) {
   return [shared_snaps($ids, $there['ids']), array_map('strval', $there['snaps'])];
 }
 
-// send runs the replication of $rel; returns when the newest autosnap a
-// remote server received was taken.
-function send($r, $rel, $to, $pools) {
+// send runs the replication of $rel; returns the snapshots the target
+// received, oldest first. Each is logged, also when a later one fails.
+function send($r, $rel, $to, $pools, $label) {
   ['fs' => $fs, 'z' => $z] = $pools[$r['pool']];
   $suffix = SUFFIX[$r['every']];
   if ($d = $to['server'])
@@ -155,9 +156,11 @@ function send($r, $rel, $to, $pools) {
   $argv[0] = SCRIPTS."/$argv[0]";
   [$rc, $out, $err] = run($argv);
   remote_ask_again();
-  if ($rc != 0) throw new RuntimeException(trim(preg_replace('/^.*FAILED: /s', '', trim("$out\n$err"))));
   preg_match_all('/^  received (\S+) on /m', $out, $m);
-  return $m[1] ? autosnap_parse(end($m[1]))[0] ?? null : null;
+  $of = $rel === $r['rel'] ? '' : label($r['pool'], $rel).' @ ';
+  foreach ($m[1] as $snap) say("$label: sent $of$snap");
+  if ($rc != 0) throw new RuntimeException(trim(preg_replace('/^.*FAILED: /s', '', trim("$out\n$err"))));
+  return $m[1];
 }
 
 function prune_source($r, $rel, $pools, $label) {

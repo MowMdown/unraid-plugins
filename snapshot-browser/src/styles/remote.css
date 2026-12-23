@@ -65,8 +65,68 @@
   white-space: nowrap;
   margin: 0;
 }
-#sbm label.pl input {
-  margin: 0 4px 0 0;
+#sbm table.unraid label.pl input {
+  margin: 0 6px 0 0;
+  vertical-align: middle;
+}
+/* Receive on: opens over the page, looking like Unraid's own dropdowns with
+   checkboxes (Included disks of a share). */
+#sbm details.pick {
+  position: relative;
+  width: 20em;
+}
+#sbm details.pick summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-bottom: 1px solid;
+  list-style: none;
+}
+#sbm details.pick summary::-webkit-details-marker {
+  display: none;
+}
+#sbm details.pick summary::after {
+  content: '\25BC';
+  font-size: 0.8em;
+  align-self: center;
+}
+#sbm details.pick .picked {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#sbm details.pick .open {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 10;
+  min-width: 100%;
+  box-sizing: border-box;
+  margin-top: -1px;
+  border: 1px solid;
+}
+#sbm details.pick .list {
+  max-height: 22em;
+  overflow-y: auto;
+  padding: 4px 8px;
+}
+#sbm details.pick .close {
+  display: block;
+  padding: 4px 8px;
+  text-align: right;
+  color: inherit;
+  cursor: pointer;
+}
+#sbm details.pick label.pl {
+  padding: 3px 0;
+}
+/* Seen through, the open list could not be read. */
+#sbm tr.off td.onto {
+  opacity: 1;
+}
+#sbm tr.off td.onto summary {
+  opacity: 0.6;
 }
 #sbm i.act {
   cursor: pointer;
@@ -102,6 +162,9 @@
 }
 
 /* The Restore popup. */
+.sweet-alert .sb-warn {
+  color: #e68a00;
+}
 .sweet-alert #sbm-note {
   margin: 0 0 12px;
 }

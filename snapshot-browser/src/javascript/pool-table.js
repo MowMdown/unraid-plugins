@@ -162,9 +162,11 @@
       const snaps = Object.keys(this.items[rel].snaps);
       return snaps.length > 0 && snaps.every((s) => this.selected(rel, s));
     }
-    // A writable one here, not a received copy or the .snapshots row.
+    // A live one here: not a received copy, one a rollback set aside or the
+    // .snapshots row.
     selectable(rel) {
-      return !this.items[rel].store && !this.items[rel].recv;
+      const it = this.items[rel];
+      return !it.store && !it.recv && it.prev === undefined;
     }
     selectAll(on) {
       this.pickedSnaps.clear();
@@ -289,7 +291,7 @@
       const collapses = !root || this.page.multi;
       let check = checkbox('sb-vol', attrs, this.pickedVols.has(rel));
       if (it.store) check = undefined;
-      else if (it.recv) check = checkbox('sb-grp', attrs, this.allSelected(rel), 'Select all its snapshots');
+      else if (!this.selectable(rel)) check = checkbox('sb-grp', attrs, this.allSelected(rel), 'Select all its snapshots');
       // The pool row counts every snapshot on the pool, not only its own.
       const counted = root ? Object.keys(this.items) : it.store ? stored : [rel];
       return row(`${attrs}${it.recv ? this.ghostAttrs(from) : ''}`, {
@@ -315,8 +317,9 @@
     }
     typeName(it, root) {
       if (root) return this.pool.includes('/') ? 'Drive' : 'Pool';
+      if (it.fetched) return '<span title="Fetched from a remote server">Fetched</span>';
       if (it.recv) return 'Received';
-      if (it.prev !== undefined) return `<span title="${esc(it.prev)} before a rollback">Previous</span>`;
+      if (it.prev !== undefined) return `<span title="${esc(it.prev)} before a rollback">Rollback</span>`;
       return this.zfs ? 'Dataset' : 'Subvolume';
     }
 
@@ -329,7 +332,7 @@
       const icons = { browse: browseLink(it.mnt || (stored ? `${this.data.store}/${rel}` : null)) };
       // A received copy is only restored (or, zfs, deleted): snapshotting or
       // renaming it would break the next incremental receive. A zfs
-      // rollback's .prev is only reverted to or deleted.
+      // one a rollback set aside is only reverted to or deleted.
       const live = !it.store && !it.recv && !prev;
       if (it.recv && Object.keys(it.snaps).length) icons.main = action('restorevol', 'undo', 'Restore');
       if (live) icons.main = action('snapshot', 'camera', 'Snapshot');
@@ -354,7 +357,7 @@
     // count.
     noDelete(rel) {
       const it = this.items[rel];
-      if (it.prev !== undefined) return '';
+      if (it.prev !== undefined || it.fetched) return '';
       const all = Object.entries(this.items);
       const inside = (sn) => (sn.path || '').startsWith(`${it.mnt}/`);
       const snaps = this.zfs
@@ -486,12 +489,10 @@
           : action('rollback', 'backward', 'Roll back to this snapshot', 'sb-danger');
       return slots(icons);
     }
-    // Newer than the snapshot the subvolume was made from (btrfs, after a
-    // rollback): going to it is a fast forward.
+    // Ahead of the subvolume (btrfs, after a rollback; see listing.php): going
+    // to it is a fast forward.
     isNewer(rel, snap) {
-      const it = this.items[rel];
-      const order = Object.keys(it.snaps);
-      return !!it.at && order.includes(it.at) && order.indexOf(snap) > order.indexOf(it.at);
+      return !!this.items[rel].snaps[snap].ahead;
     }
 
     // ---- Cells ----

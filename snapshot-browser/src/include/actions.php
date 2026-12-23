@@ -31,12 +31,7 @@ function action_file($cmd) {
 $pools = pools();
 $cmd = $_POST['cmd'] ?? '';
 $file = action_file($cmd);
-if (in_array(basename($file, '.php'), ['settings', 'schedules', 'remote'], true)) {
-  require $file;
-  // A rollback to a snapshot fetched from a remote server goes on as one of
-  // the pool's own (actions/remote.php has set $cmd and $_POST).
-  $file = action_file($cmd);
-}
+if (in_array(basename($file, '.php'), ['settings', 'schedules', 'remote'], true)) require $file;
 
 // The file browser sends only a path; the pool tab sends its pool.
 $pool = $_POST['pool'] ?? pool_of($pools, $_POST['path'] ?? '');

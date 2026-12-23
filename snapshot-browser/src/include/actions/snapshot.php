@@ -14,13 +14,14 @@ case 'snapshots':
   if (!is_array($rels) || !$rels) fail('Nothing selected');
   $name = $new !== '' ? $new : 'manual_'.stamp();
   if (!valid_snap($name)) fail('Bad snapshot name');
-  $ok = fn($r) => isset($items[$r]) && empty($items[$r]['recv']) && !($fs == 'btrfs' && $r == '.snapshots');
+  $ok = fn($r) => isset($items[$r]) && empty($items[$r]['recv']) && !isset($items[$r]['prev']) && !($fs == 'btrfs' && $r == '.snapshots');
   $todo = [];
   $failed = [];
   foreach ($rels as $r) {
     $r = (string)$r;
     if (!$ok($r)) {
-      $why = empty($items[$r]['recv']) ? 'unknown item' : 'received copy, not snapshotted';
+      if (isset($items[$r]['prev'])) $why = 'set aside by a rollback, not snapshotted';
+      else $why = empty($items[$r]['recv']) ? 'unknown item' : 'received copy, not snapshotted';
       $failed[] = ($r === '' ? $pool : $r).": $why";
       continue;
     }

@@ -4,8 +4,9 @@
 //   dataset or subvolume its snapshots, Take snapshot, Replicate, Roll back
 // - rows for received copies, and for deleted files still in a snapshot
 $(() => {
-  const { esc, icon, option, count, placeName, baseName, prevName, trimSlash, size, stamp } = sb;
+  const { esc, icon, option, count, placeName, baseName, kindOf, trimSlash, size, day, stamp } = sb;
   const { browseLink, later, success, ask, askSnapshot, askRestore, askReplicate, picker, picked, wirePicker } = sb;
+  const { dayOptions, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
 
   const dir = new URLSearchParams(location.search).get('dir') || '';
   if (!/^\/mnt\//.test(dir) || /^\/mnt\/user0?(\/|$)/.test(dir)) return;
@@ -180,7 +181,7 @@ $(() => {
 
   // Our items for a row's menu: [text, icon, action(path)].
   function menuItems(path, isFile) {
-    const { marks, snapped, rels, targets, remotes, snaps, away, at, prevs, destructive, received, pools } =
+    const { marks, snapped, rels, targets, remotes, snaps, away, prev, destructive, received, pools } =
       browser.info;
     const items = [];
     const add = (text, glyph, action) => items.push([text, glyph, action]);
@@ -202,14 +203,13 @@ $(() => {
     // than the snapshot it was made from (btrfs).
     if (isItem && writable && destructive) {
       const list = snaps[path] || [];
-      const madeFrom = list.findIndex((x) => x.name == at?.[path]);
-      const older = madeFrom >= 0 ? list.slice(0, madeFrom + 1) : list;
-      const newer = madeFrom >= 0 ? list.slice(madeFrom + 1) : [];
+      const older = list.filter((x) => !x.ahead);
+      const newer = list.filter((x) => x.ahead);
       const copies = away?.[path] || [];
       if (newer.length) add('Fast forward', 'fa-fast-forward red-text', (p) => goTo(p, newer, [], true));
       if ((list.length || copies.length) && rels[path] !== '')
         add('Roll back', 'fa-backward red-text', (p) => goTo(p, older, copies, false));
-      if (prevs?.[path]) add('Revert', 'fa-exchange red-text', revert);
+      if (prev?.[path]) add('Revert', 'fa-exchange red-text', revert);
     }
     if (received?.[path]) add('Restore', 'fa-undo', restoreReceived);
     // A pool or drive's own folder opens the Snapshot Browser there.
@@ -249,16 +249,23 @@ $(() => {
   // file browser.
   function viewSnapshots(path) {
     const list = [...(browser.info.snaps[path] || [])].reverse();
-    const rows = list.map(
-      (x) => `<tr><td>${icon('camera')} ${esc(x.name)}</td><td>${stamp(x.created)}</td><td>${size(x.used) || '—'}</td>
-        <td class="sb-acts">${browseLink(x.path)}</td></tr>`,
-    );
-    const table = `<div class="sb-scroll"><table class="sb-vtable">
+    const row = (x) => `<tr><td>${icon('camera')} ${esc(x.name)}</td><td>${stamp(x.created)}</td>
+      <td>${size(x.used) || '—'}</td><td class="sb-acts">${browseLink(x.path)}</td></tr>`;
+    const days = dayOptions(list.map((x) => day(x.created)));
+    const table = `<div class="sb-vfilt"><div><span>Date:</span><select id="sb-vsday">${days}</select></div></div>
+      <div class="sb-scroll"><table class="sb-vtable">
       <thead><tr><td>Snapshot</td><td>Created</td><td>Used</td><td>Actions</td></tr></thead>
-      <tbody>${rows.join('')}</tbody></table></div>`;
-    const text = rows.length ? table : 'No snapshots.';
+      <tbody>${list.map(row).join('')}</tbody></table></div>`;
+    const text = list.length ? table : 'No snapshots.';
     const title = `${esc(baseName(path))} snapshots`;
     swal({ title, text, html: true, confirmButtonText: 'Close', customClass: 'sb-wide' });
+    $('#sb-vsday').on('change', (e) => {
+      const d = e.currentTarget.value;
+      // The popup keeps its size, so the picker stays where it is.
+      const $box = $('.sweet-alert .sb-scroll');
+      $box.css({ minHeight: $box.outerHeight(), minWidth: $box.outerWidth() });
+      $box.find('tbody').html(list.filter((x) => !d || day(x.created) == d).map(row).join(''));
+    });
   }
 
   function takeSnapshot(path) {
@@ -283,26 +290,22 @@ $(() => {
     );
   }
 
-  const keptAs = (rel) => esc(baseName(prevName(rel)));
   // Rolls back or fast forwards the whole subvolume/dataset to a snapshot in
   // list, or to a copy replicated to another pool (btrfs).
   function goTo(path, list, copies, forward) {
-    const { fs, pool, at, rels } = browser.info;
+    const { fs, pool, rels, prev } = browser.info;
+    if (prev[path]) {
+      alreadyRolledBack(path, prev[path]);
+      return;
+    }
     const name = esc(baseName(path));
     const word = forward ? 'Fast forward' : 'Roll back';
     const all = [...list.map((x) => ({ key: x.name, name: x.name, pool, taken: x.taken })), ...copies];
-    const what = forward
-      ? `Everything in <b>${name}</b> moves forward to the snapshot below. Changes made in it since
-        <b>${esc(at[path])}</b> are lost.`
-      : `Everything in <b>${name}</b> goes back to the snapshot below. Changes made since then are lost.`;
-    const kept =
-      fs == 'zfs'
-        ? `What it is now is kept as <b>${keptAs(rels[path])}</b> with its newer snapshots. Revert undoes the rollback.`
-        : 'Its snapshots are kept.<br><br><b>This cannot be undone.</b>';
-    const text = `${what}<br><br>${picker(all, pool)}${kept}`;
+    const note = forward ? FORWARD_NOTE : undoNote(fs);
+    const text = `Replaces this ${kindOf(fs)} with the snapshot below.<br><br>${picker(all, pool)}${note}`;
     const options = { type: 'warning', customClass: 'sb-pickw', confirmButtonText: word };
     ask({ ...options, title: `${word} ${name}?`, text }, () =>
-      browser.post({ cmd: 'rollback', rel: rels[path], snap: picked() }, (reply) => {
+      browser.post({ cmd: 'rollback', rel: rels[path], snap: picked(), forward: forward ? 1 : '' }, (reply) => {
         if (reply.task) runTask(reply.task, `${word} ${baseName(path)}`);
         else success(forward ? 'Fast-forwarded' : 'Rolled back', reply.msg, reloadList);
       }),
@@ -310,26 +313,22 @@ $(() => {
     wirePicker(all, pool);
   }
 
-  // zfs: reverts a dataset to what it was before a rollback (its .prev); what
-  // it is now becomes a .prev, so that can be reverted to as well.
+  // zfs: puts back what the rollback set aside.
   function revert(path) {
-    const name = esc(baseName(path));
-    const prevs = [...browser.info.prevs[path]].reverse();
-    const several = prevs.length > 1;
-    const options = prevs.map((rel) => option(rel, baseName(rel))).join('');
-    const text = `<b>${name}</b> goes back to how it was before ${several ? 'the rollback you pick' : 'its rollback'}.
-      What it is now is kept as <b>${keptAs(browser.info.rels[path])}</b>, so you can revert to that too.
-      ${several ? `<br><br><select id="sb-prev">${options}</select>` : ''}`;
-    ask({ title: `Revert ${name}?`, type: 'warning', confirmButtonText: 'Revert', text }, () => {
-      const rel = several ? $('#sb-prev').val() : prevs[0];
-      browser.post({ cmd: 'revert', rel }, (reply) => success('Reverted', reply.msg, reloadList));
-    });
+    const options = { type: 'warning', confirmButtonText: 'Revert', text: revertText() };
+    ask({ ...options, title: `Revert ${esc(baseName(path))}?` }, () =>
+      browser.post({ cmd: 'revert', rel: browser.info.prev[path] }, (reply) =>
+        success('Reverted', reply.msg, reloadList),
+      ),
+    );
   }
 
   function restoreReceived(path) {
     const { fs, pool, received } = browser.info;
-    const { rel, snaps } = received[path];
-    askRestore({ rel, pool, fs, place: path, list: snaps }, (snap, name) =>
+    const { rel, fetched, snaps } = received[path];
+    // Fetched ones show only where the dataset is gone: its own name is free.
+    const names = fetched ? { rel: fetched, name: fetched } : { rel };
+    askRestore({ ...names, pool, fs, place: path, list: snaps }, (snap, name) =>
       browser.post({ cmd: 'restorevol', rel, snap, name }, (reply) => {
         if (reply.task) runTask(reply.task, `Restore ${baseName(path)}`);
         else success('Restored', reply.msg || '', reloadList);

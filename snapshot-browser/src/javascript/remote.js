@@ -107,6 +107,11 @@ $(() => {
     const list = Object.entries(pools || {}).map(([pool, fs]) => `${esc(poolName(pool))} ${note(`(${esc(fs)})`)}`);
     return list.join(', ') || note('test to find out');
   }
+  // What the closed list of pools says: a few by name, else how many.
+  function poolsPicked(pools) {
+    if (!pools.length) return note('pick pools');
+    return pools.length > 3 ? `${pools.length} pools` : pools.map((pool) => esc(poolName(pool))).join(', ');
+  }
   function acceptRow(row, i) {
     if (!byId(saved, row.id)) return unsavedRow(row, i, 2);
     const pools = [...new Set([...Object.keys(myPools), ...row.pools])].map((pool) => {
@@ -115,7 +120,9 @@ $(() => {
         ${note(`(${esc(myPools[pool] || 'not mounted')})`)}</label>`;
     });
     return `<tr data-i="${i}"${row.accept ? '' : ' class="off"'}>${checkbox('accept', row.accept)}
-      <td class="nm">${listName(row, i)}</td><td>${pools.join('')}</td>
+      <td class="nm">${listName(row, i)}</td><td class="onto"><details class="pick">
+        <summary><span class="picked">${poolsPicked(row.pools)}</span></summary><div class="open"><div class="list">${pools.join('')}</div>
+        <a class="close">...close</a></div></details></td>
       <td><input type="text" class="from" value="${esc(row.from)}" placeholder="any host"></td></tr>`;
   }
   // Restore from remote servers: the servers sent to, as saved.
@@ -184,8 +191,24 @@ $(() => {
   });
   $('#sbm-accept').on('change', '.pool', (e) => {
     const $picked = $(e.target).closest('td').find('.pool:checked');
-    rowOf(e.target).pools = $picked.map((i, box) => box.value).get();
+    const row = rowOf(e.target);
+    row.pools = $picked.map((i, box) => box.value).get();
+    $(e.target).closest('details').find('.picked').html(poolsPicked(row.pools));
     showChanges();
+  });
+  // The list of pools closes on ...close, a click elsewhere or Escape, as
+  // Unraid's own lists of checkboxes do. It lies over the page, so it needs the
+  // page's own color behind it, whatever the theme.
+  $('#sbm-accept').on('click', 'summary', (e) => {
+    const color = [document.body, document.documentElement]
+      .map((el) => getComputedStyle(el).backgroundColor)
+      .find((c) => !/^(transparent|rgba\(.*, 0\))$/.test(c));
+    $(e.currentTarget).next().css('background-color', color || '#fff');
+  });
+  $(document).on('click keydown', (e) => {
+    if (e.type == 'keydown' && e.key != 'Escape') return;
+    const inside = e.type == 'click' && !$(e.target).is('.close') && $(e.target).closest('details')[0];
+    $('#sbm-accept details[open]').not(inside || []).prop('open', false);
   });
   $('#sbm-accept').on('input', '.from', (e) => {
     rowOf(e.target).from = e.target.value;

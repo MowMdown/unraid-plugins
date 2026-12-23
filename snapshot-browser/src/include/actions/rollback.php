@@ -1,11 +1,9 @@
 <?php
 // Roll a subvolume/dataset back (or forward) to one of its snapshots, and
-// revert a zfs rollback. Destructive mode only.
+// revert a rollback. Destructive mode only.
 // Included by actions.php, which has checked the pool and listed it ($items).
 
-// A rollback from the Remote tab's restore popup ($remoteRoll) warns there
-// instead of needing Destructive mode.
-if (!settings()['destructive'] && empty($remoteRoll)) fail('Turn on Destructive mode first');
+if (!settings()['destructive']) fail('Turn on Destructive mode first');
 if (file_exists(STOPPING)) fail('The array is stopping');
 
 switch ($cmd) {
@@ -28,43 +26,43 @@ case 'rollback':
       $snap = pull($items, $pools, $pool, $fs, $top, $rel, $aw);
       $from = snapdir($top, $rel)."/$snap";
     } else $from = $it['snaps'][$snap]['path'];
-    $msg = "$done $label to $snap".roll_btrfs($path, $from);
+    // A rollback saves what is there now, to fast forward back to. A fast
+    // forward does not, once its popup has said so (forward).
+    $save = empty($_POST['forward']) || !is_newer($it, $snap);
+    $msg = trim("$done $label to $snap. ".roll_btrfs($path, $from, $save ? snapdir($top, $rel) : null));
   }
   reply(['msg' => $msg]);
 
 case 'revert':
-  // zfs: a .prev (rel) becomes the live dataset again, and the live one a
-  // .prev in its place. The .prev moves to a staging name first, so the live
-  // one can take its name.
+  // zfs: what a rollback set aside (rel) becomes the live dataset again and
+  // takes its older snapshots back (zswap); the one the rollback made then
+  // goes, with the snapshots taken of it since. They trade names, by way of a
+  // staging one.
   $live = $items[$rel]['prev'] ?? null;
   if ($fs != 'zfs' || $live === null) fail('Not a dataset from before a rollback');
   if (!isset($items[$live]) || !empty($items[$live]['recv']) || $live === '') fail("$live is not here to revert");
+  if ($inside = children($items, $live)) fail("$live has child datasets (".implode(', ', $inside)."): a revert would lose them. Move them out first.");
   if ($items[$live]['mnt']) busy($items[$live]['mnt'], $live, REVERT_RISK, true);
+  can_drop("$z/$live", $items[$live]['snaps'], $ds, $live);
   $tmp = stage_path(dirname($ds));
   must(['zfs', 'rename', $ds, $tmp]);
-  $out = prev_of("$z/$live", $z, 'ds_exists');
-  if ($e = zswap("$z/$live", $tmp, $out, $live)) {
+  if ($e = zswap("$z/$live", $tmp, $ds, $live)) {
     run(['zfs', 'rename', $tmp, $ds]);
     fail($e);
   }
-  reply(['msg' => "Reverted $live. What it was is kept as ".basename($out).'.']);
+  [$rc, , $err] = run(['zfs', 'destroy', '-r', $ds]);
+  reply(['msg' => "Reverted $live.".($rc == 0 ? '' : ' The rolled back version could not be deleted, so it is still there as '.basename($ds).': '.trim($err))]);
 }
 
-// is_newer: $snap is newer than the one the subvolume was made from (btrfs,
-// after a rollback), so going to it is a fast forward.
-function is_newer($it, $snap) {
-  $order = array_map('strval', array_keys($it['snaps']));
-  $to = array_search($snap, $order, true);
-  $at = array_search($it['at'] ?? null, $order, true);
-  // (false, when one is not in the list, would compare as 0.)
-  return $to !== false && $at !== false && $to > $at;
-}
+// is_newer: $snap is ahead of the subvolume (btrfs, after a rollback; see
+// listing), so going to it is a fast forward.
+function is_newer($it, $snap) { return !empty($it['snaps'][$snap]['ahead']); }
 
 // btrfs: a writable snapshot of $from is made under a staging name, the
 // subvolume moves aside, the new one takes its place, then the old one is
-// deleted. Its snapshots, newer ones included, are kept. Returns what to add
-// to the message.
-function roll_btrfs($path, $from) {
+// deleted, once saved in $dir as rollback_<time> ($dir null: not saved). Its
+// snapshots, newer ones included, are kept. Returns what to add to the message.
+function roll_btrfs($path, $from, $dir) {
   $tmp = stage_path(dirname($path));
   $drop = fn($p) => run(['btrfs', 'subvolume', 'delete', $p]);
   [$rc, , $err] = run(['btrfs', 'subvolume', 'snapshot', $from, $tmp]);
@@ -79,21 +77,30 @@ function roll_btrfs($path, $from) {
     $drop($tmp);
     fail('Rollback failed, nothing changed');
   }
+  $saved = '';
+  if ($dir !== null) {
+    $name = 'rollback_'.stamp();
+    [$rc, , $err] = run(['btrfs', 'subvolume', 'snapshot', '-r', $old, "$dir/$name"]);
+    if ($rc != 0) return "The version before could not be saved as a snapshot, so it is still at $old (".trim($err).')';
+    $saved = "The version before is saved as $name.";
+  }
   [$rc, , $err] = $drop($old);
-  return $rc == 0 ? '' : ", but the old copy could not be deleted: $old (".trim($err).')';
+  return $rc == 0 ? $saved : trim("$saved The old copy could not be deleted: $old (".trim($err).')');
 }
 
 // zfs keeps newer snapshots by swapping datasets instead of zfs rollback: a
 // clone of the snapshot is promoted (it takes the older snapshots) and takes
-// the dataset's name; the dataset becomes <name>.prev (see prev_of), with its
+// the dataset's name; the dataset is set aside (see aside_of), with its
 // newer snapshots, unmounted and tagged snapshot-browser:prev=<rel>. Revert
-// trades the two again; deleting the .prev keeps the rollback.
+// puts it back; deleting it keeps the rollback. One at a time: no rollback
+// while there is one set aside.
 function roll_zfs($items, $z, $rel, $snap) {
+  not_rolled_back($items, $rel);
   // Child datasets would go with the renamed one.
   if ($inside = children($items, $rel)) fail("$rel has child datasets (".implode(', ', $inside)."): move them out first.");
   $ds = "$z/$rel";
   $tmp = stage_path(dirname($ds));
-  $out = prev_of($ds, $z, 'ds_exists');
+  $out = aside_of($ds);
   must(['zfs', 'clone', ...zclone_opts($ds), "$ds@$snap", $tmp]);
   [$rc, , $err] = run(['zfs', 'promote', $tmp]);
   if ($rc != 0) {
@@ -107,9 +114,30 @@ function roll_zfs($items, $z, $rel, $snap) {
     fail($e);
   }
   $newer = count(newer_than($items[$rel]['snaps'], $snap));
-  return "Rolled back $rel to $snap. What it was is kept as ".basename($out)
+  return "Rolled back $rel to $snap. The version before is saved as ".basename($out)
     .($newer ? ' with the '.counted($newer, 'newer snapshot') : '').'.';
 }
+// can_drop stops a revert when the version it deletes ($ds, called $rel) could
+// not be: a snapshot taken since the rollback is held or has clones. The older
+// ones go back to the one set aside ($prev), a clone of the one rolled back to.
+function can_drop($ds, $snaps, $prev, $rel) {
+  [$origin, $at] = explode('@', zprop($prev, 'origin')[0]) + ['', ''];
+  $since = $origin === $ds ? newer_than($snaps, $at) : array_map('strval', array_keys($snaps));
+  $held = array_filter($since, fn($s) => !empty($snaps[$s]['holds']));
+  if ($held) fail("A revert would delete $rel's snapshots taken since the rollback, but some are held: ".implode(', ', $held).'. Release them first.');
+  foreach ($since as $s) {
+    $clones = zprop("$ds@$s", 'clones')[0];
+    if ($clones !== '' && $clones !== '-') fail("A revert would delete $rel's snapshot $s, but $clones was made from it. Delete that first.");
+  }
+}
+
+// not_rolled_back stops when zfs dataset $rel still has what a
+// rollback set aside: Revert only ever goes one back.
+function not_rolled_back($items, $rel) {
+  foreach ($items as $prev => $it)
+    if (($it['prev'] ?? null) === $rel) fail("$rel is already rolled back. Revert it first, or delete ".basename((string)$prev).' to keep it as it is.');
+}
+
 // The pool's root dataset can't be renamed: it uses zfs rollback, which
 // destroys the newer snapshots (-r).
 function roll_zfs_root($ds, $snap, $snaps, $label) {

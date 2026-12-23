@@ -1,7 +1,7 @@
 // The popups that both the pool tables (pools.js) and the file browser
 // (browse.js) open: pick a snapshot, take one, restore, replicate.
 (() => {
-  const { esc, option, poolName, kindOf, two, day, stamp, info, ask, post } = sb;
+  const { esc, option, poolName, baseName, kindOf, two, day, stamp, info, ask, post } = sb;
 
   // ---- Snapshot picker ----
   // Source (this pool, or one its snapshots were replicated to), Date, then
@@ -14,10 +14,11 @@
     const pools = [...new Set(list.map((x) => x.pool))];
     return pools.sort((a, b) => (a != here) - (b != here) || a.localeCompare(b));
   }
-  // dayOptions: "All", then each day with how many snapshots it has.
-  function dayOptions(times) {
+  // dayOptions: "All", then each of the days (one for each snapshot) with how
+  // many snapshots it has.
+  function dayOptions(days) {
     const counts = {};
-    times.map(day).forEach((d) => (counts[d] = (counts[d] || 0) + 1));
+    days.forEach((d) => (counts[d] = (counts[d] || 0) + 1));
     return (
       option('', 'All') +
       Object.keys(counts)
@@ -44,7 +45,7 @@
     const newestFirst = [...list].sort((a, b) => b.taken - a.taken);
     const ofSource = () => newestFirst.filter((x) => x.pool == $('#sb-src').val());
     const fillDays = () => {
-      $('#sb-day').html(dayOptions(ofSource().map((x) => x.taken)));
+      $('#sb-day').html(dayOptions(ofSource().map((x) => day(x.taken))));
       fillSnaps();
     };
     const fillSnaps = () => {
@@ -69,6 +70,25 @@
     $('#sb-opt').off('change').on('change', note);
     fillDays();
   }
+
+  // ---- Roll back ----
+
+  // A rollback keeps the version there now: zfs moves it aside, btrfs saves it
+  // as a snapshot, newer than the one gone back to.
+  const undoNote = (fs) =>
+    fs == 'zfs'
+      ? 'This dataset is moved aside. Use <b>Revert</b> to undo this change.'
+      : 'This subvolume is saved as a snapshot. Use <b>Fast forward</b> to undo this change.';
+  // btrfs only: a fast forward saves nothing.
+  const FORWARD_NOTE = 'Changes made to this subvolume are not saved. <b>This cannot be undone.</b>';
+  // zfs: the snapshots taken since are of the rolled back version, so they go
+  // with it. which: what it goes back to, when that is said.
+  const revertText = (which = '') =>
+    `Puts this dataset back to how it was before the rollback${which}.<br><br>
+      Changes and snapshots made since the rollback are lost. <b>This cannot be undone.</b>`;
+  // zfs: one rollback at a time (not_rolled_back in rollback.php).
+  const alreadyRolledBack = (rel, prev) =>
+    info(`${baseName(rel)} is already rolled back`, `Revert it first, or delete ${baseName(prev)} to keep it as it is.`);
 
   // ---- Take a snapshot ----
 
@@ -103,8 +123,8 @@
 
   // askRestore makes a writable one from a snapshot in list; gives restore the
   // key of the snapshot and, on zfs, the new dataset's name.
-  // place: where it is created on btrfs.
-  function askRestore({ rel, pool, fs, place, list }, restore) {
+  // place: where it is created on btrfs; name: the one offered on zfs.
+  function askRestore({ rel, pool, fs, place, list, name = `${rel}_restored` }, restore) {
     const zfs = fs == 'zfs';
     const text = `Makes a writable ${kindOf(fs)} on <b>${esc(poolName(pool))}</b> from the snapshot below.
       The received snapshots are left as they are, so replication into them keeps working.
@@ -114,9 +134,9 @@
     if (zfs) {
       const about = `New dataset name (it is a zfs clone: the snapshot cannot be pruned while the clone exists,
         until you run <b>zfs promote</b> on it):`;
-      ask({ ...common, title, type: 'input', inputValue: `${rel}_restored`, text: text + about }, (name) => {
+      ask({ ...common, title, type: 'input', inputValue: name, text: text + about }, (typed) => {
         const snap = picked();
-        if (name.trim()) restore(snap, name.trim());
+        if (typed.trim()) restore(snap, typed.trim());
       });
     } else {
       const about = `It is created at <b>${esc(place)}</b>.`;
@@ -174,5 +194,5 @@
   }
 
   Object.assign(sb, { sources, dayOptions, pickRow, picker, picked, wirePicker });
-  Object.assign(sb, { askSnapshot, askRestore, askReplicate });
+  Object.assign(sb, { askSnapshot, askRestore, askReplicate, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack });
 })();

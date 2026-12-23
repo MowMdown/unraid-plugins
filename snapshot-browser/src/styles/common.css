@@ -45,8 +45,7 @@ pre#swaltext {
 }
 
 /* Other fields in popups. */
-.sweet-alert select#sb-target,
-.sweet-alert select#sb-prev {
+.sweet-alert select#sb-target {
   display: inline-block !important;
   width: auto !important;
   min-width: 240px;

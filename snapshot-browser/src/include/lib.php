@@ -171,6 +171,12 @@ function stamp_time($s) {
   return $t === false ? null : $t;
 }
 
+// named_time is when a snapshot was taken by its name, for the names this
+// plugin gives (autosnap_, manual_, rollback_); null for others.
+function named_time($name) {
+  return preg_match('/^(autosnap|manual|rollback)_'.STAMP.'(_[a-z]+)?$/', $name, $m) ? stamp_time($m[2]) : null;
+}
+
 // stamp is the time part of the names this plugin writes now.
 function stamp() { return date('Ymd-His'); }
 

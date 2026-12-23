@@ -13,7 +13,7 @@
 <CHANGES>
 ###&version;
 - Fixed: the gaps between the icons in the Actions column are equal. They grew to the right, as the icons differ in width
-- Added: a server says in its syslog what other servers ask of it, and why: "snapshot-browser: PlexRAID: refresh snapshots", a check before pruning, a copy received, sent back or pruned
+- Added: a server says in its syslog what other servers ask of it, and why: "snapshot-browser: tower: refresh snapshots", a check before pruning, a copy received, sent back or pruned
 - Changed: opening a page no longer logs in to the remote servers. The Replication column goes by their last answer; Refresh asks them again, as does the first page opened after a replication or a change to the servers sent to
 - Changed: everything asked of a remote server (opening the pages, the check before pruning, replication, restores) goes over one SSH login, which stays open until 10 minutes after the last request. Its syslog no longer fills with logins
 - Changed: "Paired servers" is called "Remote Servers" everywhere
@@ -73,7 +73,7 @@
 ###2026.12.21
 - Remote tab: Restore from paired servers lists each server sent to, with a Restore Snapshot popup (source, date, snapshot, pool to restore to); the replication base is marked
 - The newest copy received from a paired server shows as the replication base on the receiving server too
-- Replication column: a paired server shows by name (&lt;- PlexRAID, -&gt; ugreenRAID), the full server:pool/path in the tooltip
+- Replication column: a paired server shows by name (&lt;- tower, -&gt; backup), the full server:pool/path in the tooltip
 - Remote tab: one Paired servers list (key, host, SSH port); Send to and Accept from pick from it, each section with its own Apply and Reset
 - A paired server is named by its key (snapshot-browser@&lt;hostname&gt;); this server's own key is refused
 - Copies from a paired server land under its name: btrfs .snapshots/&lt;server&gt;/&lt;rel&gt;, zfs &lt;pool&gt;/&lt;server&gt;/&lt;rel&gt; (parents unmounted)
