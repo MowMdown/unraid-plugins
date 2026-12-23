@@ -33,6 +33,9 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   - **Replicate** on a subvolume/dataset takes a new autosnap and sends it.
     Snapshots you took yourself stay out of replication; the same icon on a
     snapshot's row sends that one, and schedules never prune it on the target
+- Under the number of snapshots, the Snapshots column shows what the schedule's
+  policy keeps: `24H 7D 4W 3M` is 24 hourly, 7 daily, 4 weekly and 3 monthly
+  (F is frequent, Y yearly); dimmed when that schedule is off
 - Snapshots (take, or Snapshot for the selection) can include nested
   subvolumes / child datasets; received copies are never snapshotted
 - Ticking a subvolume/dataset ticks its snapshots too, not those of others

@@ -51,13 +51,16 @@
 
     // The Name column fits the widest name of any pool, from 400px up, never
     // the rest of the page: on a narrow page the table scrolls sideways
-    // rather than wrap names.
+    // rather than wrap names. Snapshots fits the longest policy (see
+    // policyWidth), from the 85px its title needs.
     widths: {},
-    nameWidth(pool, width) {
-      this.widths[pool] = Math.ceil(width / 40) * 40;
-      const widest = Math.max(400, ...Object.values(this.widths));
-      $find('col.c-name').css('width', `${widest}px`);
-      $find('.sb-table').css('width', `${widest + 999}px`);
+    columnWidths(pool, name, snaps) {
+      this.widths[pool] = { name: Math.ceil(name / 40) * 40, snaps: Math.ceil(snaps) };
+      const widest = (column, least) => Math.max(least, ...Object.values(this.widths).map((w) => w[column]));
+      const [nameWidth, snapsWidth] = [widest('name', 400), widest('snaps', 85)];
+      $find('col.c-name').css('width', `${nameWidth}px`);
+      $find('col.c-snaps').css('width', `${snapsWidth}px`);
+      $find('.sb-table').css('width', `${nameWidth + snapsWidth + 870}px`);
     },
 
     remoteBases: () => remote.answer?.bases || {},

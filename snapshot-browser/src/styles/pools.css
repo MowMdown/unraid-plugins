@@ -18,11 +18,11 @@
   font-weight: bold;
 }
 
-/* Fixed columns, so the tables of all pools line up. The Name column gets its
-   width from pools.js. */
+/* Fixed columns, so the tables of all pools line up. Name and Snapshots get
+   their width from pools.js. */
 .sb-table {
   table-layout: fixed;
-  min-width: 1059px;
+  min-width: 1015px;
 }
 .sb-table col.c-cb {
   width: 32px;
@@ -49,7 +49,7 @@
   width: 170px;
 }
 .sb-table col.c-act {
-  width: 212px;
+  width: 168px;
 }
 
 .sb-table .sb-toggle {
@@ -86,20 +86,59 @@
   color: #e68a00;
 }
 
+/* Every row is as high, with a policy or without, and all in it is centered:
+   Unraid's own spacing would move the checkboxes. The number of snapshots is
+   in the middle, or on top of what the policy keeps. */
+#sb-root .sb-table tbody td {
+  box-sizing: border-box;
+  height: 29px;
+  padding-top: 0;
+  padding-bottom: 0;
+  vertical-align: middle;
+}
+#sb-root .sb-table td.sb-cb input {
+  display: block;
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.sb-table .sb-count,
+.sb-table .sb-policy {
+  display: block;
+  line-height: 14px;
+  white-space: nowrap;
+}
+.sb-table .sb-policy {
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 12px;
+  text-overflow: ellipsis;
+  opacity: 0.65;
+}
+.sb-table .sb-policy.sb-off {
+  opacity: 0.35;
+}
+.sb-table .sb-probe {
+  position: absolute;
+  visibility: hidden;
+}
+
 /* Actions are icons, named on hover, so they fit on one line: a slot for each
    (SLOTS in pool-table.js), as wide as its icon, so the gaps you see between
    them are equal. The column has room for all of them, also those only there in
    Destructive mode. */
 .sb-table td.sb-act {
+  line-height: 1;
   white-space: nowrap;
   overflow: visible;
 }
 .sb-table td.sb-act span {
   display: inline-block;
   width: 1.1em;
-  margin-right: 1.05em;
+  margin-right: 0.7em;
   font-size: 1.25em;
+  line-height: 1;
   text-align: center;
+  vertical-align: top;
 }
 .sb-table td.sb-act span:nth-child(3) {
   width: 1em;

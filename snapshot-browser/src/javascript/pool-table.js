@@ -16,6 +16,17 @@
     const m = /^autosnap_.+_([a-z]+)$/.exec(snap);
     return m ? PERIODS[OLD_PERIODS[m[1]] || m[1]] || '' : '';
   }
+  // The counts a policy keeps, as "24H 7D 4W 3M", and in words for the tooltip.
+  const kept = (policy) => Object.entries(policy.keep).filter(([, n]) => n > 0);
+  const policyText = (policy) =>
+    kept(policy)
+      .map(([period, n]) => `${n}${OLD_PERIODS[period].toUpperCase()}`)
+      .join(' ') || 'none';
+  function policyTitle({ name, off, ...policy }) {
+    const counts = kept(policy).map(([period, n]) => `${n} ${period}`);
+    return `Policy ${name}: keeps ${counts.join(', ') || 'none'}${off ? '. The schedule is off: nothing is taken or deleted' : ''}`;
+  }
+
   // sentTo: the remote servers' pools a snapshot is held for.
   const sentTo = (sn) => (sn.holds || []).filter((h) => SENT.test(h)).map((h) => h.replace(SENT, ''));
   const otherHolds = (sn) => (sn.holds || []).filter((h) => !SENT.test(h));
@@ -42,6 +53,7 @@
     `<td class="sb-cb"><input type="checkbox" class="${cls}" ${attrs}${checked ? ' checked' : ''}` +
     `${title && ` title="${title}"`}></td>`;
 
+  const SNAPSHOTS = 7; // that column's place in a row
   const INDENT = 22;
   // row builds one table row; what is left out stays an empty cell.
   function row(attrs, cells) {
@@ -258,7 +270,7 @@
       this.rows = [];
       this.drawItem('', 0, null);
       this.$body.html(this.rows.join(''));
-      this.measureNames();
+      this.measureColumns();
       this.page.changed();
     }
 
@@ -314,9 +326,18 @@
         fs: root ? this.data.fs : '',
         type: this.typeName(it, root),
         used: this.used(it.used),
-        snaps: counted.reduce((n, r) => n + Object.keys(this.items[r].snaps).length, 0),
+        snaps: this.snapCount(
+          counted.reduce((n, r) => n + Object.keys(this.items[r].snaps).length, 0),
+          it.policy,
+        ),
         actions: this.itemActions(rel),
       });
+    }
+    // How many snapshots there are, over what the policy keeps.
+    snapCount(n, policy) {
+      if (!policy) return n;
+      const cls = `sb-policy${policy.off ? ' sb-off' : ''}`;
+      return `<span class="sb-count">${n}</span><span class="${cls}" title="${esc(policyTitle(policy))}">${policyText(policy)}</span>`;
     }
     typeName(it, root) {
       if (root) return this.pool.includes('/') ? 'Drive' : 'Pool';
@@ -556,7 +577,7 @@
 
     // Keeps the Name column at least as wide as the widest snapshot row would
     // be, collapsed or not, so the columns don't jump when you expand.
-    measureNames() {
+    measureColumns() {
       const cell = this.$body.find('td')[1];
       if (!cell) return;
       // Built from parts: the font shorthand can come back empty or with a
@@ -575,7 +596,21 @@
         const wide = (snap) => 8 + snapDepth * INDENT + 60 + measure.measureText(snap).width;
         return [own, ...Object.keys(it.snaps).map(wide)];
       });
-      this.page.nameWidth(this.pool, Math.ceil(Math.max(...widths)));
+      this.page.columnWidths(this.pool, Math.max(...widths), this.policyWidth());
+    }
+    // The width a Snapshots cell needs for the longest policy, with at most
+    // three digits a count (a longer one ends in an ellipsis). Measured in such
+    // a cell, so the page's own font, spacing and padding all count.
+    policyWidth() {
+      const policies = Object.values(this.items).flatMap((it) => it.policy || []);
+      if (!policies.length) return 0;
+      const texts = policies.map((policy) => policyText(policy).replace(/\d{4,}/g, '999'));
+      const probes = [...new Set(texts)].map((text) => `<span class="sb-policy sb-probe">${text}</span>`);
+      const $cell = this.$body.find('tr:first td').eq(SNAPSHOTS);
+      const $probes = $(probes.join('')).appendTo($cell);
+      const widest = Math.max(...$probes.get().map((probe) => probe.getBoundingClientRect().width));
+      $probes.remove();
+      return widest + $cell.outerWidth() - $cell.width();
     }
     depthOf(rel) {
       let depth = 0;
