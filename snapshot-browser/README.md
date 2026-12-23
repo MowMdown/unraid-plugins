@@ -35,6 +35,8 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
     snapshot's row sends that one, and schedules never prune it on the target
 - Snapshots (take, or Snapshot for the selection) can include nested
   subvolumes / child datasets; received copies are never snapshotted
+- Ticking a subvolume/dataset ticks its snapshots too, not those of others
+  inside it. **Prune** deletes the ticked snapshots only: untick one to keep it
 - Snapshots are grouped by day; each day expands on its own. Scheduled ones
   show their interval (Hourly, Daily, ...)
 - The Replication column shows where a snapshot went (`→ backup/appdata`) or

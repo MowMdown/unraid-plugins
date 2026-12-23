@@ -162,6 +162,16 @@
     select(rel, snaps, on) {
       snaps.forEach((s) => this.pickedSnaps[on ? 'add' : 'delete'](PoolTable.key(rel, s)));
     }
+    // All of one's snapshots, those under a collapsed row too.
+    selectSnaps(rel, on) {
+      this.select(rel, Object.keys(this.items[rel].snaps), on);
+    }
+    // A subvolume/dataset, with its snapshots. Those are selected one by one, so
+    // one can be left out, and one taken later isn't selected.
+    selectVol(rel, on) {
+      this.pickedVols[on ? 'add' : 'delete'](rel);
+      this.selectSnaps(rel, on);
+    }
     allSelected(rel) {
       const snaps = Object.keys(this.items[rel].snaps);
       return snaps.length > 0 && snaps.every((s) => this.selected(rel, s));
@@ -177,8 +187,8 @@
       this.pickedVols.clear();
       if (!this.data) return;
       Object.keys(on ? this.items : {}).forEach((rel) => {
-        if (this.selectable(rel)) this.pickedVols.add(rel);
-        this.select(rel, Object.keys(this.items[rel].snaps), true);
+        if (this.selectable(rel)) this.selectVol(rel, true);
+        else this.selectSnaps(rel, true);
       });
       this.render();
     }
@@ -191,14 +201,9 @@
         if (!this.items[rel] || !this.selectable(rel)) this.pickedVols.delete(rel);
       });
     }
-    // What Prune deletes: the selected snapshots, plus every snapshot of a
-    // selected subvolume/dataset.
+    // What Prune deletes: the snapshots whose own box is ticked, no others.
     pruneList() {
-      const keys = new Set(this.pickedSnaps);
-      this.pickedVols.forEach((rel) =>
-        Object.keys(this.items[rel].snaps).forEach((s) => keys.add(PoolTable.key(rel, s))),
-      );
-      return [...keys].map(PoolTable.unkey);
+      return [...this.pickedSnaps].map(PoolTable.unkey);
     }
     counts() {
       const rels = Object.keys(this.items);
@@ -293,7 +298,7 @@
       const from = it.recv ? this.receivedFrom(rel) : '';
       const attrs = `data-rel="${esc(rel)}"`;
       const collapses = !root || this.page.multi;
-      let check = checkbox('sb-vol', attrs, this.pickedVols.has(rel));
+      let check = checkbox('sb-vol', attrs, this.pickedVols.has(rel), 'Select it and all its snapshots');
       if (it.store) check = undefined;
       else if (!this.selectable(rel)) check = checkbox('sb-grp', attrs, this.allSelected(rel), 'Select all its snapshots');
       // The pool row counts every snapshot on the pool, not only its own.
@@ -588,8 +593,8 @@
           this.render();
         });
       onCheck('sb-sel', ({ rel }, on, { snap }) => this.select(rel, [snap], on));
-      onCheck('sb-grp', ({ rel }, on) => this.select(rel, Object.keys(this.items[rel].snaps), on));
-      onCheck('sb-vol', ({ rel }, on) => toggle(this.pickedVols, rel, on));
+      onCheck('sb-grp', ({ rel }, on) => this.selectSnaps(rel, on));
+      onCheck('sb-vol', ({ rel }, on) => this.selectVol(rel, on));
       onCheck('sb-day', ({ rel, day: d }, on) => {
         const { snaps } = this.items[rel];
         const ofDay = Object.keys(snaps).filter((s) => day(snaps[s].taken) == d);

@@ -139,9 +139,8 @@
     });
   }
 
-  // Prune: the selected snapshots, plus every snapshot of a selected one,
-  // across pools. Held ones are kept, replication bases too unless the box is
-  // ticked.
+  // Prune: the selected snapshots, across pools. Held ones are kept,
+  // replication bases too unless the box is ticked.
   function prune() {
     const every = tables.flatMap((t) => t.pruneList().map((x) => ({ ...x, t, sn: t.items[x.rel].snaps[x.snap] })));
     if (!every.length) return;
@@ -221,7 +220,11 @@
   $find('.sb-snapshot').click(snapshot);
   $find('.sb-prune').click(prune);
   $find('.sb-destructive').change(switchDestructive);
-  $find('.sb-all').change((e) => tables.forEach((t) => t.selectAll(e.target.checked)));
+  $find('.sb-all').change((e) => {
+    // Read once: each table drawn sets the box again.
+    const on = e.target.checked;
+    tables.forEach((t) => t.selectAll(on));
+  });
   $find('.sb-nest')
     .prop('checked', localStorage.getItem('sbNest') !== '0')
     .change((e) => {

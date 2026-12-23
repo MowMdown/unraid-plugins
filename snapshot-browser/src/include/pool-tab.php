@@ -26,7 +26,7 @@ require_once '/usr/local/emhttp/plugins/snapshot-browser/include/assets.php';
 </table>
 <div class="sb-bar">
 <input type="button" class="sb-snapshot" value="Snapshot" disabled title="Snapshot the selected ones">
-<input type="button" class="sb-prune" value="Prune" disabled title="Delete the selected snapshots, or every snapshot of a selected one">
+<input type="button" class="sb-prune" value="Prune" disabled title="Delete the selected snapshots">
 </div>
 </div>
 <?sb_assets('dialogs', 'pool-table', 'pool-actions', 'pools')?>
