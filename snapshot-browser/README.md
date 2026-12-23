@@ -61,7 +61,7 @@ schedules.
 ### Diff tab
 
 Shows what changed in a subvolume/dataset between two of its snapshots, or
-since one (**Live**): only the added, changed, deleted and renamed paths, as a
+since one (**Live**): only the added, modified, deleted and renamed paths, as a
 tree. Pick two dates: it compares the first snapshot of the From day with the
 last one of the To day.
 Files can be downloaded, and entries restored, from either side. It uses
@@ -192,7 +192,13 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - **History** (Action menu on a file): its earlier versions as gray rows
   under the file, to download or restore; pick it again to hide them. Each
   version (by size and modified time) shows once, from the newest snapshot that
-  has it; those the same as the file now are left out
+  has it; those the same as the file now are left out. Only snapshots on the
+  file's own pool count; **Restore** also lists copies on other btrfs pools
+- Both follow a file or folder back through renames and moves, and show the
+  name it had then. History lists each rename under the version it led to
+  (`renamed: old -> new`, or `moved from: folder`; hover for the whole path).
+  Not across subvolumes or datasets, nor when a program saved it as a new file
+  after the rename; looking stops after 10 seconds
 - Deleted files and folders still in a snapshot show as gray rows where they
   were, and can be restored in place (newest 50 snapshots checked); a deleted
   folder opens its copy in the snapshot

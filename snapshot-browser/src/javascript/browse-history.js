@@ -6,6 +6,7 @@ window.sbFileHistory = (browser) => {
   const { esc, icon, option, poolName, baseName, parentOf, size, day, stamp, when } = sb;
   const { browseUrl, browseLink, later, ask, download, sources } = sb;
   const FOLDER = '&lt;folder&gt;';
+  const LATE = 'Looking up its older names took too long: versions from before a rename may be missing.';
 
   const rowsFor = (path) => $('tr[data-for]').filter((i, tr) => tr.dataset.for == path);
   const versionLink = (does, glyph, title, style = '') =>
@@ -28,6 +29,7 @@ window.sbFileHistory = (browser) => {
         esc(gone ? 'Deleted. In history:' : `Now: ${describe(reply.current)}`),
         reply.versions.length > 1 ? filters(reply.versions) : '',
         rows.length ? table : '<p>Not in any snapshot.</p>',
+        reply.late ? `<p>${LATE}</p>` : '',
       ];
       swal({
         title: esc(baseName(path)),
@@ -46,7 +48,15 @@ window.sbFileHistory = (browser) => {
   }
   const describe = (now) => `${now.size === null ? '' : `${size(now.size)}, `}modified ${when(now.mtime)}`;
   const versionData = (path, v) =>
-    `data-path="${esc(path)}" data-type="${esc(v.type)}" data-snap="${esc(v.snap)}" data-name="${esc(v.name)}"`;
+    `data-path="${esc(path)}" data-type="${esc(v.type)}" data-snap="${esc(v.snap)}" data-name="${esc(v.name)}"
+      data-was="${esc(v.was)}"`;
+  // What a version was called before: its old name or, when it only moved, the
+  // folder it was in. Hovering shows the whole path.
+  function before(path, was) {
+    const renamed = baseName(was) != baseName(path);
+    const name = baseName(renamed ? was : parentOf(was));
+    return { renamed, name: `<span title="${esc(was)}">${esc(name)}</span>` };
+  }
   function popupRow(path, v, gone) {
     const folder = v.type == 'd';
     const acts = [
@@ -55,8 +65,10 @@ window.sbFileHistory = (browser) => {
       gone ? BACK : COPY,
       gone || (v.same && v.type != 'f') ? '' : REPLACE,
     ];
+    const old = v.was && before(path, v.was);
+    const was = old && `<br><small>${old.renamed ? 'as' : 'in'} ${old.name}</small>`;
     return `<tr ${versionData(path, v)} data-pool="${esc(v.pool)}" data-day="${day(v.created)}">
-      <td>${icon('camera')} ${esc(v.name)}</td><td>${esc(v.pool)}</td><td>${stamp(v.created)}</td>
+      <td>${icon('camera')} ${esc(v.name)}${was}</td><td>${esc(v.pool)}</td><td>${stamp(v.created)}</td>
       <td>${folder ? FOLDER : size(v.size)}</td>
       <td>${stamp(v.mtime)}${v.same ? ` ${icon('check', 'title="Same as now"')}` : ''}</td>
       <td class="sb-acts">${acts.join('')}</td></tr>`;
@@ -83,9 +95,10 @@ window.sbFileHistory = (browser) => {
   }
   // does: copy next to it, replace what is there now, or back when it was
   // deleted, so there is nothing to replace.
-  function restore(does, { path, type, snap, name }) {
+  function restore(does, { path, type, snap, name, was }) {
     const file = `<b>${esc(baseName(path))}</b>`;
-    const from = `<b>${esc(name)}</b>`;
+    const old = was && before(path, was);
+    const from = `<b>${esc(name)}</b>${old && `, where it is ${old.renamed ? '' : 'in '}<b>${old.name}</b>`}`;
     const popup = {
       copy: {
         title: 'Restore a copy?',
@@ -105,7 +118,7 @@ window.sbFileHistory = (browser) => {
       const first = does == 'replace' && $('#sb-first').prop('checked') ? 1 : '';
       const mode = does == 'copy' ? 'copy' : 'replace';
       // The server checks it, then the work runs as an Unraid task.
-      browser.post({ cmd: 'restore', path, snap, mode, first }, (reply) =>
+      browser.post({ cmd: 'restore', path, snap, was, mode, first }, (reply) =>
         browser.runTask(reply.task, `Restore ${baseName(path)} from ${name}`),
       );
     });
@@ -113,7 +126,7 @@ window.sbFileHistory = (browser) => {
   $(document).on('click', '.sb-vact', (e) => {
     const does = e.currentTarget.dataset.a;
     const version = $(e.currentTarget).closest('tr')[0].dataset;
-    if (does == 'download') download(browser.info.pool, version.path, version.snap);
+    if (does == 'download') download(browser.info.pool, version.path, version.snap, version.was);
     else later(() => restore(does, version));
   });
 
@@ -121,40 +134,57 @@ window.sbFileHistory = (browser) => {
 
   const shown = {}; // path => its versions reply, null while it is fetched
 
+  // renamed is the line for a rename: the old name -> the new one or, when it
+  // only moved, the folder it was in.
+  function renamed(was, now) {
+    const old = before(now, was);
+    return old.renamed ? `renamed: ${old.name} -&gt; ${before(was, now).name}` : `moved from: ${old.name}`;
+  }
+
   // One row per version that differs from the file now, newest first, each
   // from the newest snapshot holding it. Versions are told apart as the
-  // server's same is: by type, size and modified time.
-  function historyRows(path, list) {
-    const seen = new Set();
-    const changed = list.filter((v) => {
-      const version = `${v.type} ${v.size} ${v.mtime}`;
-      if (v.same || seen.has(version)) return false;
-      seen.add(version);
-      return true;
-    });
-    if (!changed.length) {
-      const why = list.length ? 'no changes: the same in every snapshot that has it' : 'not in any snapshot';
-      return `<tr class="sb-hist" data-for="${esc(path)}"><td></td><td></td><td class="sb-under">${why}</td>
-        <td colspan="6"></td></tr>`;
-    }
-    const row = (v) => `<tr class="sb-hist" data-for="${esc(path)}" ${versionData(path, v)}
+  // server's same is: by type, size and modified time. Under its name are the
+  // renames that led to it; those since the newest version have a row above.
+  function historyRows(path, { versions: list, late }) {
+    const attrs = `class="sb-hist" data-for="${esc(path)}"`;
+    const note = (text) => `<tr ${attrs}><td></td><td></td>
+      <td class="sb-under">${text}</td><td colspan="6"></td></tr>`;
+    const name = (v) => {
+      const old = v.was && before(path, v.was);
+      if (old && !old.renamed) return `${esc(baseName(path))} <small>(${esc(v.snap)}, in ${old.name})</small>`;
+      return `${old ? old.name : esc(baseName(path))} <small>(${esc(v.snap)})</small>`;
+    };
+    const row = ({ v, lines }) => `<tr ${attrs} ${versionData(path, v)}
       title="Version in snapshot ${esc(v.snap)}"><td></td><td>${icon('camera')}</td>
-      <td class="sb-under">${esc(baseName(path))} <small>(history: ${esc(v.snap)})</small></td><td></td><td></td>
+      <td class="sb-under">${[name(v), ...lines].join('<br>')}</td><td></td><td></td>
       <td>${size(v.size)}</td><td>${stamp(v.mtime)}</td><td></td>
       <td class="sb-hact">${DOWNLOAD} ${COPY} ${REPLACE}</td></tr>`;
-    return changed.map(row).join('');
+    const seen = new Set();
+    const top = [];
+    const rows = [];
+    list.forEach((v) => {
+      if (v.next) (rows.at(-1)?.lines ?? top).push(renamed(v.was || path, v.next));
+      const version = `${v.type} ${v.size} ${v.mtime}`;
+      if (v.same || seen.has(version)) return;
+      seen.add(version);
+      rows.push({ v, lines: [] });
+    });
+    if (!top.length && !rows.length)
+      top.push(list.length ? 'no changes: the same in every snapshot that has it' : 'not in any snapshot');
+    return [top.length ? note(top.join('<br>')) : '', ...rows.map(row), late ? note(LATE) : ''].join('');
   }
   function fetchShown(path) {
-    browser.post({ cmd: 'versions', path }, (reply) => {
+    // here: only this pool's snapshots. Restore offers copies on other pools too.
+    browser.post({ cmd: 'versions', path, here: 1 }, (reply) => {
       if (!(path in shown)) return;
-      shown[path] = reply.versions;
+      shown[path] = reply;
       rowsFor(path).remove();
       drawShown();
     });
   }
   function drawShown() {
-    Object.entries(shown).forEach(([path, list]) => {
-      if (list && !rowsFor(path).length) browser.fileRow(path).after(historyRows(path, list));
+    Object.entries(shown).forEach(([path, reply]) => {
+      if (reply && !rowsFor(path).length) browser.fileRow(path).after(historyRows(path, reply));
     });
   }
   function toggle(path) {
@@ -182,7 +212,7 @@ window.sbFileHistory = (browser) => {
     return $(`<tr class="sb-hist sb-gone" title="Deleted; in history (snapshot ${esc(entry.snap)})"><td></td>
       <td>${icon(folder ? 'folder-o' : 'file-o')}</td><td class="sb-hname">
       <a class="sb-hist-restore" data-path="${esc(`${browser.here}/${entry.name}`)}" title="Restore">${icon('undo')}</a>
-      <span>${name} <small>(history: ${esc(entry.snap)})</small></span></td><td></td><td></td>
+      <span>${name} <small>(${esc(entry.snap)})</small></span></td><td></td><td></td>
       <td>${folder ? FOLDER : size(entry.size)}</td><td>${stamp(entry.mtime)}</td><td></td><td></td></tr>`).attr({
       'data-name': entry.name,
       'data-dir': folder ? '1' : '0',

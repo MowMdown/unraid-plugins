@@ -12,7 +12,7 @@ Markdown="false"
 </div>
 <div class="bar" id="sbd-filter" style="display:none">
 <label><input type="checkbox" class="st" value="A" checked> <span class="A">Added</span></label>
-<label><input type="checkbox" class="st" value="M" checked> <span class="M">Changed</span></label>
+<label><input type="checkbox" class="st" value="M" checked> <span class="M">Modified</span></label>
 <label><input type="checkbox" class="st" value="D" checked> <span class="D">Deleted</span></label>
 <label><input type="checkbox" class="st" value="R" checked> <span class="R">Renamed</span></label>
 <input type="text" id="sbd-find" placeholder="Filter by name">

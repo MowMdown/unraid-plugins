@@ -136,9 +136,10 @@ window.sb = (() => {
     );
   }
 
-  // download saves the version of a file that a snapshot has; path is its live one.
-  function download(pool, path, snap) {
-    const fields = { cmd: 'download', pool, path, snap, csrf_token };
+  // download saves the version of a file that a snapshot has; path is its live
+  // one, was the one it had in the snapshot if that is another.
+  function download(pool, path, snap, was = '') {
+    const fields = { cmd: 'download', pool, path, snap, was, csrf_token };
     const $form = $('<form method="POST" style="display:none">').attr('action', URL);
     Object.entries(fields).forEach(([name, value]) => $('<input type="hidden">').attr({ name, value }).appendTo($form));
     $form.appendTo('body').submit().remove();

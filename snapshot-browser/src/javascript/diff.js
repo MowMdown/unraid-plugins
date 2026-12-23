@@ -3,7 +3,7 @@
 $(() => {
   const { esc, icon, option, count, poolName, baseName, parentOf, size, day, dayName, when } = sb;
   const { browseLink, error, ask, download, post } = sb;
-  const CHANGES = { A: 'Added', M: 'Changed', D: 'Deleted', R: 'Renamed' };
+  const CHANGES = { A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed' };
 
   // What has snapshots, on every pool: "<pool>\n<rel>" => its item in the
   // pool's list.

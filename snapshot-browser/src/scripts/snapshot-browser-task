@@ -13,5 +13,5 @@ if (!is_array($a) || !in_array($a['cmd'] ?? '', ['restore', 'replicate', 'restor
   publish('plugins', '_DONE_', 1, false);
   exit(1);
 }
-$_POST = array_intersect_key($a, array_flip(['cmd', 'pool', 'path', 'snap', 'mode', 'rel', 'target', 'name', 'server', 'rpool', 'action', 'force', 'first']));
+$_POST = array_intersect_key($a, array_flip(['cmd', 'pool', 'path', 'snap', 'was', 'mode', 'rel', 'target', 'name', 'server', 'rpool', 'action', 'force', 'first']));
 include "$docroot/plugins/snapshot-browser/include/actions.php";
