@@ -14,13 +14,17 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   tagged `snapshot-browser:manual`. btrfs has no holds.
 - **Destructive mode** (switch above the table, off by default) shows Delete,
   and on each snapshot **Rollback**. zfs keeps what the dataset was as
-  `<name>.prev` (`.<name>.prev` at the top of a pool, so it isn't a share),
-  with its newer snapshots, and **Revert** swaps the two back;
+  `<name>_rollback_<time>` beside it (not mounted, so it isn't a share),
+  with its newer snapshots, and **Revert** puts it back and deletes the rolled
+  back version, with the snapshots taken of it since. There is one rollback at
+  a time: revert it, or delete that one to keep it, before the next;
   only a pool's root dataset uses `zfs rollback`, which deletes the newer
   snapshots (held ones block it). btrfs swaps the subvolume for a writable copy
-  of the snapshot and keeps all snapshots; changes since are lost. A btrfs
-  subvolume made from one of its snapshots (Restore, Rollback) gets **Fast
-  forward** on newer ones, e.g. newer replications received since the restore.
+  of the snapshot, keeps all snapshots and saves what it was as a new one,
+  `rollback_<time>`, which schedules never prune. A btrfs subvolume made from
+  one of its snapshots (Restore, Rollback) gets **Fast forward** on newer ones:
+  the `rollback_<time>`, which undoes the rollback, or newer replications
+  received since the restore. A fast forward doesn't save what was there.
 - Replicate to another pool of the same type, incrementally after the first run:
   - zfs: `pool/name@autosnap_<time>` → `target/name@autosnap_<time>` (read-only, not mounted)
   - btrfs: `pool/.snapshots/name/autosnap_<time>` → `target/.snapshots/name/autosnap_<time>`

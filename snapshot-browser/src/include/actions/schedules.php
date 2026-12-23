@@ -14,7 +14,7 @@ if ($cmd == 'schedules') {
     $its = try_listing("/mnt/$id", $p['z'], $p['fs'], false);
     foreach ($its ?? [] as $k => $it) {
       $k = (string)$k;
-      if ($k === '.snapshots' || !empty($it['recv']) || hidden($k, $set)) continue;
+      if ($k === '.snapshots' || !empty($it['recv']) || isset($it['prev']) || hidden($k, $set)) continue;
       $rels[] = $k;
     }
     sort($rels, SORT_NATURAL | SORT_FLAG_CASE);

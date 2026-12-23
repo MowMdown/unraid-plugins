@@ -13,6 +13,8 @@
 //   from    where a received one came from: <pool>/<rel>, or
 //           <server>:<pool>/<rel> from a remote server
 //   prev    zfs: the dataset a rollback swapped it out for
+//   fetched zfs: the dataset whose snapshot it is, fetched from a remote
+//           server as <rel>_<snapshot>
 //   at      btrfs: the snapshot of its own it was made from
 // $sizes false leaves out the btrfs sizes, for callers that never show them.
 function listing($top, $z, $fs, $sizes = true) {
@@ -31,9 +33,9 @@ function try_listing($top, $z, $fs, $sizes = true) {
 
 function zfs_listing($z) {
   $items = [];
-  $props = 'name,used,mountpoint,readonly,mounted,snapshot-browser:from,snapshot-browser:prev';
+  $props = 'name,used,mountpoint,readonly,mounted,snapshot-browser:from,snapshot-browser:prev,snapshot-browser:fetched';
   foreach (lines(must(['zfs', 'list', '-H', '-p', '-o', $props, '-t', 'filesystem', '-r', $z])) as $l) {
-    [$ds, $used, $mnt, $ro, $mounted, $from, $prev] = explode("\t", $l) + ['', '', '', '', '', '-', '-'];
+    [$ds, $used, $mnt, $ro, $mounted, $from, $prev, $fetched] = explode("\t", $l) + ['', '', '', '', '', '-', '-', '-'];
     $rel = rel_of($z, $ds);
     $path = $mnt[0] == '/' ? $mnt : null;
     $it = ['used' => (int)$used, 'snaps' => [], 'ro' => $ro == 'on', 'from' => $from, 'mp' => $path];
@@ -44,6 +46,7 @@ function zfs_listing($z) {
     // Received: tagged with its source, or (older copies) read-only and not
     // mounted.
     elseif ($rel !== '' && ($from != '-' || ($ro == 'on' && $mounted != 'yes'))) $it['recv'] = true;
+    if ($fetched != '-') $it = ['recv' => true, 'fetched' => $fetched] + $it;
     $items[$rel] = $it;
   }
   $held = [];
@@ -117,9 +120,9 @@ function btrfs_listing($top, $sizes) {
     $items[$rel] ??= orphan();
     $created = isset($made[$p]) ? strtotime($made[$p]['otime']." $tz") : (int)@filectime("$top/$p");
     // A received copy was created when it arrived; taken is when the
-    // snapshot it copies was (the time in an autosnap's name).
+    // snapshot it copies was (the time in its name).
     $items[$rel]['snaps'][$name] = ['used' => $sized[$sv['id']]['exclusive'] ?? null, 'ro' => isset($ro[$p]),
-      'created' => $created, 'taken' => autosnap_parse($name)[0] ?? $created, 'path' => "$top/$p"];
+      'created' => $created, 'taken' => named_time($name) ?? $created, 'path' => "$top/$p"];
   }
   foreach ($items as $rel => &$it) {
     uasort($it['snaps'], fn($a, $b) => $a['taken'] <=> $b['taken']);

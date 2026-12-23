@@ -119,13 +119,14 @@ function repl_checked($r, $policies) {
 // ---- What a schedule covers ----
 
 // nested_in lists what is inside $rel in a listing and could be snapshotted
-// or replicated: not received copies, the .snapshots store or exclusions.
+// or replicated: not received copies, what a rollback set aside, the .snapshots
+// store or exclusions.
 function nested_in($items, $rel, $settings) {
   $in = [];
   foreach ($items as $k => $it) {
     $k = (string)$k;
     if ($k === $rel || ($rel !== '' && strpos($k, "$rel/") !== 0) || $k === '.snapshots') continue;
-    if (empty($it['recv']) && !hidden($k, $settings)) $in[] = $k;
+    if (empty($it['recv']) && !isset($it['prev']) && !hidden($k, $settings)) $in[] = $k;
   }
   return $in;
 }

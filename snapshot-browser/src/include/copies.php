@@ -38,7 +38,7 @@ function shares(&$items, $pools, $pool, $fs, $top) {
     if ($peer == $pool || $p['fs'] != $fs) continue;
     $same = $fs == 'zfs' ? zfs_same($p['z']) : btrfs_same("/mnt/$peer", $ids);
     foreach ($items as $rel => &$it) {
-      if ($rel === '') continue;
+      if ($rel === '' || isset($it['fetched'])) continue;
       $base = null;
       foreach ($it['snaps'] as $n => &$sn) {  // oldest first: the last match is the base
         $as = $same($rel, $n, $sn);
@@ -111,7 +111,7 @@ function away($items, $pools, $pool) {
       if (server_of($from) !== null && $from != btrfs_from("/mnt/$pool", $rel)) continue;
       $path = "/mnt/$peer/$p";
       $away[$rel]["$m[2]@$peer"] = ['name' => $m[2], 'pool' => $peer, 'path' => $path,
-        'created' => autosnap_parse($m[2])[0] ?? (int)@filectime($path)];
+        'created' => named_time($m[2]) ?? (int)@filectime($path)];
     }
   }
   foreach ($away as &$copies) uasort($copies, fn($a, $b) => $a['created'] <=> $b['created']);

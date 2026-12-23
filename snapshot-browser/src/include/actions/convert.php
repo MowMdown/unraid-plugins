@@ -3,8 +3,7 @@
 // Included by actions.php, which has checked the pool and listed it ($items).
 // btrfs: a new subvolume, filled with cp --reflink (no extra space). zfs: a
 // new dataset, filled with cp (free space as big as the folder, unless the
-// pool has block cloning). Then the folder becomes <name>.prev (.<name>.prev
-// at the top of the pool: Unraid makes no share of a dot folder), kept until
+// pool has block cloning). Then the folder becomes .<name>.old-<time>, kept until
 // the user deletes it, and the new one takes its name. Runs as a task.
 $kind = $fs == 'zfs' ? 'dataset' : 'subvolume';
 $name = $new;
@@ -18,7 +17,7 @@ if (is_link($folder) || !is_dir($folder) || isset($items[$child]) || isset(child
 if ($fs == 'zfs' && !preg_match('/^[A-Za-z0-9_.: -]+$/', $name)) fail('zfs names take only letters, digits and _ . : - or space: rename the folder first');
 if ($inside = nested($folder, $fs, $fs == 'zfs' ? $ds : null))
   fail("$folder holds other mounts, subvolumes or datasets (".implode(', ', array_slice($inside, 0, 5))."): move them out first.");
-$old = prev_of($folder, $top, fn($p) => file_exists($p) || is_link($p));
+$old = "$parent/.$name.old-".stamp();
 
 if (!TASK) {
   warn("Before converting $name", ...convert_risks($folder));

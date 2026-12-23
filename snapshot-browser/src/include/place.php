@@ -63,16 +63,9 @@ function next_to($path, $top, $dir) {
   return dirname($path).'/'.($i ? substr($b, 0, $i).'.restore'.substr($b, $i) : "$b.restore");
 }
 
-// prev_of: what a rollback or convert keeps of the one it replaces, as a
-// path or dataset name: <name>.prev beside it, .<name>.prev at the top of
-// the pool (no share); $taken says a name is in use, then .prev2, .prev3...
-function prev_of($rel, $top, $taken = null) {
-  $d = dirname($rel); $b = basename($rel);
-  for ($i = 1; ; $i++) {
-    $p = ($d == $top ? "$d/." : "$d/")."$b.prev".($i > 1 ? $i : '');
-    if (!$taken || !$taken($p)) return $p;
-  }
-}
+// aside_of: what a zfs rollback calls the dataset it replaces:
+// <name>_rollback_<time> beside it. Not mounted, so Unraid makes no share of it.
+function aside_of($ds) { return "{$ds}_rollback_".stamp(); }
 
 // snap_into makes a writable btrfs snapshot of $src at $dest by way of a
 // staging name; returns why not, or null.
@@ -134,7 +127,7 @@ function zswap($live, $in, $out, $rel) {
     $remount();
     return 'Revert failed, nothing changed: '.trim($err);
   }
-  // Coming back from a .prev: it is a clone of the one going out, so it
+  // Coming back from a rollback: it is a clone of the one going out, so it
   // takes its older snapshots back.
   if (strpos(zprop($live, 'origin')[0], "$out@") === 0) run(['zfs', 'promote', $live]);
   run(['zfs', 'inherit', 'snapshot-browser:prev', $live]);

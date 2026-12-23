@@ -25,9 +25,6 @@ window.sb = (() => {
   const baseName = (path) => path.split('/').pop();
   const trimSlash = (path) => (path || '').replace(/\/+$/, '');
   const parentOf = (path) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
-  // What a rollback or convert keeps the old one as (prev_of in place.php): at
-  // the top of a pool with a dot, so no share is made.
-  const prevName = (rel) => `${rel.includes('/') ? '' : '.'}${rel}.prev`;
   const kindOf = (fs) => (fs == 'zfs' ? 'dataset' : 'subvolume');
 
   function size(bytes) {
@@ -154,7 +151,6 @@ window.sb = (() => {
       poolName,
       placeName,
       baseName,
-      prevName,
       trimSlash,
       parentOf,
       kindOf,

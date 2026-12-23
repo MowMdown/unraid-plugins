@@ -2,8 +2,8 @@
 // data-a in pool-table.js, called with the table, the row's subvolume or
 // dataset (rel), its snapshot and, on a plain folder's row, the folder.
 (() => {
-  const { esc, count, poolName, baseName, prevName, when, ask, error, info, success } = sb;
-  const { askSnapshot, askRestore, askReplicate } = sb;
+  const { esc, count, poolName, baseName, when, ask, error, info, success } = sb;
+  const { askSnapshot, askRestore, askReplicate, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
   const { sentTo } = SbPoolTable;
 
   const BASE_WARNING =
@@ -74,7 +74,8 @@
       }));
       const list = [...here, ...away];
       const place = `${poolName(pool)}/${rel}`;
-      askRestore({ rel, pool, fs: table.data.fs, place, list }, (snap, name) =>
+      const names = it.fetched ? { rel: it.fetched, ...(table.items[it.fetched] ? {} : { name: it.fetched }) } : { rel };
+      askRestore({ ...names, pool, fs: table.data.fs, place, list }, (snap, name) =>
         table.post({ cmd: 'restorevol', rel, snap, name }, (reply) => {
           if (reply.task) {
             runTask(table, reply, `Restore ${rel}`);
@@ -108,12 +109,13 @@
         info(`Can't delete ${rel} yet`, why);
         return;
       }
-      const { prev, snaps } = table.items[rel];
+      const { prev, fetched, snaps } = table.items[rel];
       const n = Object.keys(snaps).length;
       let text = `This deletes the ${table.kind} and all its data.`;
       if (prev !== undefined)
         text = `This keeps the rollback of <b>${esc(prev)}</b>: what it was before, and its ${count(n, 'snapshot')},
           are deleted.`;
+      else if (fetched) text = `This deletes the snapshot fetched for <b>${esc(fetched)}</b>.`;
       else if (!table.zfs && n)
         text += ` Its ${count(n, 'snapshot')} ${n == 1 ? 'stays' : 'stay'} in .snapshots, and Restore can bring it
           back from ${n == 1 ? 'it' : 'them'}.`;
@@ -124,20 +126,19 @@
       const how = table.zfs
         ? 'which needs free space as big as the folder unless the pool has block cloning.'
         : 'with reflinks, which take no extra space.';
-      const kept = baseName(prevName(rel === '' ? folder : `${rel}/${folder}`));
       const text = `Makes <b>${esc(folder)}</b> a ${table.kind}. Its files are copied in${table.zfs ? ',' : ''} ${how}
-        <br><br>The folder is kept as <b>${esc(kept)}</b> until you delete it.`;
+        <br><br>The folder is kept as <b>.${esc(folder)}.old-</b><i>time</i> until you delete it.`;
       ask({ title: `Convert ${esc(folder)}?`, type: 'info', text, confirmButtonText: 'Convert' }, () =>
         table.post({ cmd: 'convert', rel, name: folder }, (reply) => runTask(table, reply, `Convert ${folder}`)),
       );
     },
 
+    // zfs: rel is what the rollback set aside.
     revert(table, rel) {
-      const { prev: live } = table.items[rel];
-      const prev = esc(live);
-      const text = `<b>${prev}</b> goes back to how it was before its rollback (<b>${esc(rel)}</b>). What it is now
-        is kept as <b>${esc(prevName(live))}</b>, so you can revert to that too.`;
-      ask({ title: `Revert ${prev}?`, text, type: 'warning', confirmButtonText: 'Revert' }, () =>
+      const live = table.items[rel].prev;
+      const text = revertText(` (<b>${esc(rel)}</b>)`);
+      const options = { type: 'warning', confirmButtonText: 'Revert' };
+      ask({ ...options, title: `Revert ${esc(live)}?`, text }, () =>
         table.post({ cmd: 'revert', rel }, (reply) => {
           table.load();
           success('Reverted', reply.msg);
@@ -167,6 +168,11 @@
 
     rollback(table, rel, snap) {
       const it = table.items[rel];
+      const prev = Object.keys(table.items).find((r) => table.items[r].prev === rel);
+      if (prev !== undefined) {
+        alreadyRolledBack(rel, prev);
+        return;
+      }
       const order = Object.keys(it.snaps);
       const newer = order.slice(order.indexOf(snap) + 1);
       const held = newer.filter((s) => it.snaps[s].holds);
@@ -180,22 +186,15 @@
       }
       const name = esc(rel || table.pool);
       const time = esc(when(it.snaps[snap].taken));
-      const text = [
-        forward
-          ? `Everything in <b>${name}</b> moves forward to how it was at ${time}. Changes made in it since it was made
-            from <b>${esc(it.at)}</b> are lost.`
-          : `Everything in <b>${name}</b> goes back to how it was at ${time}. Changes made since then are lost.`,
-      ];
-      if (!table.zfs) text.push('Its snapshots, newer ones included, are kept.');
-      else if (!zfsRoot)
-        text.push(`What it is now is kept as <b>${esc(prevName(rel))}</b>
-          ${newer.length ? `with its ${count(newer.length, 'newer snapshot')}` : ''}. Revert undoes the rollback.`);
-      else if (newer.length) text.push(losesNewer(table, it, newer));
-      if (!table.zfs || zfsRoot) text.push(NO_UNDO);
+      const what = rel === '' ? 'pool' : table.kind;
+      const text = [`Replaces this ${what} with <b>${esc(snap)}</b> from ${time}.`];
+      if (zfsRoot && newer.length) text.push(losesNewer(table, it, newer));
+      if (zfsRoot) text.push(`Changes made since then are lost. ${NO_UNDO}`);
+      else text.push(forward ? FORWARD_NOTE : undoNote(table.data.fs));
       const word = forward ? 'Fast forward' : 'Roll back';
-      const title = `${word} to ${esc(snap)}?`;
+      const title = `${word} ${name}?`;
       ask({ title, text: text.join('<br><br>'), type: 'warning', confirmButtonText: word }, () =>
-        table.post({ cmd: 'rollback', rel, snap }, (reply) => {
+        table.post({ cmd: 'rollback', rel, snap, forward: forward ? 1 : '' }, (reply) => {
           table.load();
           success(forward ? 'Fast-forwarded' : 'Rolled back', reply.msg);
         }),
