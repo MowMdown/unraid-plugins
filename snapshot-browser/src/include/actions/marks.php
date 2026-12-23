@@ -10,7 +10,7 @@ $away = [];     // mount => btrfs copies on other pools
 $ro = [];       // read-only paths, shown with a lock
 $rels = [];     // mount => name in the pool, for Take snapshot and Replicate
 $prev = [];     // mount => what a zfs rollback set aside, for Revert
-$received = []; // where a received one would be => its ghost row, with Restore
+$received = []; // where one with only snapshots here would be => its ghost row, with Restore
 
 if ($fs == 'btrfs' && is_dir("$top/.snapshots")) $marks["$top/.snapshots"] = 'store';
 foreach ($items as $rel => $it) {
@@ -69,18 +69,16 @@ function copies_away($it) {
   }
   return $list;
 }
-// ghost: a received subvolume/dataset with nothing writable at $place, its
-// place. in is the folder that shows it: the one it would be in, or the closest
-// above that is there. Copies from a remote server are in a folder of that
-// server's name, which is often only there once something is restored.
+// ghost: one with only snapshots here, received or of a deleted subvolume, and
+// nothing writable at $place, its place. in is the folder that shows it: the one
+// it would be in, or the closest above that is there. Copies from a remote
+// server are in a folder of that server's name, which is often only there once
+// something is restored.
 function ghost($rel, $it, $pool, $place) {
   $in = dirname($place);
   while (!is_dir($in)) $in = dirname($in);
-  $peers = $list = [];
-  foreach ($it['snaps'] as $n => $sn) {
-    foreach ($sn['peers'] ?? [] as $peer) $peers["$peer/$rel"] = 1;
+  $list = [];
+  foreach ($it['snaps'] as $n => $sn)
     $list[] = ['key' => (string)$n, 'name' => $n, 'pool' => $pool, 'created' => $sn['created'], 'taken' => $sn['taken']];
-  }
-  $from = empty($it['from']) ? array_keys($peers) : [$it['from']];
-  return ['rel' => $rel, 'fetched' => $it['fetched'] ?? null, 'in' => $in, 'from' => $from, 'snaps' => array_merge($list, copies_away($it))];
+  return ['rel' => $rel, 'fetched' => $it['fetched'] ?? null, 'in' => $in, 'snaps' => array_merge($list, copies_away($it))];
 }

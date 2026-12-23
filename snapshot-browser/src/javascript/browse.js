@@ -4,7 +4,7 @@
 //   dataset or subvolume its snapshots, Take snapshot, Replicate, Roll back
 // - rows for received copies, and for deleted files still in a snapshot
 $(() => {
-  const { esc, icon, option, count, placeName, baseName, kindOf, trimSlash, size, day, stamp } = sb;
+  const { esc, icon, option, count, baseName, kindOf, notHere, trimSlash, size, day, stamp } = sb;
   const { browseLink, later, success, ask, askSnapshot, askRestore, askReplicate, picker, picked, wirePicker } = sb;
   const { dayOptions, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
 
@@ -136,11 +136,11 @@ $(() => {
     $left.html(links.join(icon('chevron-right')));
   }
 
-  // Received copies (replicated here from another pool or server) with nothing
-  // writable at their place: a ghost row each, with Restore, named by its path
-  // from here (its own folder may not be there yet). Where the browser already
-  // lists the folder (an empty zfs mountpoint), that row goes ghost instead and
-  // gets Restore in its Action menu.
+  // Those with only snapshots on this pool (received ones, or of a deleted btrfs
+  // subvolume) and nothing writable at their place: a ghost row each, with
+  // Restore, named by its path from here (its own folder may not be there yet).
+  // Where the browser already lists the folder (an empty zfs mountpoint), that
+  // row goes ghost instead and gets Restore in its Action menu.
   function drawReceived() {
     const copies = Object.entries(browser.info.received || {}).filter(([, copy]) => copy.in == browser.here);
     const $foot = $('table.indexer tfoot'); // last on the list: it is loaded
@@ -161,12 +161,11 @@ $(() => {
   }
   function receivedRow(path, copy) {
     const columns = $('table.indexer thead tr').first().children().length || 9;
-    const from = esc(copy.from.length ? `from ${copy.from.map(placeName).join(', ')}` : 'from another pool');
     const name = path.slice(browser.here.length + 1);
-    const title = `Received ${from}: only its snapshots are on this pool. Restore makes a writable copy here.`;
-    return $(`<tr class="sb-ghost sb-recv" title="${title}"><td></td><td>${icon('database')}</td>
+    const here = copy.snaps.filter((x) => x.pool == browser.info.pool); // not those on other pools
+    return $(`<tr class="sb-ghost sb-recv" title="${notHere(browser.info.fs)}"><td></td><td>${icon('database')}</td>
       <td><a class="sb-recv-restore" title="Restore">${icon('undo')}</a>
-      <span>${esc(name)} <small>(received ${from}, ${count(copy.snaps.length, 'snapshot')})</small></span></td>
+      <span>${esc(name)} <small>(not on this pool, ${count(here.length, 'snapshot')})</small></span></td>
       <td colspan="${Math.max(1, columns - 3)}"></td></tr>`).attr({
       'data-path': path,
       'data-name': name,

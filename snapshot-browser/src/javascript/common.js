@@ -26,6 +26,9 @@ window.sb = (() => {
   const trimSlash = (path) => (path || '').replace(/\/+$/, '');
   const parentOf = (path) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
   const kindOf = (fs) => (fs == 'zfs' ? 'dataset' : 'subvolume');
+  // The tooltip of a ghost row: received, or a deleted btrfs subvolume.
+  const notHere = (fs) =>
+    `This ${kindOf(fs)} doesn't exist here, but this pool has snapshots of it. Restore makes a writable copy here.`;
 
   function size(bytes) {
     if (bytes === null || bytes === undefined) return '';
@@ -154,6 +157,7 @@ window.sb = (() => {
       trimSlash,
       parentOf,
       kindOf,
+      notHere,
       size,
       two,
       day,

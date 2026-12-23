@@ -119,7 +119,7 @@
     setTimeout(() => $('#sb-name').focus(), 50);
   }
 
-  // ---- Restore a received subvolume/dataset ----
+  // ---- Restore one with only snapshots here ----
 
   // askRestore makes a writable one from a snapshot in list; gives restore the
   // key of the snapshot and, on zfs, the new dataset's name.
@@ -127,7 +127,7 @@
   function askRestore({ rel, pool, fs, place, list, name = `${rel}_restored` }, restore) {
     const zfs = fs == 'zfs';
     const text = `Makes a writable ${kindOf(fs)} on <b>${esc(poolName(pool))}</b> from the snapshot below.
-      The received snapshots are left as they are, so replication into them keeps working.
+      Its snapshots are left as they are, so a replication into them keeps working.
       <br><br>${picker(list, pool)}`;
     const title = `Restore ${esc(rel)}`;
     const common = { customClass: 'sb-pickw', confirmButtonText: 'Restore' };

@@ -2,7 +2,7 @@
 // tree, each with its snapshots grouped by day. What the icons on the rows do
 // is in pool-actions.js; the toolbar around the tables in pools.js.
 (() => {
-  const { esc, icon, count, poolName, placeName, baseName, kindOf, size, day, dayName, when, browseLink } = sb;
+  const { esc, icon, count, poolName, placeName, baseName, kindOf, notHere, size, day, dayName, when, browseLink } = sb;
 
   // Holds of the replication, on the last autosnap sent to a remote server:
   // snapshot-browser:<server>/<pool> (hold_tag in holds.php).
@@ -19,6 +19,10 @@
   // sentTo: the remote servers' pools a snapshot is held for.
   const sentTo = (sn) => (sn.holds || []).filter((h) => SENT.test(h)).map((h) => h.replace(SENT, ''));
   const otherHolds = (sn) => (sn.holds || []).filter((h) => !SENT.test(h));
+
+  // A ghost row is received, or a btrfs subvolume deleted here: then some of its
+  // snapshots were taken here.
+  const received = (it) => Object.values(it.snaps).every((sn) => sn.recv);
 
   const direction = (text, title = '') =>
     `<span class="sb-dir"${title && ` title="${esc(title)}"`}>${esc(text)}</span>`;
@@ -294,7 +298,7 @@
       else if (!this.selectable(rel)) check = checkbox('sb-grp', attrs, this.allSelected(rel), 'Select all its snapshots');
       // The pool row counts every snapshot on the pool, not only its own.
       const counted = root ? Object.keys(this.items) : it.store ? stored : [rel];
-      return row(`${attrs}${it.recv ? this.ghostAttrs(from) : ''}`, {
+      return row(`${attrs}${it.recv ? ` class="sb-ghost" title="${notHere(this.data.fs)}"` : ''}`, {
         check,
         toggles: collapses,
         depth,
@@ -309,16 +313,10 @@
         actions: this.itemActions(rel),
       });
     }
-    // An orphan (btrfs snapshots received from another pool, no subvolume
-    // here) or a received dataset shows as a ghost row, where it would be.
-    ghostAttrs(from) {
-      const source = from && ` from ${esc(placeName(from))}`;
-      return ` class="sb-ghost" title="Received${source}: not a writable ${this.kind} here. Restore makes one."`;
-    }
     typeName(it, root) {
       if (root) return this.pool.includes('/') ? 'Drive' : 'Pool';
       if (it.fetched) return '<span title="Fetched from a remote server">Fetched</span>';
-      if (it.recv) return 'Received';
+      if (it.recv) return received(it) ? 'Received' : 'Deleted';
       if (it.prev !== undefined) return `<span title="${esc(it.prev)} before a rollback">Rollback</span>`;
       return this.zfs ? 'Dataset' : 'Subvolume';
     }
@@ -376,7 +374,6 @@
       const it = this.items[rel];
       const key = `snaps:${rel}`;
       const snaps = Object.keys(it.snaps).length;
-      const why = `No ${this.kind} named ${rel} on this pool: snapshots replicated here from another pool`;
       this.rows.push(
         row(`data-key="${esc(key)}"`, {
           check: checkbox('sb-grp', `data-rel="${esc(rel)}"`, this.allSelected(rel), 'Select all in this folder'),
@@ -384,8 +381,8 @@
           depth,
           name:
             `${this.caret(key, snaps)}${icon('folder-o')} <b>${esc(rel === '' ? this.pool : rel)}</b>` +
-            (it.orphan ? ` ${icon('sign-in', `title="${esc(why)}" style="opacity:.7"`)}` : ''),
-          type: it.orphan ? 'Received' : 'Folder',
+            (it.orphan ? ` ${icon('info-circle', `title="${notHere('btrfs')}" style="opacity:.7"`)}` : ''),
+          type: it.orphan ? this.typeName(it) : 'Folder',
           snaps,
           actions: slots({ browse: browseLink(`${this.data.store}/${rel === '' ? '.root' : rel}`) }),
         }),
@@ -532,8 +529,9 @@
       return direction(`${LEFT} ${from.split(':')[0]}`, `Received from ${placeName(from)}`);
     }
     // Where a received item came from: that place, or the pools sharing its
-    // snapshots.
+    // snapshots. For a deleted one those only have copies of it.
     receivedFrom(rel) {
+      if (!received(this.items[rel])) return '';
       const peers = Object.values(this.items[rel].snaps).flatMap((sn) => sn.peers || []);
       return this.sentFrom(rel) || [...new Set(peers)].map((pool) => `${poolName(pool)}/${rel}`).join(', ');
     }
