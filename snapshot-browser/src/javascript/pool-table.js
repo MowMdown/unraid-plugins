@@ -373,7 +373,7 @@
       // renaming it would break the next incremental receive. A zfs
       // one a rollback set aside is only reverted to or deleted.
       const live = !it.store && !it.recv && !prev;
-      if (it.recv && Object.keys(it.snaps).length) icons.main = action('restorevol', 'random', 'Create here');
+      if (it.recv && Object.keys(it.snaps).length) icons.main = action('restorevol', 'plus', 'Create here');
       if (live) icons.main = action('snapshot', 'camera', 'Snapshot');
       // The pool itself is never sent: what is next to its camera is free.
       if (root && this.data.quota == 'off')
@@ -488,9 +488,7 @@
     snapName(snap, sn) {
       let name = esc(snap);
       if (sn.holds?.length) {
-        const title = this.zfs
-          ? `Held by ${sn.holds.join(', ')}: zfs will not delete it until released`
-          : 'Held: Snapshot Browser will not delete it until released';
+        const title = this.zfs ? `Held by ${sn.holds.join(', ')}` : 'Held';
         name = `<span class="sb-held" title="${esc(title)}">${name}</span>`;
       } else if (sn.base) name = `<span class="sb-base">${name}</span>`;
       if (sn.base) {
@@ -501,8 +499,7 @@
       }
       const sent = sentTo(sn);
       if (sent.length) {
-        const title =
-          `Held as the last autosnap sent to ${sent.join(', ')}, until the next one is sent. ` + 'Click to release it.';
+        const title = `Last sent to ${sent.join(', ')}. Click to release.`;
         name += ` <a data-a="releasesent" title="${esc(title)}"><i class="fa fa-lock sb-held"></i></a>`;
       }
       return name;
@@ -514,16 +511,13 @@
       const icons = { browse: browseLink(sn.path) };
       const holds = otherHolds(sn);
       if (holds.length) {
-        const title = this.zfs ? `Release (held by ${holds.join(', ')})` : 'Release: gives it its own name back';
+        const title = this.zfs ? `Release (held by ${holds.join(', ')})` : 'Release';
         icons.main = action('release', 'thumb-tack', title, 'sb-held');
       } else {
-        const title = this.zfs
-          ? 'Hold: zfs will not delete it until released'
-          : 'Hold: renames it to hold_…, and Snapshot Browser will not delete it until released';
-        icons.main = action('hold', 'thumb-tack', title);
+        icons.main = action('hold', 'thumb-tack', 'Hold: keep until released');
       }
       if (live && sn.ro && !sn.recv && rel !== '' && this.canReplicate)
-        icons.send = action('replicate', 'clone', 'Send this snapshot to another pool or a remote server');
+        icons.send = action('replicate', 'random', 'Send this snapshot to another pool or a remote server');
       icons.rename = action('renamesnap', 'pencil', 'Rename');
       // Delete and Rollback only in Destructive mode.
       if (this.data.destructive) icons.delete = action('deletesnap', 'trash', 'Delete', 'sb-danger');

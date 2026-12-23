@@ -165,7 +165,7 @@ $(() => {
     const name = path.slice(browser.here.length + 1);
     const here = copy.snaps.filter((x) => x.pool == browser.info.pool); // not those on other pools
     return $(`<tr class="sb-ghost sb-recv" title="${notHere(browser.info.fs)}"><td></td><td>${icon('database')}</td>
-      <td><a class="sb-recv-create" title="Create here">${icon('random')}</a>
+      <td><a class="sb-recv-create" title="Create here">${icon('plus')}</a>
       <span>${esc(name)} <small>(not on this pool, ${count(here.length, 'snapshot')})</small></span></td>
       <td colspan="${Math.max(1, columns - 3)}"></td></tr>`).attr({
       'data-path': path,
@@ -211,7 +211,7 @@ $(() => {
         add('Roll back', 'fa-backward red-text', (p) => goTo(p, older, copies, false));
       if (prev?.[path]) add('Revert', 'fa-retweet red-text', revert);
     }
-    if (received?.[path]) add('Create here', 'fa-random', createReceived);
+    if (received?.[path]) add('Create here', 'fa-plus', createReceived);
     // A pool or drive's own folder opens the Snapshot Browser there.
     const pool = path.replace(/^\/mnt\//, '');
     if (pools?.includes(pool))
