@@ -90,6 +90,7 @@ for n in "${after[@]}"; do
     "send_$fs" "$n" || { drop_partial; fail "send/receive of $n"; }
     partial="" prev=$n
     [ "${made##*[@/]}" = "$n" ] && made=""
+    say "  received $n on $tpool"
 done
 # Tag the copy with where it came from, for the Datasets tab.
 if [ "$fs" = zfs ]; then zfs set snapshot-browser:from="$src" "$dst" || say "Could not tag $dst with its source"; fi
