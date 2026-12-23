@@ -7,7 +7,8 @@
 //   mnt     where it is mounted, or null
 //   ro      read-only
 //   snaps   its snapshots, oldest first: name => [used, created, taken, ro,
-//           path, and on zfs guid and holds]
+//           path, on zfs guid and holds, and on btrfs ahead: going to it
+//           is a fast forward]
 //   recv    received by a replication, not one of this pool's own
 //   orphan  btrfs: only a .snapshots/<rel> folder, no subvolume <rel> here
 //   from    where a received one came from: <pool>/<rel>, or
@@ -15,7 +16,6 @@
 //   prev    zfs: the dataset a rollback swapped it out for
 //   fetched zfs: the dataset whose snapshot it is, fetched from a remote
 //           server as <rel>_<snapshot>
-//   at      btrfs: the snapshot of its own it was made from
 // $sizes false leaves out the btrfs sizes, for callers that never show them.
 function listing($top, $z, $fs, $sizes = true) {
   return $fs == 'zfs' ? zfs_listing($z) : btrfs_listing($top, $sizes);
@@ -130,11 +130,16 @@ function btrfs_listing($top, $sizes) {
       $from = btrfs_from($top, $rel);
       if ($from !== '') $it['from'] = $from;
     }
-    // Made from one of its own snapshots (Restore, Rollback): going to a
-    // newer one is a fast forward.
+    // Made from one of its own snapshots (Restore, Rollback): the newer ones
+    // are ahead of it, except those taken of it since.
+    $id = $all[$rel]['uuid'] ?? '';
     $parent = $all[$rel]['parent_uuid'] ?? '-';
-    foreach ($parent == '-' ? [] : $it['snaps'] as $name => $sn)
-      if ($all[substr($sn['path'], strlen($top) + 1)]['uuid'] == $parent) $it['at'] = $name;
+    $past = false;
+    foreach ($parent == '-' ? [] : $it['snaps'] as $name => $sn) {
+      $its = $all[substr($sn['path'], strlen($top) + 1)];
+      if ($past && $its['parent_uuid'] != $id) $it['snaps'][$name]['ahead'] = true;
+      if ($its['uuid'] == $parent) $past = true;
+    }
   }
   unset($it);
   return $items;

@@ -54,15 +54,9 @@ case 'revert':
   reply(['msg' => "Reverted $live.".($rc == 0 ? '' : ' The rolled back version could not be deleted, so it is still there as '.basename($ds).': '.trim($err))]);
 }
 
-// is_newer: $snap is newer than the one the subvolume was made from (btrfs,
-// after a rollback), so going to it is a fast forward.
-function is_newer($it, $snap) {
-  $order = array_map('strval', array_keys($it['snaps']));
-  $to = array_search($snap, $order, true);
-  $at = array_search($it['at'] ?? null, $order, true);
-  // (false, when one is not in the list, would compare as 0.)
-  return $to !== false && $at !== false && $to > $at;
-}
+// is_newer: $snap is ahead of the subvolume (btrfs, after a rollback; see
+// listing), so going to it is a fast forward.
+function is_newer($it, $snap) { return !empty($it['snaps'][$snap]['ahead']); }
 
 // btrfs: a writable snapshot of $from is made under a staging name, the
 // subvolume moves aside, the new one takes its place, then the old one is

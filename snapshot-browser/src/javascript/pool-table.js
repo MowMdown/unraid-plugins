@@ -489,12 +489,10 @@
           : action('rollback', 'backward', 'Roll back to this snapshot', 'sb-danger');
       return slots(icons);
     }
-    // Newer than the snapshot the subvolume was made from (btrfs, after a
-    // rollback): going to it is a fast forward.
+    // Ahead of the subvolume (btrfs, after a rollback; see listing.php): going
+    // to it is a fast forward.
     isNewer(rel, snap) {
-      const it = this.items[rel];
-      const order = Object.keys(it.snaps);
-      return !!it.at && order.includes(it.at) && order.indexOf(snap) > order.indexOf(it.at);
+      return !!this.items[rel].snaps[snap].ahead;
     }
 
     // ---- Cells ----

@@ -9,7 +9,6 @@ $snaps = [];    // mount => its snapshots, oldest first (Restore and History app
 $away = [];     // mount => btrfs copies on other pools
 $ro = [];       // read-only paths, shown with a lock
 $rels = [];     // mount => name in the pool, for Take snapshot and Replicate
-$at = [];       // mount => the snapshot it was made from (newer = Fast forward)
 $prev = [];     // mount => what a zfs rollback set aside, for Revert
 $received = []; // where a received one would be => its ghost row, with Restore
 
@@ -22,7 +21,7 @@ foreach ($items as $rel => $it) {
     if (!empty($sn['ro'])) $ro[] = $sn['path'];
     if (!$mnt) continue;
     $snaps[$mnt][] = ['name' => $n, 'path' => $sn['path'], 'used' => $sn['used'], 'created' => $sn['created'],
-      'taken' => $sn['taken']];
+      'taken' => $sn['taken'], 'ahead' => !empty($sn['ahead'])];
   }
   if (!$mnt) {
     // Fetched: where it is of, unless that is live (then: on the pool tab).
@@ -36,7 +35,6 @@ foreach ($items as $rel => $it) {
   if (!empty($it['ro'])) $ro[] = $mnt;
   if (!empty($it['away'])) $away[$mnt] = copies_away($it);
   if (empty($it['recv']) && $rel !== '.snapshots') $rels[$mnt] = $rel;
-  if (isset($it['at'])) $at[$mnt] = $it['at'];
 }
 foreach ($items as $rel => $it) {
   $live = isset($it['prev']) ? $items[$it['prev']]['mnt'] ?? null : null;
@@ -54,7 +52,6 @@ reply([
   'ro' => $ro,
   'rels' => (object)$rels,
   'received' => (object)$received,
-  'at' => (object)$at,
   'prev' => (object)$prev,
   'destructive' => settings()['destructive'],
   'targets' => local_targets($pools, $pool),

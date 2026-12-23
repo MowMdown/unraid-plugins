@@ -24,7 +24,8 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   `rollback_<time>`, which schedules never prune. A btrfs subvolume made from
   one of its snapshots (Restore, Rollback) gets **Fast forward** on newer ones:
   the `rollback_<time>`, which undoes the rollback, or newer replications
-  received since the restore. A fast forward doesn't save what was there.
+  received since the restore. Snapshots taken of it since are rolled back to. A
+  fast forward doesn't save what was there.
 - Replicate to another pool of the same type, incrementally after the first run:
   - zfs: `pool/name@autosnap_<time>` → `target/name@autosnap_<time>` (read-only, not mounted)
   - btrfs: `pool/.snapshots/name/autosnap_<time>` → `target/.snapshots/name/autosnap_<time>`

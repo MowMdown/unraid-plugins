@@ -181,7 +181,7 @@ $(() => {
 
   // Our items for a row's menu: [text, icon, action(path)].
   function menuItems(path, isFile) {
-    const { marks, snapped, rels, targets, remotes, snaps, away, at, prev, destructive, received, pools } =
+    const { marks, snapped, rels, targets, remotes, snaps, away, prev, destructive, received, pools } =
       browser.info;
     const items = [];
     const add = (text, glyph, action) => items.push([text, glyph, action]);
@@ -203,9 +203,8 @@ $(() => {
     // than the snapshot it was made from (btrfs).
     if (isItem && writable && destructive) {
       const list = snaps[path] || [];
-      const madeFrom = list.findIndex((x) => x.name == at?.[path]);
-      const older = madeFrom >= 0 ? list.slice(0, madeFrom + 1) : list;
-      const newer = madeFrom >= 0 ? list.slice(madeFrom + 1) : [];
+      const older = list.filter((x) => !x.ahead);
+      const newer = list.filter((x) => x.ahead);
       const copies = away?.[path] || [];
       if (newer.length) add('Fast forward', 'fa-fast-forward red-text', (p) => goTo(p, newer, [], true));
       if ((list.length || copies.length) && rels[path] !== '')
