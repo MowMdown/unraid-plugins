@@ -1,0 +1,57 @@
+/* The pool tables on Unraid's Main page (javascript/main.js). They sit inside
+   its table of disks, whose rules for cells (.disk_status) are undone here. */
+.disk_status .sb-main > tr,
+.disk_status.unraid .sb-main > tr:not(.tr_last):hover > td {
+  background: none;
+}
+table.disk_status .sb-main > tr > td:last-child {
+  height: auto;
+  padding: 0;
+  overflow: visible;
+}
+.sb-main .sb-open,
+.sb-main .sb-tools a {
+  color: #486dba;
+  cursor: pointer;
+}
+.sb-main .sb-open {
+  margin-left: 8px;
+}
+.sb-main .sb-tools a {
+  margin-left: 12px;
+}
+.sb-main .sb-view {
+  overflow-x: auto;
+  margin-bottom: 10px;
+}
+.disk_status .sb-main .sb-table {
+  width: 100%;
+}
+.disk_status .sb-main .sb-table td {
+  text-align: left;
+}
+.disk_status .sb-main .sb-table tbody td {
+  box-sizing: border-box;
+  height: 29px;
+  padding-top: 0;
+  padding-bottom: 0;
+  vertical-align: middle;
+}
+
+/* Used and Free as in Unraid's own rows, to the right or in a bar. main.js makes
+   them as wide as Unraid's. */
+.disk_status .sb-main .sb-table td:nth-child(n + 9) {
+  text-align: right;
+}
+
+/* No boxes to tick. */
+.sb-main .sb-table .c-cb,
+.sb-main .sb-table .sb-cb {
+  display: none;
+}
+.sb-main .sb-table col.c-repl {
+  width: 150px;
+}
+.sb-main .sb-table col.c-act {
+  width: 112px;
+}

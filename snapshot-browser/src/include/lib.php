@@ -191,7 +191,7 @@ function settings() {
   $s = @json_decode(@file_get_contents(SETTINGS), true);
   $hide = array_filter(array_map('strval', (array)($s['hide'] ?? [])), 'strlen');
   return ['hide_docker' => (bool)($s['hide_docker'] ?? true), 'hide' => array_values($hide),
-    'destructive' => (bool)($s['destructive'] ?? false)];
+    'destructive' => (bool)($s['destructive'] ?? false), 'main' => (bool)($s['main'] ?? true)];
 }
 
 function save_settings($set) { return save_json(SETTINGS, $set); }

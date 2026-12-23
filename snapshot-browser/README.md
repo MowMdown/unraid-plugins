@@ -61,6 +61,19 @@ Docker directory from Settings → Docker, and any folder named with 64 hex
 digits) plus any name patterns you add, from both the tree and recursive
 schedules.
 
+### On the Main page
+
+Under each pool's disks, **Datasets and snapshots** (btrfs: **Subvolumes and
+snapshots**) opens that pool's tree, with Browse and Snapshot. The Snapshot
+Browser's Show folders, Relative and Destructive mode count here too: folders
+have Convert, and Destructive mode adds Delete, Rollback and Revert. The icon
+beside the line opens the Snapshot Browser for the rest. It starts collapsed,
+and nothing is read from a pool until you open it. Used and Free show as bars
+or text, as Unraid's own rows do (Display Settings). Free is what the dataset
+or subvolume can still grow by, within its quota if it has one; btrfs needs
+quotas on for sizes. **Show on Main** above the Snapshot Browser's table turns
+it off. Array disks and a boot pool don't have it.
+
 ### Diff tab
 
 Shows what changed in a subvolume/dataset between two of its snapshots, or
@@ -237,7 +250,7 @@ Where things are, in `src/`:
 
 | | |
 | --- | --- |
-| `*.page` | the tabs, as Unraid finds them: markup and help text only |
+| `*.page` | the tabs, as Unraid finds them: markup and help text only (`BrowseMarks` and `MainPools` add to Unraid's file browser and Main page) |
 | `javascript/`, `styles/` | one file for each page; `common.js` and `dialogs.js` are shared |
 | `include/actions.php`, `include/actions/` | what the pages post to, one file for each group of commands |
 | `include/lib.php` and the files it loads | pools, listings, replicated copies, holds, schedules, remote servers |

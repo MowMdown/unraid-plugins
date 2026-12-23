@@ -15,15 +15,9 @@
 
   // ---- What the tables share ----
 
-  // Remote servers are asked for their copies after the tables show (cmd
-  // remotebases), so one that is off never holds the page up.
-  const remote = {
-    answer: null, // the last one, {bases, unknown}, or null before the first
-    timer: null,
-    asked: 0,
-    fresh: false, // ask the servers now, not by their last answer
-  };
+  const remotes = SbPoolTable.remotes(() => tables);
   const page = {
+    ...remotes,
     multi,
 
     changed() {
@@ -61,35 +55,6 @@
       $find('col.c-name').css('width', `${nameWidth}px`);
       $find('col.c-snaps').css('width', `${snapsWidth}px`);
       $find('.sb-table').css('width', `${nameWidth + snapsWidth + 870}px`);
-    },
-
-    remoteBases: () => remote.answer?.bases || {},
-    // Once for all the pools that load together. The server gives their last
-    // answer; Refresh has them asked again (fresh, until that is answered).
-    askRemotes() {
-      clearTimeout(remote.timer);
-      remote.timer = setTimeout(() => {
-        if (!tables.some((t) => t.hasRemotes)) return;
-        const asked = ++remote.asked;
-        const show = (answer) => {
-          if (asked != remote.asked) return;
-          remote.fresh = false;
-          remote.answer = answer;
-          tables.forEach((t) => t.remotesChanged());
-        };
-        const refresh = remote.fresh ? 1 : '';
-        post({ cmd: 'remotebases', refresh }, show, { quiet: true, failed: () => {} });
-      }, 200);
-    },
-    // What a delete popup adds when a remote server's bases are not known, as
-    // the snapshot could be one.
-    remoteWarning(list) {
-      if (!list.some((t) => t.hasRemotes)) return '';
-      if (!remote.answer) return 'The remote servers have not answered yet: this could be a replication base for one.';
-      const silent = Object.keys(remote.answer.unknown);
-      if (!silent.length) return '';
-      return `Could not ask <b>${esc(silent.join(', '))}</b> which snapshots it has: this could be its
-        replication base.`;
     },
   };
 
@@ -215,10 +180,15 @@
   }
 
   $find('.sb-refresh').click(() => {
-    remote.fresh = true;
+    remotes.fresh();
     loadAll();
   });
-  $find('.sb-folders').change(loadAll);
+  $find('.sb-folders')
+    .prop('checked', localStorage.getItem('sbFolders') === '1')
+    .change((e) => {
+      localStorage.setItem('sbFolders', e.target.checked ? '1' : '0');
+      loadAll();
+    });
   $find('.sb-add').click(add);
   $find('.sb-snapshot').click(snapshot);
   $find('.sb-prune').click(prune);
@@ -234,6 +204,7 @@
       localStorage.setItem('sbNest', e.target.checked ? '1' : '0');
       loadAll();
     });
+  $find('.sb-onmain').change((e) => post({ cmd: 'onmain', on: e.target.checked ? 1 : '' }));
   $find('.sb-auto')
     .prop('checked', localStorage.getItem('sbAuto') === '1')
     .change(autoRefresh)
@@ -258,5 +229,9 @@
     if (focus && $focus.length) $('html,body').scrollTop($focus.offset().top - 80);
   }
   if (only) start([only]);
-  else post({ cmd: 'pools' }, (reply) => start(reply.pools || []));
+  else
+    post({ cmd: 'pools' }, (reply) => {
+      $find('.sb-onmain').prop('checked', reply.settings.main);
+      start(reply.pools || []);
+    });
 })();

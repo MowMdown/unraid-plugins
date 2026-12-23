@@ -4,6 +4,8 @@
 
 // listing returns rel => item, rel '' being the pool itself. An item has:
 //   used    bytes, or null when not known
+//   free    bytes it can still grow by, within its quota if it has one; null
+//           when not known (btrfs: quotas off)
 //   mnt     where it is mounted, or null
 //   ro      read-only
 //   snaps   its snapshots, oldest first: name => [used, created, taken, ro,
@@ -33,12 +35,15 @@ function try_listing($top, $z, $fs, $sizes = true) {
 
 function zfs_listing($z) {
   $items = [];
-  $props = 'name,used,mountpoint,readonly,mounted,snapshot-browser:from,snapshot-browser:prev,snapshot-browser:fetched';
+  $props = 'name,used,available,mountpoint,readonly,mounted,'
+    .'snapshot-browser:from,snapshot-browser:prev,snapshot-browser:fetched';
   foreach (lines(must(['zfs', 'list', '-H', '-p', '-o', $props, '-t', 'filesystem', '-r', $z])) as $l) {
-    [$ds, $used, $mnt, $ro, $mounted, $from, $prev, $fetched] = explode("\t", $l) + ['', '', '', '', '', '-', '-', '-'];
+    [$ds, $used, $free, $mnt, $ro, $mounted, $from, $prev, $fetched] =
+      explode("\t", $l) + ['', '', '', '', '', '', '-', '-', '-'];
     $rel = rel_of($z, $ds);
     $path = $mnt[0] == '/' ? $mnt : null;
-    $it = ['used' => (int)$used, 'snaps' => [], 'ro' => $ro == 'on', 'from' => $from, 'mp' => $path];
+    $it = ['used' => (int)$used, 'free' => (int)$free, 'snaps' => [], 'ro' => $ro == 'on',
+      'from' => $from, 'mp' => $path];
     // A received dataset is often not mounted (replicate uses recv -u): it
     // and its snapshots are listed, with nothing to browse.
     $it['mnt'] = $mounted == 'yes' ? $path : null;
@@ -93,7 +98,7 @@ function btrfs_listing($top, $sizes) {
   $total = @disk_total_space($top);
   $free = @disk_free_space($top);
   $items = ['' => ['used' => $total !== false && $free !== false ? (int)($total - $free) : null,
-    'snaps' => [], 'mnt' => $top, 'ro' => false]];
+    'free' => $free !== false ? (int)$free : null, 'snaps' => [], 'mnt' => $top, 'ro' => false]];
   $all = btrfs_subvols($top, ['-u', '-q']);
   $ro = btrfs_subvols($top, ['-r']);
   // Sizes come from qgroups, which exist only with quotas on: what a
@@ -101,7 +106,10 @@ function btrfs_listing($top, $sizes) {
   $sized = $sizes ? qgroups($top) : [];
   foreach ($all as $p => $sv) {
     if ($p == '.snapshots' || strpos($p, '.snapshots/') === 0) continue;
-    $items[$p] = ['used' => $sized[$sv['id']]['referenced'] ?? null, 'snaps' => [], 'mnt' => "$top/$p", 'ro' => isset($ro[$p])];
+    $size = $sized[$sv['id']] ?? null;
+    $items[$p] = ['used' => $size['referenced'] ?? null,
+      'free' => $size && $free !== false ? (int)min($free, $size['left']) : null,
+      'snaps' => [], 'mnt' => "$top/$p", 'ro' => isset($ro[$p])];
   }
   // When each was created (otime, printed in local time).
   $made = btrfs_subvols($top, ['-s']);
@@ -166,14 +174,18 @@ function delete_snap($fs, $z, $rel, $snap, $sn) {
   return $fs == 'zfs' ? ['zfs', 'destroy', zname($z, $rel)."@$snap"] : ['btrfs', 'subvolume', 'delete', $sn['path']];
 }
 
-// qgroups maps subvolume id => [referenced, exclusive] bytes, empty when
-// quotas are off. This only reads them: snapshot-browser never sets a limit.
+// qgroups maps subvolume id => [referenced, exclusive, left] bytes, empty when
+// quotas are off; left is up to its limit, INF without one. This only reads
+// them: snapshot-browser never sets a limit.
 function qgroups($top) {
-  [$rc, $out] = run(['btrfs', 'qgroup', 'show', '--raw', $top]);
+  [$rc, $out] = run(['btrfs', 'qgroup', 'show', '--raw', '-r', '-e', $top]);
   $sizes = [];
   foreach ($rc == 0 ? lines($out) : [] as $l)
-    if (preg_match('#^\s*0/(\d+)\s+(\d+)\s+(\d+)#', $l, $m))
-      $sizes[(int)$m[1]] = ['referenced' => (int)$m[2], 'exclusive' => (int)$m[3]];
+    if (preg_match('#^\s*0/(\d+)\s+(\d+)\s+(\d+)\s+(\d+|none)\s+(\d+|none)#', $l, $m)) {
+      $left = fn($limit, $used) => $limit == 'none' ? INF : max(0, $limit - $used);
+      $sizes[(int)$m[1]] = ['referenced' => (int)$m[2], 'exclusive' => (int)$m[3],
+        'left' => min($left($m[4], $m[2]), $left($m[5], $m[3]))];
+    }
   return $sizes;
 }
 // quota_state is 'off', 'on', or 'counting' while btrfs rescans after quotas
