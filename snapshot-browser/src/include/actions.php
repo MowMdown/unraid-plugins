@@ -44,8 +44,10 @@ if (!isset($pools[$pool])) {
 $top = "/mnt/$pool";
 
 $items = listing($top, $z, $fs, !in_array($cmd, ACTIONS['browse'], true));
-// Copies on other pools of what this one has.
-if ($fs == 'btrfs') foreach (away($items, $pools, $pool) as $r => $copies) $items[$r]['away'] = $copies;
+// Copies on other pools of what this one has. History (here) leaves them out.
+if ($fs == 'btrfs' && empty($_POST['here'])) {
+  foreach (away($items, $pools, $pool) as $r => $copies) $items[$r]['away'] = $copies;
+}
 
 // What most commands work on: rel (a subvolume or dataset), one of its
 // snapshots, and a new name.

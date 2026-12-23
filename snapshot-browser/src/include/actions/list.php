@@ -8,6 +8,7 @@ $count = count($items);
 $items = array_filter($items, fn($r) => !hidden((string)$r, $set), ARRAY_FILTER_USE_KEY);
 $hiddenCount = $count - count($items);
 shares($items, $pools, $pool, $fs, $top);
+policies($items, $pool);
 
 reply([
   'fs' => $fs,
@@ -22,6 +23,18 @@ reply([
   'targets' => local_targets($pools, $pool),
   'remotes' => (object)remote_targets($fs),
 ]);
+
+// policies gives each item a snapshot schedule covers its policy: the name, the
+// counts it keeps, and off when that schedule is off. Received copies, what a
+// rollback set aside and .snapshots are never covered.
+function policies(&$items, $pool) {
+  $jobs = schedules()['jobs'];
+  foreach ($items as $rel => &$it) {
+    if ($rel === '.snapshots' || !empty($it['recv']) || isset($it['prev'])) continue;
+    $job = schedule_of($jobs, $pool, (string)$rel);
+    if ($job) $it['policy'] = ['name' => $job['policy'], 'keep' => $job['keep'], 'off' => !$job['enabled']];
+  }
+}
 
 // plain_folders (Show folders): rel => the plain folders right inside it, to
 // convert.

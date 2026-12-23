@@ -51,13 +51,16 @@
 
     // The Name column fits the widest name of any pool, from 400px up, never
     // the rest of the page: on a narrow page the table scrolls sideways
-    // rather than wrap names.
+    // rather than wrap names. Snapshots fits the longest policy (see
+    // policyWidth), from the 85px its title needs.
     widths: {},
-    nameWidth(pool, width) {
-      this.widths[pool] = Math.ceil(width / 40) * 40;
-      const widest = Math.max(400, ...Object.values(this.widths));
-      $find('col.c-name').css('width', `${widest}px`);
-      $find('.sb-table').css('width', `${widest + 999}px`);
+    columnWidths(pool, name, snaps) {
+      this.widths[pool] = { name: Math.ceil(name / 40) * 40, snaps: Math.ceil(snaps) };
+      const widest = (column, least) => Math.max(least, ...Object.values(this.widths).map((w) => w[column]));
+      const [nameWidth, snapsWidth] = [widest('name', 400), widest('snaps', 85)];
+      $find('col.c-name').css('width', `${nameWidth}px`);
+      $find('col.c-snaps').css('width', `${snapsWidth}px`);
+      $find('.sb-table').css('width', `${nameWidth + snapsWidth + 870}px`);
     },
 
     remoteBases: () => remote.answer?.bases || {},
@@ -139,9 +142,8 @@
     });
   }
 
-  // Prune: the selected snapshots, plus every snapshot of a selected one,
-  // across pools. Held ones are kept, replication bases too unless the box is
-  // ticked.
+  // Prune: the selected snapshots, across pools. Held ones are kept,
+  // replication bases too unless the box is ticked.
   function prune() {
     const every = tables.flatMap((t) => t.pruneList().map((x) => ({ ...x, t, sn: t.items[x.rel].snaps[x.snap] })));
     if (!every.length) return;
@@ -221,7 +223,11 @@
   $find('.sb-snapshot').click(snapshot);
   $find('.sb-prune').click(prune);
   $find('.sb-destructive').change(switchDestructive);
-  $find('.sb-all').change((e) => tables.forEach((t) => t.selectAll(e.target.checked)));
+  $find('.sb-all').change((e) => {
+    // Read once: each table drawn sets the box again.
+    const on = e.target.checked;
+    tables.forEach((t) => t.selectAll(on));
+  });
   $find('.sb-nest')
     .prop('checked', localStorage.getItem('sbNest') !== '0')
     .change((e) => {

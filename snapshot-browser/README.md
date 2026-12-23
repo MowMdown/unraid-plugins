@@ -33,8 +33,13 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   - **Replicate** on a subvolume/dataset takes a new autosnap and sends it.
     Snapshots you took yourself stay out of replication; the same icon on a
     snapshot's row sends that one, and schedules never prune it on the target
+- Under the number of snapshots, the Snapshots column shows what the schedule's
+  policy keeps: `24H 7D 4W 3M` is 24 hourly, 7 daily, 4 weekly and 3 monthly
+  (F is frequent, Y yearly); dimmed when that schedule is off
 - Snapshots (take, or Snapshot for the selection) can include nested
   subvolumes / child datasets; received copies are never snapshotted
+- Ticking a subvolume/dataset ticks its snapshots too, not those of others
+  inside it. **Prune** deletes the ticked snapshots only: untick one to keep it
 - Snapshots are grouped by day; each day expands on its own. Scheduled ones
   show their interval (Hourly, Daily, ...)
 - The Replication column shows where a snapshot went (`→ backup/appdata`) or
@@ -59,7 +64,7 @@ schedules.
 ### Diff tab
 
 Shows what changed in a subvolume/dataset between two of its snapshots, or
-since one (**Live**): only the added, changed, deleted and renamed paths, as a
+since one (**Live**): only the added, modified, deleted and renamed paths, as a
 tree. Pick two dates: it compares the first snapshot of the From day with the
 last one of the To day.
 Files can be downloaded, and entries restored, from either side. It uses
@@ -81,9 +86,11 @@ due once it is awake.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily or weekly, optionally
-recursive. A second cron check (`scripts/autorepl`, its own lock, so a long
-send never holds up snapshots) runs each one once its period has begun and
-sends the source's new autosnaps, under the same names. The target's **Prune
+recursive. The same cron check runs it (`scripts/autorepl`) after the snapshots
+are taken, in the background and with its own lock, so a long send never holds
+up snapshots. Each one runs once its period has begun and sends the source's
+new autosnaps, under the same names; one that is pruned while it waits to be
+sent is skipped. The target's **Prune
 policy** keeps the copies the source still has (Mirror source) or its own
 counts per period; a snapshot schedule on the target never prunes received
 copies. The shared replication base is never deleted on either end, nor is a
@@ -188,7 +195,13 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - **History** (Action menu on a file): its earlier versions as gray rows
   under the file, to download or restore; pick it again to hide them. Each
   version (by size and modified time) shows once, from the newest snapshot that
-  has it; those the same as the file now are left out
+  has it; those the same as the file now are left out. Only snapshots on the
+  file's own pool count; **Restore** also lists copies on other btrfs pools
+- Both follow a file or folder back through renames and moves, and show the
+  name it had then. History lists each rename under the version it led to
+  (`renamed: old -> new`, or `moved from: folder`; hover for the whole path).
+  Not across subvolumes or datasets, nor when a program saved it as a new file
+  after the rename; looking stops after 10 seconds
 - Deleted files and folders still in a snapshot show as gray rows where they
   were, and can be restored in place (newest 50 snapshots checked); a deleted
   folder opens its copy in the snapshot

@@ -9,6 +9,7 @@ const STOPPING = '/var/run/snapshot-browser.stopping';
 
 require_once __DIR__.'/listing.php';    // what is on a pool
 require_once __DIR__.'/copies.php';     // snapshots that pools share
+require_once __DIR__.'/renames.php';    // older names of a file
 require_once __DIR__.'/place.php';      // putting a subvolume or dataset in place
 require_once __DIR__.'/holds.php';      // zfs holds
 require_once __DIR__.'/schedules.php';  // snapshot and replication schedules

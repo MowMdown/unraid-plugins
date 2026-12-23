@@ -43,7 +43,8 @@ stream() {
 }
 # send_one <snapshot>: sends it as the changes since $prev, if there is one.
 # The server answers with the size and sha256 it got; only when they match
-# what left here is the copy kept (commit).
+# what left here is the copy kept (commit). False when <snapshot> was deleted
+# here just before it was sent.
 send_one() {
     local send st sum size
     if [ "$fs" = zfs ]; then send=(zfs send "${raw[@]}" ${prev:+-i "@$prev"} "$src@$1")
@@ -52,6 +53,7 @@ send_one() {
     in_background stream "$1"
     grep -v '^At subvol' "$tmp/send.err"
     read -ra st <"$tmp/st"
+    if [ "${st[0]:-1}" != 0 ] && skip_deleted "$1"; then return 1; fi
     # The server's reason first: a refused receive also stops the send.
     [ "${st[2]:-1}" = 0 ] || fail "$server could not receive $1: $(why "$tmp/err")"
     [ "${st[0]:-1}" = 0 ] || fail "${send[0]} send of $1 failed"
@@ -120,18 +122,21 @@ done
 [ ${#after[@]} -gt 0 ] || take_autosnap "$sfx"
 
 prev=$base  # its name on the server, $there, may differ (renamed since)
+sent=0
 for n in "${after[@]}"; do
+    skip_deleted "$n" && continue
     if [ -n "$prev" ]; then
         say "Sending $n (changes since $prev)"
     else
         need_space "$free" "$server:$rpool" "$n" "${raw[@]}"
         say "Full send of $n"
     fi
-    send_one "$n"
+    send_one "$n" || continue
+    sent=$((sent + 1))
     if [ -n "$aside" ]; then say "  the old copy is kept on $server as $(field aside <<<"$answer")"; aside=""; fi
     hold_sent "$n"
     [ "${made##*[@/]}" = "$n" ] && made=""
     prev=$n there=$n
 done
 rm -rf "$tmp"
-say "Done: $name to $server (${#after[@]} sent)"
+say "Done: $name to $server ($sent sent)"

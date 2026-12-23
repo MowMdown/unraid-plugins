@@ -26,6 +26,9 @@ window.sb = (() => {
   const trimSlash = (path) => (path || '').replace(/\/+$/, '');
   const parentOf = (path) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
   const kindOf = (fs) => (fs == 'zfs' ? 'dataset' : 'subvolume');
+  // The tooltip of a ghost row: received, or a deleted btrfs subvolume.
+  const notHere = (fs) =>
+    `This ${kindOf(fs)} doesn't exist here, but this pool has snapshots of it. Restore makes a writable copy here.`;
 
   function size(bytes) {
     if (bytes === null || bytes === undefined) return '';
@@ -133,9 +136,10 @@ window.sb = (() => {
     );
   }
 
-  // download saves the version of a file that a snapshot has; path is its live one.
-  function download(pool, path, snap) {
-    const fields = { cmd: 'download', pool, path, snap, csrf_token };
+  // download saves the version of a file that a snapshot has; path is its live
+  // one, was the one it had in the snapshot if that is another.
+  function download(pool, path, snap, was = '') {
+    const fields = { cmd: 'download', pool, path, snap, was, csrf_token };
     const $form = $('<form method="POST" style="display:none">').attr('action', URL);
     Object.entries(fields).forEach(([name, value]) => $('<input type="hidden">').attr({ name, value }).appendTo($form));
     $form.appendTo('body').submit().remove();
@@ -154,6 +158,7 @@ window.sb = (() => {
       trimSlash,
       parentOf,
       kindOf,
+      notHere,
       size,
       two,
       day,

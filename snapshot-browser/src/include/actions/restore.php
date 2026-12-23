@@ -6,7 +6,7 @@ case 'restorevol':
   // Make a writable copy of a received (or deleted) subvolume/dataset from one
   // of its snapshots. The received snapshots are left alone, so replication
   // into them keeps working.
-  if (empty($items[$rel]['recv'])) fail('Not a received '.($fs == 'zfs' ? 'dataset' : 'subvolume'));
+  if (empty($items[$rel]['recv'])) fail($fs == 'zfs' ? 'Not a received dataset' : 'Not a received or deleted subvolume');
   if (!$isSnap && !$aw) fail('Unknown snapshot');
   if ($fs == 'zfs') {
     $new = trim($new, '/');

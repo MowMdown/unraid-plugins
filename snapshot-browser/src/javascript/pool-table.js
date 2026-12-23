@@ -2,7 +2,7 @@
 // tree, each with its snapshots grouped by day. What the icons on the rows do
 // is in pool-actions.js; the toolbar around the tables in pools.js.
 (() => {
-  const { esc, icon, count, poolName, placeName, baseName, kindOf, size, day, dayName, when, browseLink } = sb;
+  const { esc, icon, count, poolName, placeName, baseName, kindOf, notHere, size, day, dayName, when, browseLink } = sb;
 
   // Holds of the replication, on the last autosnap sent to a remote server:
   // snapshot-browser:<server>/<pool> (hold_tag in holds.php).
@@ -16,9 +16,24 @@
     const m = /^autosnap_.+_([a-z]+)$/.exec(snap);
     return m ? PERIODS[OLD_PERIODS[m[1]] || m[1]] || '' : '';
   }
+  // The counts a policy keeps, as "24H 7D 4W 3M", and in words for the tooltip.
+  const kept = (policy) => Object.entries(policy.keep).filter(([, n]) => n > 0);
+  const policyText = (policy) =>
+    kept(policy)
+      .map(([period, n]) => `${n}${OLD_PERIODS[period].toUpperCase()}`)
+      .join(' ') || 'none';
+  function policyTitle({ name, off, ...policy }) {
+    const counts = kept(policy).map(([period, n]) => `${n} ${period}`);
+    return `Policy ${name}: keeps ${counts.join(', ') || 'none'}${off ? '. The schedule is off: nothing is taken or deleted' : ''}`;
+  }
+
   // sentTo: the remote servers' pools a snapshot is held for.
   const sentTo = (sn) => (sn.holds || []).filter((h) => SENT.test(h)).map((h) => h.replace(SENT, ''));
   const otherHolds = (sn) => (sn.holds || []).filter((h) => !SENT.test(h));
+
+  // A ghost row is received, or a btrfs subvolume deleted here: then some of its
+  // snapshots were taken here.
+  const received = (it) => Object.values(it.snaps).every((sn) => sn.recv);
 
   const direction = (text, title = '') =>
     `<span class="sb-dir"${title && ` title="${esc(title)}"`}>${esc(text)}</span>`;
@@ -38,6 +53,7 @@
     `<td class="sb-cb"><input type="checkbox" class="${cls}" ${attrs}${checked ? ' checked' : ''}` +
     `${title && ` title="${title}"`}></td>`;
 
+  const SNAPSHOTS = 7; // that column's place in a row
   const INDENT = 22;
   // row builds one table row; what is left out stays an empty cell.
   function row(attrs, cells) {
@@ -158,6 +174,16 @@
     select(rel, snaps, on) {
       snaps.forEach((s) => this.pickedSnaps[on ? 'add' : 'delete'](PoolTable.key(rel, s)));
     }
+    // All of one's snapshots, those under a collapsed row too.
+    selectSnaps(rel, on) {
+      this.select(rel, Object.keys(this.items[rel].snaps), on);
+    }
+    // A subvolume/dataset, with its snapshots. Those are selected one by one, so
+    // one can be left out, and one taken later isn't selected.
+    selectVol(rel, on) {
+      this.pickedVols[on ? 'add' : 'delete'](rel);
+      this.selectSnaps(rel, on);
+    }
     allSelected(rel) {
       const snaps = Object.keys(this.items[rel].snaps);
       return snaps.length > 0 && snaps.every((s) => this.selected(rel, s));
@@ -173,8 +199,8 @@
       this.pickedVols.clear();
       if (!this.data) return;
       Object.keys(on ? this.items : {}).forEach((rel) => {
-        if (this.selectable(rel)) this.pickedVols.add(rel);
-        this.select(rel, Object.keys(this.items[rel].snaps), true);
+        if (this.selectable(rel)) this.selectVol(rel, true);
+        else this.selectSnaps(rel, true);
       });
       this.render();
     }
@@ -187,14 +213,9 @@
         if (!this.items[rel] || !this.selectable(rel)) this.pickedVols.delete(rel);
       });
     }
-    // What Prune deletes: the selected snapshots, plus every snapshot of a
-    // selected subvolume/dataset.
+    // What Prune deletes: the snapshots whose own box is ticked, no others.
     pruneList() {
-      const keys = new Set(this.pickedSnaps);
-      this.pickedVols.forEach((rel) =>
-        Object.keys(this.items[rel].snaps).forEach((s) => keys.add(PoolTable.key(rel, s))),
-      );
-      return [...keys].map(PoolTable.unkey);
+      return [...this.pickedSnaps].map(PoolTable.unkey);
     }
     counts() {
       const rels = Object.keys(this.items);
@@ -249,7 +270,7 @@
       this.rows = [];
       this.drawItem('', 0, null);
       this.$body.html(this.rows.join(''));
-      this.measureNames();
+      this.measureColumns();
       this.page.changed();
     }
 
@@ -289,12 +310,12 @@
       const from = it.recv ? this.receivedFrom(rel) : '';
       const attrs = `data-rel="${esc(rel)}"`;
       const collapses = !root || this.page.multi;
-      let check = checkbox('sb-vol', attrs, this.pickedVols.has(rel));
+      let check = checkbox('sb-vol', attrs, this.pickedVols.has(rel), 'Select it and all its snapshots');
       if (it.store) check = undefined;
       else if (!this.selectable(rel)) check = checkbox('sb-grp', attrs, this.allSelected(rel), 'Select all its snapshots');
       // The pool row counts every snapshot on the pool, not only its own.
       const counted = root ? Object.keys(this.items) : it.store ? stored : [rel];
-      return row(`${attrs}${it.recv ? this.ghostAttrs(from) : ''}`, {
+      return row(`${attrs}${it.recv ? ` class="sb-ghost" title="${notHere(this.data.fs)}"` : ''}`, {
         check,
         toggles: collapses,
         depth,
@@ -305,20 +326,23 @@
         fs: root ? this.data.fs : '',
         type: this.typeName(it, root),
         used: this.used(it.used),
-        snaps: counted.reduce((n, r) => n + Object.keys(this.items[r].snaps).length, 0),
+        snaps: this.snapCount(
+          counted.reduce((n, r) => n + Object.keys(this.items[r].snaps).length, 0),
+          it.policy,
+        ),
         actions: this.itemActions(rel),
       });
     }
-    // An orphan (btrfs snapshots received from another pool, no subvolume
-    // here) or a received dataset shows as a ghost row, where it would be.
-    ghostAttrs(from) {
-      const source = from && ` from ${esc(placeName(from))}`;
-      return ` class="sb-ghost" title="Received${source}: not a writable ${this.kind} here. Restore makes one."`;
+    // How many snapshots there are, over what the policy keeps.
+    snapCount(n, policy) {
+      if (!policy) return n;
+      const cls = `sb-policy${policy.off ? ' sb-off' : ''}`;
+      return `<span class="sb-count">${n}</span><span class="${cls}" title="${esc(policyTitle(policy))}">${policyText(policy)}</span>`;
     }
     typeName(it, root) {
       if (root) return this.pool.includes('/') ? 'Drive' : 'Pool';
       if (it.fetched) return '<span title="Fetched from a remote server">Fetched</span>';
-      if (it.recv) return 'Received';
+      if (it.recv) return received(it) ? 'Received' : 'Deleted';
       if (it.prev !== undefined) return `<span title="${esc(it.prev)} before a rollback">Rollback</span>`;
       return this.zfs ? 'Dataset' : 'Subvolume';
     }
@@ -376,7 +400,6 @@
       const it = this.items[rel];
       const key = `snaps:${rel}`;
       const snaps = Object.keys(it.snaps).length;
-      const why = `No ${this.kind} named ${rel} on this pool: snapshots replicated here from another pool`;
       this.rows.push(
         row(`data-key="${esc(key)}"`, {
           check: checkbox('sb-grp', `data-rel="${esc(rel)}"`, this.allSelected(rel), 'Select all in this folder'),
@@ -384,8 +407,8 @@
           depth,
           name:
             `${this.caret(key, snaps)}${icon('folder-o')} <b>${esc(rel === '' ? this.pool : rel)}</b>` +
-            (it.orphan ? ` ${icon('sign-in', `title="${esc(why)}" style="opacity:.7"`)}` : ''),
-          type: it.orphan ? 'Received' : 'Folder',
+            (it.orphan ? ` ${icon('info-circle', `title="${notHere('btrfs')}" style="opacity:.7"`)}` : ''),
+          type: it.orphan ? this.typeName(it) : 'Folder',
           snaps,
           actions: slots({ browse: browseLink(`${this.data.store}/${rel === '' ? '.root' : rel}`) }),
         }),
@@ -532,8 +555,9 @@
       return direction(`${LEFT} ${from.split(':')[0]}`, `Received from ${placeName(from)}`);
     }
     // Where a received item came from: that place, or the pools sharing its
-    // snapshots.
+    // snapshots. For a deleted one those only have copies of it.
     receivedFrom(rel) {
+      if (!received(this.items[rel])) return '';
       const peers = Object.values(this.items[rel].snaps).flatMap((sn) => sn.peers || []);
       return this.sentFrom(rel) || [...new Set(peers)].map((pool) => `${poolName(pool)}/${rel}`).join(', ');
     }
@@ -553,7 +577,7 @@
 
     // Keeps the Name column at least as wide as the widest snapshot row would
     // be, collapsed or not, so the columns don't jump when you expand.
-    measureNames() {
+    measureColumns() {
       const cell = this.$body.find('td')[1];
       if (!cell) return;
       // Built from parts: the font shorthand can come back empty or with a
@@ -572,7 +596,21 @@
         const wide = (snap) => 8 + snapDepth * INDENT + 60 + measure.measureText(snap).width;
         return [own, ...Object.keys(it.snaps).map(wide)];
       });
-      this.page.nameWidth(this.pool, Math.ceil(Math.max(...widths)));
+      this.page.columnWidths(this.pool, Math.max(...widths), this.policyWidth());
+    }
+    // The width a Snapshots cell needs for the longest policy, with at most
+    // three digits a count (a longer one ends in an ellipsis). Measured in such
+    // a cell, so the page's own font, spacing and padding all count.
+    policyWidth() {
+      const policies = Object.values(this.items).flatMap((it) => it.policy || []);
+      if (!policies.length) return 0;
+      const texts = policies.map((policy) => policyText(policy).replace(/\d{4,}/g, '999'));
+      const probes = [...new Set(texts)].map((text) => `<span class="sb-policy sb-probe">${text}</span>`);
+      const $cell = this.$body.find('tr:first td').eq(SNAPSHOTS);
+      const $probes = $(probes.join('')).appendTo($cell);
+      const widest = Math.max(...$probes.get().map((probe) => probe.getBoundingClientRect().width));
+      $probes.remove();
+      return widest + $cell.outerWidth() - $cell.width();
     }
     depthOf(rel) {
       let depth = 0;
@@ -590,8 +628,8 @@
           this.render();
         });
       onCheck('sb-sel', ({ rel }, on, { snap }) => this.select(rel, [snap], on));
-      onCheck('sb-grp', ({ rel }, on) => this.select(rel, Object.keys(this.items[rel].snaps), on));
-      onCheck('sb-vol', ({ rel }, on) => toggle(this.pickedVols, rel, on));
+      onCheck('sb-grp', ({ rel }, on) => this.selectSnaps(rel, on));
+      onCheck('sb-vol', ({ rel }, on) => this.selectVol(rel, on));
       onCheck('sb-day', ({ rel, day: d }, on) => {
         const { snaps } = this.items[rel];
         const ofDay = Object.keys(snaps).filter((s) => day(snaps[s].taken) == d);

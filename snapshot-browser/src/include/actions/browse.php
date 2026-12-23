@@ -17,10 +17,10 @@ if ($cmd == 'versions') {
   $same = fn($v) => $now && $v['type'] != 'd'
     && $v['type'] == $now['type'] && $v['size'] === $now['size'] && $v['mtime'] == $now['mtime'];
   $versions = [];
-  foreach (snapkeys($items, $own) as $s) {
-    $path = snappath($items, $own, $s, $inner);
-    $version = $path === null ? null : info($path);
-    if (!$version) continue;
+  [$found, $late] = trail($items, $own, $inner, $fs, $pool);
+  foreach ($found as [$s, $name, $next]) {
+    $path = snappath($items, $own, $s, $name);
+    $version = info($path);
     $away = $items[$own]['away'][$s] ?? null;
     $versions[] = $version + [
       'snap' => $s,
@@ -29,11 +29,21 @@ if ($cmd == 'versions') {
       'path' => $path,
       'created' => $away['created'] ?? $items[$own]['snaps'][$s]['taken'],
       'same' => $same($version),
+      // Where it was then, when it had another name.
+      'was' => $name === $inner ? '' : $items[$own]['mnt'].$name,
+      // Where it went after this snapshot, when it was renamed then.
+      'next' => $next === null ? '' : $items[$own]['mnt'].$next,
     ];
   }
-  reply(['path' => $live, 'current' => $now, 'versions' => $versions]);
+  reply(['path' => $live, 'current' => $now, 'versions' => $versions, 'late' => $late]);
 }
 
+// A version from before it was renamed is at its old path in the snapshot.
+if (($was = $_POST['was'] ?? '') !== '') {
+  $mnt = $items[$own]['mnt'];
+  if (strpos($was, "$mnt/") !== 0 || preg_match('#/\.{0,2}(/|$)|\0#D', $was)) fail('Bad path');
+  $inner = substr($was, strlen($mnt));
+}
 $src = in_array($snap, snapkeys($items, $own), true) ? snappath($items, $own, $snap, $inner) : null;
 if ($src === null) fail('Unknown snapshot');
 $version = info($src) ?? fail('Not in that snapshot');
@@ -43,7 +53,7 @@ if ($cmd == 'download') {
   if ($version['type'] != 'f' || is_link($src)) fail('Only files can be downloaded');
   header('Content-Type: application/octet-stream');
   header('Content-Length: '.filesize($src));
-  header('Content-Disposition: attachment; filename="'.str_replace(['"', "\r", "\n"], '', basename($live)).'"');
+  header('Content-Disposition: attachment; filename="'.str_replace(['"', "\r", "\n"], '', basename($src)).'"');
   readfile($src);
   exit;
 }
@@ -61,7 +71,7 @@ if (!$copy && !$folder && is_dir($live) && !is_link($live)) fail('A folder is in
 
 // Checks passed: the work runs as an Unraid task.
 $first = !empty($_POST['first']);
-if (!TASK) task(['cmd' => 'restore', 'pool' => $pool, 'path' => $live, 'snap' => $snap, 'mode' => $_POST['mode'], 'first' => $first ? 1 : '']);
+if (!TASK) task(['cmd' => 'restore', 'pool' => $pool, 'path' => $live, 'snap' => $snap, 'was' => $was, 'mode' => $_POST['mode'], 'first' => $first ? 1 : '']);
 
 // first: a snapshot of how it is now, before anything is replaced. When that
 // fails, nothing is.
@@ -72,7 +82,7 @@ if ($first && !$copy) {
   out("Took snapshot $name of ".($own === '' ? $pool : $own)."\n");
 }
 out(($copy ? 'Copying' : 'Restoring')." $src\n");
-folders_above($live, $items[$own]['mnt'], fn($inner) => snappath($items, $own, $snap, $inner));
+folders_above($live, $items[$own]['mnt'], fn($up) => snappath($items, $own, $snap, dirname($inner, $up)));
 
 if (!$copy && $folder && (file_exists($live) || is_link($live))) {
   // A folder that is still there is made to match the snapshot exactly.
@@ -104,13 +114,14 @@ function deleted_in($live, $items) {
 }
 
 // folders_above makes the missing folders above $path, up to $mnt, as they
-// were in the snapshot ($in_snapshot gives where a path is in it).
+// were in the snapshot ($in_snapshot gives the folder so many levels above the
+// item in it).
 function folders_above($path, $mnt, $in_snapshot) {
   $missing = [];
   for ($d = dirname($path); !file_exists($d) && strpos($d, "$mnt/") === 0; $d = dirname($d)) array_unshift($missing, $d);
-  foreach ($missing as $d) {
+  foreach ($missing as $i => $d) {
     if (!@mkdir($d)) fail("Cannot create $d");
-    like($d, $in_snapshot(substr($d, strlen($mnt))));
+    like($d, $in_snapshot(count($missing) - $i));
     out("Created folder $d\n");
   }
 }
