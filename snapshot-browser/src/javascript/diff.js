@@ -1,7 +1,7 @@
 // The Diff tab: what changed between two snapshots of a subvolume or dataset,
 // or since one, as a tree of files with Restore.
 $(() => {
-  const { esc, icon, option, count, poolName, baseName, parentOf, size, day, dayName, when } = sb;
+  const { esc, icon, option, count, poolName, baseName, parentOf, size, day, dayName, stamp, when } = sb;
   const { browseLink, error, ask, download, post } = sb;
   const CHANGES = { A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed' };
 
@@ -21,28 +21,44 @@ $(() => {
 
   // ---- Pickers ----
 
-  // The days that have snapshots, newest first. From starts at the first
-  // snapshot of its day, To ends at the last one of its day.
+  // Each side is a day and one of its snapshots; To can be Live, which has none.
+  // The days that have snapshots, newest first.
+  const dayOf = (snap) => day(current().snaps[snap].taken);
+  // The snapshots come oldest first.
+  const snapNames = () => Object.keys(current()?.snaps || {});
+
+  // Picks the snapshots from and to ('' for Live), or the usual ones: the first
+  // of the day before the last, and the last one there is.
   function fillDays(from, to) {
-    const item = current();
-    // The snapshots come oldest first.
-    const snaps = item?.snaps || {};
-    const dayOf = (snap) => day(snaps[snap].taken);
-    const names = Object.keys(snaps);
+    const names = snapNames();
     const days = [...new Set(names.map(dayOf))].reverse();
     const options = days.map((d) => option(d, dayName(d))).join('');
-    const live = item?.mnt ? option('', 'Live') : '';
-    let last = names.length < 2 || to === '' ? '' : days[0];
-    if (snaps[to]) last = dayOf(to);
+    const live = !!current()?.mnt;
+    // One snapshot can only be compared with Live.
+    const toLive = live && (to === '' || names.length < 2);
     $('#sbd-from')
       .html(options)
-      .val(snaps[from] ? dayOf(from) : days[1] || days[0]);
+      .val(names.includes(from) ? dayOf(from) : days[1] || days[0]);
     $('#sbd-to')
-      .html(live + options)
-      .val(last);
-    // One snapshot can only be compared with Live.
-    $('#sbd-go').prop('disabled', names.length < 2 && !(names.length && item.mnt));
+      .html((live ? option('', 'Live') : '') + options)
+      .val(toLive ? '' : names.includes(to) ? dayOf(to) : days[0]);
+    fillSnaps('from', from);
+    fillSnaps('to', to);
+    $('#sbd-go').prop('disabled', names.length < 2 && !(names.length && live));
   }
+  // The snapshots of the day picked on a side, newest first. Unless snap is one
+  // of them, From starts at the first and To at the last, so all of the day.
+  function fillSnaps(side, snap) {
+    const d = $(`#sbd-${side}`).val();
+    const names = d ? snapNames().filter((name) => dayOf(name) == d) : [];
+    const time = (name) => stamp(current().snaps[name].taken).slice(-5);
+    const options = names.map((name) => option(name, `${time(name)}  ${name}`)).reverse();
+    $(`#sbd-${side}-snap`)
+      .html(options.join(''))
+      .val(names.includes(snap) ? snap : side == 'from' ? names[0] : names[names.length - 1])
+      .toggle(names.length > 0);
+  }
+  const pickedSnap = (side) => ($(`#sbd-${side}`).val() === '' ? '' : $(`#sbd-${side}-snap`).val());
 
   // Lists every pool's snapshots, then picks and compares what query says, or
   // keeps what is picked.
@@ -79,31 +95,26 @@ $(() => {
       fillDays(query.from, query.to);
       compare(query.from, query.to);
     } else {
-      const days = ['#sbd-from', '#sbd-to'].map((id) => [id, $(id).val()]);
-      fillDays();
-      // The days picked stay, where they are still there.
-      if ($source.val() == picked)
-        days.filter(([id, d]) => $(id).children().is((i, el) => el.value == d)).forEach(([id, d]) => $(id).val(d));
+      // What is picked stays, where it is still there.
+      const [from, to] = [pickedSnap('from'), pickedSnap('to')];
+      if (picked && $source.val() == picked) fillDays(from, to);
+      else fillDays();
     }
   }
 
-  // Compares the days picked, as two snapshots.
+  // Compares the snapshots picked, the older one first.
   function comparePicked() {
-    const { snaps } = current();
-    const names = Object.keys(snaps);
-    const snapsOn = (d) => names.filter((snap) => day(snaps[snap].taken) == d);
-    let [first, last] = [$('#sbd-from').val(), $('#sbd-to').val()];
-    if (last !== '' && first > last) {
-      [first, last] = [last, first];
-      $('#sbd-from').val(first);
-      $('#sbd-to').val(last);
+    let [from, to] = [pickedSnap('from'), pickedSnap('to')];
+    if (from === to) {
+      error('Pick two different snapshots');
+      return;
     }
-    let from = snapsOn(first)[0];
-    const to = last === '' ? '' : snapsOn(last).pop();
-    // One snapshot that day: with the one before it.
-    if (from === to) from = names[names.indexOf(to) - 1];
-    if (from === undefined) error('That is the oldest snapshot: there is none before it to compare with');
-    else compare(from, to);
+    const names = snapNames();
+    if (to !== '' && names.indexOf(from) > names.indexOf(to)) {
+      [from, to] = [to, from];
+      fillDays(from, to);
+    }
+    compare(from, to);
   }
   function compare(from, to) {
     const [pool, rel] = splitKey($('#sbd-src').val());
@@ -257,6 +268,8 @@ $(() => {
   // ---- Events ----
 
   $('#sbd-src').change(() => fillDays());
+  $('#sbd-from').change(() => fillSnaps('from'));
+  $('#sbd-to').change(() => fillSnaps('to'));
   $('#sbd-go').click(comparePicked);
   $('#sbd-filter .st').change(render);
   $('#sbd-find').on('input', render);

@@ -96,8 +96,10 @@ disks and pools of its kind.
 
 Shows what changed in a subvolume/dataset between two of its snapshots, or
 since one (**Live**): only the added, modified, deleted and renamed paths, as a
-tree. Pick two dates: it compares the first snapshot of the From day with the
-last one of the To day.
+tree. Pick a date and one of its snapshots on each side. A date starts at its
+first snapshot under From and its last one under To, so all of that day is in.
+Only those two are compared: what changed and changed back between them, or came
+and went, doesn't show.
 Files can be downloaded, and entries restored, from either side. It uses
 `zfs diff` and `btrfs send --no-data`; Live on btrfs compares every file's
 size, date and owner (an `rsync` dry run), which takes longer.

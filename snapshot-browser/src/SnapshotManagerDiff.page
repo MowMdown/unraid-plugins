@@ -6,8 +6,8 @@ Markdown="false"
 <div id="sbd">
 <div class="bar">
 <label>Source<select id="sbd-src"></select></label>
-<label>From<select id="sbd-from"></select></label>
-<label>To<select id="sbd-to"></select></label>
+<label>From<select id="sbd-from" title="Date"></select><select id="sbd-from-snap" title="Snapshot"></select></label>
+<label>To<select id="sbd-to" title="Date"></select><select id="sbd-to-snap" title="Snapshot"></select></label>
 <input type="button" id="sbd-go" value="Compare" disabled>
 </div>
 <div class="bar" id="sbd-filter" style="display:none">
@@ -19,6 +19,6 @@ Markdown="false"
 <span id="sbd-sum"></span>
 </div>
 <table class="unraid"><thead><tr><td>Name</td><td>Change</td><td>Size</td><td>Modified</td><td>Actions</td></tr></thead>
-<tbody id="sbd-body"><tr><td colspan="5">Pick two dates to compare.</td></tr></tbody></table>
+<tbody id="sbd-body"><tr><td colspan="5">Pick two snapshots to compare.</td></tr></tbody></table>
 </div>
 <?require_once '/usr/local/emhttp/plugins/snapshot-browser/include/assets.php'; sb_assets('diff')?>
