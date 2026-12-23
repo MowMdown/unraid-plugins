@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.22b">
-<!ENTITY md5       "a979790d26a2d0bd6d84789f414a9f0d">
+<!ENTITY version   "2026.12.23">
+<!ENTITY md5       "4759f21568128cefbfbaf0bc0e6da808">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,22 @@
 
 <CHANGES>
 ###&version;
+- Added: under the number of snapshots, the Snapshots column shows what the policy of the snapshot schedule keeps: 24H 7D 4W 3M is 24 hourly, 7 daily, 4 weekly and 3 monthly (F frequent, Y yearly). Dimmed when the schedule is off; the tooltip names the policy
+- Changed: the icons in the Actions column are closer together, and the column is narrower
+- Fixed: every row of the table is as high, and the checkboxes and icons are centered in it
+- Added: a file's History and Restore also list its versions from before it was renamed or moved, with the name it had then. History shows each rename under the version it led to, as "renamed: old -&gt; new" or "moved from: folder". Works for a folder in Restore too
+- Changed: History only looks at snapshots on the pool the file is on. Restore still offers copies on other btrfs pools
+- Changed: older versions and deleted files show just the snapshot name in the brackets
+- Changed: the Diff page says Modified instead of Changed
+- Changed: ticking a subvolume or dataset ticks all its snapshots too, not the subvolumes or datasets inside it nor their snapshots. Untick a snapshot to keep it
+- Changed: Prune deletes only snapshots that are ticked. One taken after you ticked its subvolume or dataset is not
+- Fixed: the select all box in the table's heading only ticked one pool when several were listed
+- Fixed: scheduled replication starts once the scheduled snapshots are taken, not in the same minute. A long send still never holds up snapshots.
+- Fixed: a snapshot pruned while it waits to be sent is skipped, instead of failing the whole replication. The log says which.
+- Changed: a subvolume or dataset with only snapshots on a pool says "not on this pool" in the file browser, with a tooltip that explains it on both pages. Before, one deleted here (btrfs) said it was received from another pool
+- Fixed: the Snapshot Browser shows such a deleted subvolume as Deleted, no longer as Received, nor as coming from a pool it was sent to
+
+###2026.12.22b
 - Fixed: on btrfs, once a subvolume was made from a snapshot (Restore, Rollback), every snapshot taken of it afterwards showed Fast forward, which saves nothing. Those show Roll back now, which saves the current version first
 - Added: a btrfs rollback saves what the subvolume was as a snapshot, rollback_&lt;time&gt;, which schedules never prune. Fast forward to it undoes the rollback. Fast forward itself saves nothing
 - Changed: a zfs rollback keeps the version before as &lt;name&gt;_rollback_&lt;time&gt;, not mounted. Revert puts it back and deletes the rolled back version with the snapshots taken since. One rollback at a time: revert it, or delete that one to keep it, before the next
@@ -240,16 +256,17 @@ find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.
 rm -f /boot/config/plugins/&name;/remote-bases.json
 # Remote servers allowed to send here (Remote tab) into authorized_keys.
 &emhttp;/scripts/remote-keys
-# Scheduled snapshots and replications: one check each every 15 minutes
-# (see the Schedules tab); each has its own lock.
+# Scheduled snapshots, then replications: one check every 15 minutes (see the
+# Schedules tab). Replication goes on in the background: cron skips a line
+# whose last run is still going, and a long send must not hold up snapshots.
 echo '# snapshot-browser scheduled snapshots
-*/15 * * * * &emhttp;/scripts/autosnap --quiet &gt;/dev/null 2&gt;&amp;1
-*/15 * * * * &emhttp;/scripts/autorepl --quiet &gt;/dev/null 2&gt;&amp;1' &gt; /boot/config/plugins/&name;/&name;.cron
+*/15 * * * * &emhttp;/scripts/autosnap --quiet &gt;/dev/null 2&gt;&amp;1; &emhttp;/scripts/autorepl --quiet &gt;/dev/null 2&gt;&amp;1 &amp;' &gt; /boot/config/plugins/&name;/&name;.cron
 /usr/local/sbin/update_cron
 # A fresh install is not in /var/log/plugins yet, so update_cron leaves
-# our .cron out: add it to the live crontab ourselves.
-if ! crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -q 'snapshot-browser/scripts/autosnap'; then
-  { crontab -c /etc/cron.d -l 2&gt;/dev/null; cat /boot/config/plugins/&name;/&name;.cron; } | crontab -c /etc/cron.d -
+# our .cron out: add it to the live crontab ourselves, in place of the two
+# lines an older version may have left there.
+if ! crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -q '&name;/scripts/autosnap.*/scripts/autorepl'; then
+  { crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -v -e '&name;/scripts/auto' -e '^# &name; scheduled'; cat /boot/config/plugins/&name;/&name;.cron; } | crontab -c /etc/cron.d -
 fi
 echo "&name; &version; installed"
 </INLINE>
