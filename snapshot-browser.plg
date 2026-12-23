@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.23">
-<!ENTITY md5       "62bce428d4698356c4e8446e0313c2d0">
+<!ENTITY version   "2026.12.23a">
+<!ENTITY md5       "69fa35a806a4215c5a3d25325f7975ae">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,9 @@
 
 <CHANGES>
 ###&version;
+- Rebuild, no changes
+
+###2026.12.23
 - Changed: the plugin's support link opens its thread on the Unraid forum, no longer GitHub issues
 - Added: under the number of snapshots, the Snapshots column shows what the policy of the snapshot schedule keeps: 24H 7D 4W 3M is 24 hourly, 7 daily, 4 weekly and 3 monthly (F frequent, Y yearly). Dimmed when the schedule is off; the tooltip names the policy
 - Changed: the icons in the Actions column are closer together, and the column is narrower
