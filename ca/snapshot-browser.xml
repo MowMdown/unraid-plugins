@@ -3,7 +3,7 @@
   <Name>snapshot-browser</Name>
   <PluginURL>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg</PluginURL>
   <PluginAuthor>mowmdown</PluginAuthor>
-  <Support>https://github.com/mowmdown/unraid-plugins/issues</Support>
+  <Support>https://forums.unraid.net/topic/201646-plugin-snapshot-browser-zfs-btrfs-snapshots-subvolumes-and-datasets/</Support>
   <Project>https://github.com/mowmdown/unraid-plugins/tree/main/snapshot-browser</Project>
   <ReadMe>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser/README.md</ReadMe>
   <Icon>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser/icon.svg</Icon>
