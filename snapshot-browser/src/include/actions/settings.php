@@ -20,4 +20,9 @@ case 'destructive':
   $set = ['destructive' => !empty($_POST['on'])] + settings();
   if (!save_settings($set)) fail('Cannot save settings');
   reply(['ok' => true, 'destructive' => $set['destructive']]);
+
+case 'onmain':
+  // Show on Main: the line under each pool there (MainPools.page).
+  if (!save_settings(['main' => !empty($_POST['on'])] + settings())) fail('Cannot save settings');
+  reply(['ok' => true]);
 }

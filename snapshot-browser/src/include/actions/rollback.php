@@ -10,7 +10,7 @@ switch ($cmd) {
 case 'rollback':
   if (!$isItem || (!$isSnap && !$aw)) fail('Unknown snapshot');
   $it = $items[$rel];
-  if (!empty($it['recv'])) fail('This is a received copy: use Restore instead');
+  if (!empty($it['recv'])) fail('This is a received copy: use Create here instead');
   if (isset($it['prev'])) fail('Revert it first');
   $label = $rel === '' ? $pool : $rel;
   if ($it['mnt']) busy($it['mnt'], $label, ROLLBACK_RISK, $rel !== '');

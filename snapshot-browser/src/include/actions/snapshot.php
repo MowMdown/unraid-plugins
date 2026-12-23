@@ -56,20 +56,26 @@ case 'renamesnap':
   if (isset($items[$rel]['snaps'][$new])) fail("$new already exists");
   if ($fs == 'zfs') must(['zfs', 'rename', "$ds@$snap", "$ds@$new"]);
   else {
-    $old = $items[$rel]['snaps'][$snap]['path'];
-    if (!@rename($old, dirname($old)."/$new")) fail('Rename failed');
+    // The name is the hold, so another name would end it unnoticed.
+    if (is_held_name($snap) && !is_held_name($new)) fail('This snapshot is held: release it first');
+    rename_btrfs($items[$rel]['snaps'][$snap]['path'], $new);
   }
   break;
 
 case 'hold':
 case 'release':
 case 'releasesent':
-  // zfs only: a held snapshot can't be destroyed. Release removes every
-  // hold on it, whoever put it there (the page names them first), but the
-  // replication's: those go with releasesent.
-  if ($fs != 'zfs') fail('Only zfs snapshots can be held');
+  // btrfs: by its name, see holds.php. zfs: Release removes every hold on it,
+  // whoever put it there (the page names them first), but the replication's:
+  // those go with releasesent.
   if (!$isSnap) fail('Unknown snapshot');
-  if ($cmd == 'hold') must(['zfs', 'hold', HOLD_TAG, "$ds@$snap"]);
+  if ($fs == 'btrfs') {
+    if ($cmd == 'releasesent') fail('Only zfs has holds for replication');
+    if (is_held_name($snap) === ($cmd == 'hold')) fail($cmd == 'hold' ? "$snap is already held" : "$snap is not held");
+    $new = $cmd == 'hold' ? held_name($snap) : own_name($snap);
+    if (isset($items[$rel]['snaps'][$new])) fail("$new already exists");
+    rename_btrfs($items[$rel]['snaps'][$snap]['path'], $new);
+  } elseif ($cmd == 'hold') must(['zfs', 'hold', HOLD_TAG, "$ds@$snap"]);
   else foreach ($items[$rel]['snaps'][$snap]['holds'] ?? [] as $t)
     if ((sent_to($t) !== null) === ($cmd == 'releasesent')) must(['zfs', 'release', $t, "$ds@$snap"]);
   break;
@@ -98,4 +104,8 @@ case 'deletesnaps':
   }
   foreach ($items as $r => $it) if (!$it['snaps'] && !empty($it['orphan'])) tidy($top, $r);
   reply(['ok' => true, 'failed' => $failed]);
+}
+
+function rename_btrfs($path, $new) {
+  if (!@rename($path, dirname($path)."/$new")) fail('Rename failed');
 }

@@ -9,7 +9,7 @@ require_once __DIR__.'/checks.php';
 // Which file in actions/ does a command. Those of settings, schedules and
 // remote need no pool; a file that returns goes on here.
 const ACTIONS = [
-  'settings'  => ['pools', 'settings', 'destructive'],
+  'settings'  => ['pools', 'settings', 'destructive', 'onmain'],
   'schedules' => ['schedules', 'saveschedules', 'runschedule', 'runrepl'],
   'remote'    => ['remotes', 'saveremotes', 'testremote', 'remotetargets', 'remotebases', 'remoteinv', 'restoreremote'],
   'marks'     => ['marks'],

@@ -9,11 +9,12 @@ require_once '/usr/local/emhttp/plugins/snapshot-browser/include/assets.php';
 ?>
 <div id="sb-root" data-pool="<?=$sbMulti ? '' : htmlspecialchars($name)?>">
 <div class="sb-bar">
-<input type="button" class="sb-add" value="Add">
+<input type="button" class="sb-add" value="+Add" disabled>
 <input type="button" class="sb-refresh" value="Refresh">
 <?if ($sbMulti):?><label class="sb-fold" title="Refreshes every 5 seconds"><input type="checkbox" class="sb-auto"> Auto-refresh</label><?endif;?>
 <label class="sb-fold" title="Lists the plain folders inside each one, to convert"><input type="checkbox" class="sb-folders"> Show folders</label>
 <label class="sb-fold sb-nestl" style="display:none" title="Each subvolume's snapshots under it, like zfs; .snapshots keeps only the pool's own"><input type="checkbox" class="sb-nest"> Relative (btrfs only)</label>
+<?if ($sbMulti):?><label class="sb-fold" title="Lists the subvolumes or datasets of each pool and array disk on the Main page, collapsed"><input type="checkbox" class="sb-onmain"> Show on Main</label><?endif;?>
 <label class="sb-destr" title="Shows Delete and Rollback"><input type="checkbox" class="sb-destructive"> Destructive mode</label>
 </div>
 <table class="unraid sb-table">

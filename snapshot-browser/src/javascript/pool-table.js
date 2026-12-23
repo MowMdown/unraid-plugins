@@ -2,25 +2,27 @@
 // tree, each with its snapshots grouped by day. What the icons on the rows do
 // is in pool-actions.js; the toolbar around the tables in pools.js.
 (() => {
-  const { esc, icon, count, poolName, placeName, baseName, kindOf, notHere, size, day, dayName, when, browseLink } = sb;
+  const { esc, icon, count, poolName, placeName, baseName, kindOf, notHere, size, day, dayName, when } = sb;
+  const { browseLink, post } = sb;
 
   // Holds of the replication, on the last autosnap sent to a remote server:
   // snapshot-browser:<server>/<pool> (hold_tag in holds.php).
   const SENT = /^snapshot-browser:(?=[^/]+\/)/;
-  // The period at the end of an autosnap_ name: h, d... now, hourly, daily...
-  // in older names.
+  // The period at the end of an autosnap_ name, or a held btrfs one's (hold_):
+  // h, d... in this plugin's, hourly, daily... in sanoid's.
   const PERIODS = { f: 'Frequent', h: 'Hourly', d: 'Daily', w: 'Weekly', m: 'Monthly', y: 'Yearly' };
-  const OLD_PERIODS = { frequent: 'f', freq: 'f', hourly: 'h', daily: 'd', weekly: 'w', monthly: 'm', yearly: 'y' };
+  const LONG_PERIODS = { frequent: 'f', frequently: 'f', hourly: 'h', daily: 'd', weekly: 'w', monthly: 'm', yearly: 'y' };
 
   function interval(snap) {
-    const m = /^autosnap_.+_([a-z]+)$/.exec(snap);
-    return m ? PERIODS[OLD_PERIODS[m[1]] || m[1]] || '' : '';
+    if (/^syncoid_/.test(snap)) return 'Syncoid';
+    const m = /^(?:autosnap|hold)_[\d:_-]+_([a-z]+)$/.exec(snap);
+    return m ? PERIODS[LONG_PERIODS[m[1]] || m[1]] || '' : '';
   }
   // The counts a policy keeps, as "24H 7D 4W 3M", and in words for the tooltip.
   const kept = (policy) => Object.entries(policy.keep).filter(([, n]) => n > 0);
   const policyText = (policy) =>
     kept(policy)
-      .map(([period, n]) => `${n}${OLD_PERIODS[period].toUpperCase()}`)
+      .map(([period, n]) => `${n}${LONG_PERIODS[period].toUpperCase()}`)
       .join(' ') || 'none';
   function policyTitle({ name, off, ...policy }) {
     const counts = kept(policy).map(([period, n]) => `${n} ${period}`);
@@ -46,32 +48,27 @@
     `<a data-a="${name}"${cls && ` class="${cls}"`} title="${esc(title)}">${icon(glyph)}</a>`;
   // An icon is always in the slot of its kind, empty on a row without it, so
   // they line up from row to row. main is what a row is mostly for: snapshot,
-  // restore, hold or convert. back is roll back, fast forward or revert.
+  // create here, hold or convert. back is roll back, fast forward or revert.
   const SLOTS = ['browse', 'main', 'send', 'rename', 'delete', 'back'];
-  const slots = (icons) => SLOTS.map((slot) => `<span>${icons[slot] || ''}</span>`).join('');
   const checkbox = (cls, attrs, checked, title = '') =>
     `<td class="sb-cb"><input type="checkbox" class="${cls}" ${attrs}${checked ? ' checked' : ''}` +
     `${title && ` title="${title}"`}></td>`;
 
-  const SNAPSHOTS = 7; // that column's place in a row
   const INDENT = 22;
-  // row builds one table row; what is left out stays an empty cell.
-  function row(attrs, cells) {
-    const { check = '<td class="sb-cb"></td>', toggles = false, depth, name, repl = '', actions = '' } = cells;
-    const middle = ['interval', 'fs', 'type', 'used', 'snaps', 'created'].map((c) => `<td>${cells[c] ?? ''}</td>`);
-    return (
-      `<tr ${attrs}>${check}` +
-      `<td${toggles ? ' class="sb-toggle"' : ''} style="padding-left:${8 + depth * INDENT}px">${name}</td>` +
-      `<td class="sb-repl">${repl}</td>${middle.join('')}<td class="sb-act">${actions}</td></tr>`
-    );
-  }
+  // The columns after Name and Replication. Main has Free, as its own rows, and
+  // no filesystem, which those show.
+  const COLUMNS = ['interval', 'fs', 'type', 'used', 'snaps', 'created', 'actions'];
+  const MAIN_COLUMNS = ['interval', 'type', 'snaps', 'created', 'actions', 'used', 'free'];
 
   const measure = document.createElement('canvas').getContext('2d');
 
-  // page is what the tables share: {multi, changed(), widths, askRemotes(),
-  // destructive(on), remoteBases()}, see pools.js.
+  // page is what the tables share: {multi, changed(), destructive(on),
+  // columnWidths(), and those of remotes() below}, see pools.js and main.js.
+  // Main also has brief, for its columns and no pool row, and bars (see bar). For
+  // the array it has multi, for a row for each disk, and array.
   class PoolTable {
     constructor($body, pool, index, page) {
+      this.columns = page.brief ? MAIN_COLUMNS : COLUMNS;
       Object.assign(this, { $body, pool, page });
       this.reloader = `sbReload${index}`;
       this.data = null; // the server's list (actions/list.php)
@@ -117,7 +114,8 @@
     load(quiet = false) {
       if (quiet && this.loading) return;
       this.loading = quiet;
-      const folders = $('#sb-root .sb-folders').prop('checked') ? 1 : '';
+      // Show folders, kept in this browser (off unless turned on).
+      const folders = localStorage.getItem('sbFolders') === '1' ? 1 : '';
       const show = (data) => {
         this.data = data;
         this.markRemoteBases();
@@ -248,6 +246,10 @@
       Object.values(this.children).forEach((list) => list.sort(byName));
       // One pool alone never collapses; on the all-pools page it does.
       if (!this.page.multi) this.open.add('');
+      // The pool row's depth. Main has a row of its own for the pool, so ours is
+      // only for its own snapshots; without it the rest starts at the left.
+      const own = !this.inStore('') && Object.keys(items['']?.snaps || {}).length;
+      this.top = this.page.brief && !this.page.multi && !own ? -1 : 0;
     }
     // The nearest ancestor that has a row; '' is the pool root.
     listedParent(rel) {
@@ -268,7 +270,7 @@
       this.dropGone();
       this.layout();
       this.rows = [];
-      this.drawItem('', 0, null);
+      this.drawItem('', this.top, null);
       this.$body.html(this.rows.join(''));
       this.measureColumns();
       this.page.changed();
@@ -288,7 +290,7 @@
       const stored = it.store ? this.storedRels() : [];
       const shown = this.inStore(rel) || it.store ? 0 : Object.keys(it.snaps).length;
       const opens = this.children[rel].length + folders.length + stored.length + shown > 0;
-      this.rows.push(this.itemRow(rel, depth, parent, opens, stored));
+      if (depth >= 0) this.rows.push(this.itemRow(rel, depth, parent, opens, stored));
       if (!this.open.has(rel)) return;
 
       stored.forEach((r) => this.drawStored(r, depth + 1));
@@ -302,6 +304,16 @@
       return Object.keys(items).filter(stored).sort();
     }
 
+    // row builds one table row; what is left out stays an empty cell.
+    row(attrs, cells) {
+      const { check = '<td class="sb-cb"></td>', toggles = false, depth, name, repl = '' } = cells;
+      const cell = (c) => `<td${c == 'actions' ? ' class="sb-act"' : ''}>${cells[c] ?? ''}</td>`;
+      return (
+        `<tr ${attrs}>${check}` +
+        `<td${toggles ? ' class="sb-toggle"' : ''} style="padding-left:${8 + depth * INDENT}px">${name}</td>` +
+        `<td class="sb-repl">${repl}</td>${this.columns.map(cell).join('')}</tr>`
+      );
+    }
     itemRow(rel, depth, parent, opens, stored) {
       const it = this.items[rel];
       const root = rel === '';
@@ -315,7 +327,7 @@
       else if (!this.selectable(rel)) check = checkbox('sb-grp', attrs, this.allSelected(rel), 'Select all its snapshots');
       // The pool row counts every snapshot on the pool, not only its own.
       const counted = root ? Object.keys(this.items) : it.store ? stored : [rel];
-      return row(`${attrs}${it.recv ? ` class="sb-ghost" title="${notHere(this.data.fs)}"` : ''}`, {
+      return this.row(`${attrs}${it.recv ? ` class="sb-ghost" title="${notHere(this.data.fs)}"` : ''}`, {
         check,
         toggles: collapses,
         depth,
@@ -325,7 +337,8 @@
         repl: from && (this.sentFrom(rel) ? this.fromServer(rel) : direction(`${LEFT} ${from}`)),
         fs: root ? this.data.fs : '',
         type: this.typeName(it, root),
-        used: this.used(it.used),
+        used: this.bar(it, 'used') || this.used(it.used),
+        free: this.bar(it, 'free') || size(it.recv ? null : it.free),
         snaps: this.snapCount(
           counted.reduce((n, r) => n + Object.keys(this.items[r].snaps).length, 0),
           it.policy,
@@ -340,13 +353,16 @@
       return `<span class="sb-count">${n}</span><span class="${cls}" title="${esc(policyTitle(policy))}">${policyText(policy)}</span>`;
     }
     typeName(it, root) {
-      if (root) return this.pool.includes('/') ? 'Drive' : 'Pool';
+      if (root) return this.pool.includes('/') ? 'Drive' : this.page.array ? 'Disk' : 'Pool';
       if (it.fetched) return '<span title="Fetched from a remote server">Fetched</span>';
       if (it.recv) return received(it) ? 'Received' : 'Deleted';
       if (it.prev !== undefined) return `<span title="${esc(it.prev)} before a rollback">Rollback</span>`;
       return this.zfs ? 'Dataset' : 'Subvolume';
     }
 
+    slots(icons) {
+      return SLOTS.map((slot) => `<span>${icons[slot] || ''}</span>`).join('');
+    }
     itemActions(rel) {
       const it = this.items[rel];
       const root = rel === '';
@@ -354,11 +370,11 @@
       // An orphan opens its folder in .snapshots, with those it is restored from.
       const stored = it.orphan && this.data.store;
       const icons = { browse: browseLink(it.mnt || (stored ? `${this.data.store}/${rel}` : null)) };
-      // A received copy is only restored (or, zfs, deleted): snapshotting or
+      // A received copy only has Create here (and, zfs, Delete): snapshotting or
       // renaming it would break the next incremental receive. A zfs
       // one a rollback set aside is only reverted to or deleted.
       const live = !it.store && !it.recv && !prev;
-      if (it.recv && Object.keys(it.snaps).length) icons.main = action('restorevol', 'undo', 'Restore');
+      if (it.recv && Object.keys(it.snaps).length) icons.main = action('restorevol', 'plus', 'Create here');
       if (live) icons.main = action('snapshot', 'camera', 'Snapshot');
       // The pool itself is never sent: what is next to its camera is free.
       if (root && this.data.quota == 'off')
@@ -372,8 +388,8 @@
         icons.delete = action('delete', 'trash', why || 'Delete', why ? 'sb-blocked' : 'sb-danger');
       }
       if (this.data.destructive && prev)
-        icons.back = action('revert', 'exchange', `Revert ${it.prev} to this`, 'sb-danger');
-      return slots(icons);
+        icons.back = action('revert', 'retweet', `Revert ${it.prev} to this`, 'sb-danger');
+      return this.slots(icons);
     }
     // noDelete says why a subvolume/dataset can't be deleted yet: snapshots or
     // other subvolumes/datasets inside it ('' when it can). zfs snapshots are
@@ -401,7 +417,7 @@
       const key = `snaps:${rel}`;
       const snaps = Object.keys(it.snaps).length;
       this.rows.push(
-        row(`data-key="${esc(key)}"`, {
+        this.row(`data-key="${esc(key)}"`, {
           check: checkbox('sb-grp', `data-rel="${esc(rel)}"`, this.allSelected(rel), 'Select all in this folder'),
           toggles: true,
           depth,
@@ -410,7 +426,7 @@
             (it.orphan ? ` ${icon('info-circle', `title="${notHere('btrfs')}" style="opacity:.7"`)}` : ''),
           type: it.orphan ? this.typeName(it) : 'Folder',
           snaps,
-          actions: slots({ browse: browseLink(`${this.data.store}/${rel === '' ? '.root' : rel}`) }),
+          actions: this.slots({ browse: browseLink(`${this.data.store}/${rel === '' ? '.root' : rel}`) }),
         }),
       );
       if (this.open.has(key)) this.drawSnaps(rel, depth + 1);
@@ -418,13 +434,13 @@
 
     // Show folders: a plain one, to convert into a subvolume/dataset.
     folderRow(rel, folder, depth) {
-      return row(`data-rel="${esc(rel)}" data-folder="${esc(folder)}"`, {
+      return this.row(`data-rel="${esc(rel)}" data-folder="${esc(folder)}"`, {
         depth,
         name: `${this.caret('', false)}${icon('folder-o')} ${esc(folder)}`,
         type: 'Folder',
-        actions: slots({
+        actions: this.slots({
           browse: browseLink(`${this.items[rel].mnt}/${folder}`),
-          main: action('convert', 'database', `Convert to a ${this.kind}`),
+          main: action('convert', 'magic', `Convert to a ${this.kind}`),
         }),
       });
     }
@@ -442,7 +458,7 @@
         const key = `day:${rel}\n${d}`;
         const all = snaps.every((s) => this.selected(rel, s));
         this.rows.push(
-          row(`data-key="${esc(key)}"`, {
+          this.row(`data-key="${esc(key)}"`, {
             check: checkbox('sb-day', `data-rel="${esc(rel)}" data-day="${esc(d)}"`, all, 'Select this day'),
             toggles: true,
             depth,
@@ -456,7 +472,7 @@
 
     snapRow(rel, snap, depth) {
       const sn = this.items[rel].snaps[snap];
-      return row(`data-rel="${esc(rel)}" data-snap="${esc(snap)}"`, {
+      return this.row(`data-rel="${esc(rel)}" data-snap="${esc(snap)}"`, {
         check: checkbox('sb-sel', `data-rel="${esc(rel)}"`, this.selected(rel, snap)),
         depth,
         name: `${this.caret('', false)}${icon('camera')} ${this.snapName(snap, sn)}${lock(sn)}`,
@@ -473,7 +489,7 @@
     snapName(snap, sn) {
       let name = esc(snap);
       if (sn.holds?.length) {
-        const title = `Held by ${sn.holds.join(', ')}: zfs will not delete it until released`;
+        const title = this.zfs ? `Held by ${sn.holds.join(', ')}` : 'Held';
         name = `<span class="sb-held" title="${esc(title)}">${name}</span>`;
       } else if (sn.base) name = `<span class="sb-base">${name}</span>`;
       if (sn.base) {
@@ -484,8 +500,7 @@
       }
       const sent = sentTo(sn);
       if (sent.length) {
-        const title =
-          `Held as the last autosnap sent to ${sent.join(', ')}, until the next one is sent. ` + 'Click to release it.';
+        const title = `Last sent to ${sent.join(', ')}. Click to release.`;
         name += ` <a data-a="releasesent" title="${esc(title)}"><i class="fa fa-lock sb-held"></i></a>`;
       }
       return name;
@@ -495,14 +510,15 @@
       const sn = it.snaps[snap];
       const live = !it.recv && !it.orphan && !it.prev;
       const icons = { browse: browseLink(sn.path) };
-      if (this.zfs) {
-        const holds = otherHolds(sn);
-        icons.main = holds.length
-          ? action('release', 'thumb-tack', `Release (held by ${holds.join(', ')})`, 'sb-held')
-          : action('hold', 'thumb-tack', 'Hold: zfs will not delete it until released');
+      const holds = otherHolds(sn);
+      if (holds.length) {
+        const title = this.zfs ? `Release (held by ${holds.join(', ')})` : 'Release';
+        icons.main = action('release', 'thumb-tack', title, 'sb-held');
+      } else {
+        icons.main = action('hold', 'thumb-tack', 'Hold: keep until released');
       }
       if (live && sn.ro && !sn.recv && rel !== '' && this.canReplicate)
-        icons.send = action('replicate', 'clone', 'Send this snapshot to another pool or a remote server');
+        icons.send = action('replicate', 'random', 'Send this snapshot to another pool or a remote server');
       icons.rename = action('renamesnap', 'pencil', 'Rename');
       // Delete and Rollback only in Destructive mode.
       if (this.data.destructive) icons.delete = action('deletesnap', 'trash', 'Delete', 'sb-danger');
@@ -510,7 +526,7 @@
         icons.back = this.isNewer(rel, snap)
           ? action('rollback', 'fast-forward', 'Fast forward to this snapshot', 'sb-danger')
           : action('rollback', 'backward', 'Roll back to this snapshot', 'sb-danger');
-      return slots(icons);
+      return this.slots(icons);
     }
     // Ahead of the subvolume (btrfs, after a rollback; see listing.php): going
     // to it is a fast forward.
@@ -524,7 +540,20 @@
     used(bytes) {
       const text = size(bytes) || '—';
       if (text != '—' || this.data.quota != 'off') return text;
-      return `<span title="Sizes need btrfs quotas: use Show sizes (the pie icon) on the pool row">—</span>`;
+      const where = this.top < 0 ? ' in the Snapshot Browser' : '';
+      return `<span title="Sizes need btrfs quotas: use Show sizes (the pie icon) on the pool row${where}">—</span>`;
+    }
+
+    // bar draws Used or Free as Unraid does on Main ('' where that shows text,
+    // or a size is not known; a received copy doesn't grow): page.bars[which]
+    // gives its color for a percentage.
+    bar({ used, free, recv }, which) {
+      const color = this.page.bars?.[which];
+      if (!color || recv || used == null || free == null || !(used + free)) return '';
+      const [bytes, percent] =
+        which == 'used' ? [used, (100 * used) / (used + free)] : [free, (100 * free) / (used + free)];
+      const fill = `<span style="width:${percent.toFixed(1)}%" class="${color(percent)}"></span>`;
+      return `<div class="usage-disk">${fill}<span>${size(bytes)}</span></div>`;
     }
 
     // replication: where a snapshot went (-> backup/appdata) or, on the pool
@@ -606,14 +635,14 @@
       if (!policies.length) return 0;
       const texts = policies.map((policy) => policyText(policy).replace(/\d{4,}/g, '999'));
       const probes = [...new Set(texts)].map((text) => `<span class="sb-policy sb-probe">${text}</span>`);
-      const $cell = this.$body.find('tr:first td').eq(SNAPSHOTS);
+      const $cell = this.$body.find('tr:first td').eq(3 + this.columns.indexOf('snaps'));
       const $probes = $(probes.join('')).appendTo($cell);
       const widest = Math.max(...$probes.get().map((probe) => probe.getBoundingClientRect().width));
       $probes.remove();
       return widest + $cell.outerWidth() - $cell.width();
     }
     depthOf(rel) {
-      let depth = 0;
+      let depth = this.top;
       for (; rel !== ''; rel = this.listedParent(rel)) depth++;
       return depth;
     }
@@ -647,6 +676,44 @@
     }
   }
 
-  PoolTable.sentTo = sentTo;
+  // What a page's tables know of the remote servers' copies (cmd remotebases).
+  // Asked after the tables show, so a server that is off never holds the page
+  // up, and once for all the pools that load together. list() gives the tables.
+  function remotes(list) {
+    let answer = null; // the last one, {bases, unknown}, or null before the first
+    let timer = null;
+    let asked = 0;
+    let again = false; // ask the servers now, not by their last answer
+    return {
+      fresh: () => (again = true),
+      remoteBases: () => answer?.bases || {},
+      askRemotes() {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (!list().some((t) => t.hasRemotes)) return;
+          const mine = ++asked;
+          const show = (reply) => {
+            if (mine != asked) return;
+            again = false;
+            answer = reply;
+            list().forEach((t) => t.remotesChanged());
+          };
+          post({ cmd: 'remotebases', refresh: again ? 1 : '' }, show, { quiet: true, failed: () => {} });
+        }, 200);
+      },
+      // What a delete popup adds when a remote server's bases are not known, as
+      // the snapshot could be one.
+      remoteWarning(tables) {
+        if (!tables.some((t) => t.hasRemotes)) return '';
+        if (!answer) return 'The remote servers have not answered yet: this could be a replication base for one.';
+        const silent = Object.keys(answer.unknown);
+        if (!silent.length) return '';
+        return `Could not ask <b>${esc(silent.join(', '))}</b> which snapshots it has: this could be its
+          replication base.`;
+      },
+    };
+  }
+
+  Object.assign(PoolTable, { sentTo, remotes });
   window.SbPoolTable = PoolTable;
 })();

@@ -2,7 +2,7 @@
 // the toolbar that works across all of them. #sb-root's data-pool is the one
 // pool of a pool's own tab, empty on the Snapshot Browser page.
 (() => {
-  const { esc, option, count, ask, post, askSnapshot, BASE_WARNING, NO_UNDO, names, failures } = sb;
+  const { esc, count, ask, post, addKind, askAdd, askSnapshot, BASE_WARNING, NO_UNDO, names, failures } = sb;
   const $root = $('#sb-root');
   const $find = (selector) => $root.find(selector);
   const only = $root.attr('data-pool');
@@ -15,15 +15,9 @@
 
   // ---- What the tables share ----
 
-  // Remote servers are asked for their copies after the tables show (cmd
-  // remotebases), so one that is off never holds the page up.
-  const remote = {
-    answer: null, // the last one, {bases, unknown}, or null before the first
-    timer: null,
-    asked: 0,
-    fresh: false, // ask the servers now, not by their last answer
-  };
+  const remotes = SbPoolTable.remotes(() => tables);
   const page = {
+    ...remotes,
     multi,
 
     changed() {
@@ -38,9 +32,11 @@
       button('.sb-prune', 'Prune', prune);
       button('.sb-snapshot', 'Snapshot', vols);
       $find('.sb-all').prop('checked', all > 0 && snaps + vols == all);
-      if (!multi && tables[0]?.data) $find('.sb-add').val(`Add ${tables[0].kind}`);
+      // The Add button names what the pools listed so far can hold.
+      const pools = addable();
+      if (pools.length) $find('.sb-add').val(`+Add ${addKind(pools)}`).prop('disabled', false);
       // Relative only where it does something: once a btrfs pool is listed.
-      $find('.sb-nestl').toggle(tables.some((t) => t.data?.fs == 'btrfs'));
+      $find('.sb-nestl').toggle(pools.some(([, fs]) => fs == 'btrfs'));
     },
 
     // Destructive mode is one setting for every pool: the switch shows it.
@@ -62,37 +58,10 @@
       $find('col.c-snaps').css('width', `${snapsWidth}px`);
       $find('.sb-table').css('width', `${nameWidth + snapsWidth + 870}px`);
     },
-
-    remoteBases: () => remote.answer?.bases || {},
-    // Once for all the pools that load together. The server gives their last
-    // answer; Refresh has them asked again (fresh, until that is answered).
-    askRemotes() {
-      clearTimeout(remote.timer);
-      remote.timer = setTimeout(() => {
-        if (!tables.some((t) => t.hasRemotes)) return;
-        const asked = ++remote.asked;
-        const show = (answer) => {
-          if (asked != remote.asked) return;
-          remote.fresh = false;
-          remote.answer = answer;
-          tables.forEach((t) => t.remotesChanged());
-        };
-        const refresh = remote.fresh ? 1 : '';
-        post({ cmd: 'remotebases', refresh }, show, { quiet: true, failed: () => {} });
-      }, 200);
-    },
-    // What a delete popup adds when a remote server's bases are not known, as
-    // the snapshot could be one.
-    remoteWarning(list) {
-      if (!list.some((t) => t.hasRemotes)) return '';
-      if (!remote.answer) return 'The remote servers have not answered yet: this could be a replication base for one.';
-      const silent = Object.keys(remote.answer.unknown);
-      if (!silent.length) return '';
-      return `Could not ask <b>${esc(silent.join(', '))}</b> which snapshots it has: this could be its
-        replication base.`;
-    },
   };
 
+  // The pools listed so far, as askAdd takes them.
+  const addable = () => tables.filter((t) => t.data).map((t) => [t.pool, t.data.fs]);
   const loadAll = () => tables.forEach((t) => t.load());
   // run posts one command for each pool, then loads them all and says what
   // failed. jobs: [[table, args]].
@@ -114,16 +83,7 @@
   // ---- Toolbar ----
 
   function add() {
-    const ready = tables.filter((t) => t.data);
-    if (!ready.length) return;
-    const pools = ready.map((t) => option(t.pool, t.pool)).join('');
-    const pick = multi ? `Pool: <select id="sb-target">${pools}</select><br><br>` : '';
-    const title = `Add ${multi ? 'subvolume or dataset' : ready[0].kind}`;
-    ask({ title, type: 'input', text: `${pick}Name, relative to the pool (use / to nest)` }, (name) => {
-      if (!name.trim()) return;
-      const table = multi ? ready.find((t) => t.pool == $('#sb-target').val()) : ready[0];
-      table.post({ cmd: 'create', name: name.trim() }, () => table.load());
-    });
+    askAdd(addable(), (pool) => tables.find((t) => t.pool == pool).load());
   }
 
   function snapshot() {
@@ -215,10 +175,15 @@
   }
 
   $find('.sb-refresh').click(() => {
-    remote.fresh = true;
+    remotes.fresh();
     loadAll();
   });
-  $find('.sb-folders').change(loadAll);
+  $find('.sb-folders')
+    .prop('checked', localStorage.getItem('sbFolders') === '1')
+    .change((e) => {
+      localStorage.setItem('sbFolders', e.target.checked ? '1' : '0');
+      loadAll();
+    });
   $find('.sb-add').click(add);
   $find('.sb-snapshot').click(snapshot);
   $find('.sb-prune').click(prune);
@@ -234,6 +199,7 @@
       localStorage.setItem('sbNest', e.target.checked ? '1' : '0');
       loadAll();
     });
+  $find('.sb-onmain').change((e) => post({ cmd: 'onmain', on: e.target.checked ? 1 : '' }));
   $find('.sb-auto')
     .prop('checked', localStorage.getItem('sbAuto') === '1')
     .change(autoRefresh)
@@ -258,5 +224,9 @@
     if (focus && $focus.length) $('html,body').scrollTop($focus.offset().top - 80);
   }
   if (only) start([only]);
-  else post({ cmd: 'pools' }, (reply) => start(reply.pools || []));
+  else
+    post({ cmd: 'pools' }, (reply) => {
+      $find('.sb-onmain').prop('checked', reply.settings.main);
+      start(reply.pools || []);
+    });
 })();

@@ -11,7 +11,7 @@ require_once __DIR__.'/listing.php';    // what is on a pool
 require_once __DIR__.'/copies.php';     // snapshots that pools share
 require_once __DIR__.'/renames.php';    // older names of a file
 require_once __DIR__.'/place.php';      // putting a subvolume or dataset in place
-require_once __DIR__.'/holds.php';      // zfs holds
+require_once __DIR__.'/holds.php';      // held snapshots
 require_once __DIR__.'/schedules.php';  // snapshot and replication schedules
 require_once __DIR__.'/remote.php';     // remote servers
 require_once __DIR__.'/ssh.php';        // logging in to them, and their keys here
@@ -162,8 +162,7 @@ function valid_pool($id) { return (bool)preg_match('#^[A-Za-z0-9_.-]+(/[A-Za-z0-
 function valid_snap($s) { return (bool)preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.:+-]*$/', $s); }
 
 // stamp_time reads the time in a snapshot name: YYYYMMDD-HHMMSS (what
-// this plugin writes now), or the older YYYY-MM-DD_HH-MM-SS (colons too,
-// as sanoid writes on zfs). null if it is neither.
+// this plugin writes), or sanoid's YYYY-MM-DD_HH:MM:SS (dashes too). null if it is neither.
 const STAMP = '(\d{8}-\d{6}|\d{4}-\d\d-\d\d_\d\d[-:]\d\d[-:]\d\d)';
 
 function stamp_time($s) {
@@ -173,9 +172,9 @@ function stamp_time($s) {
 }
 
 // named_time is when a snapshot was taken by its name, for the names this
-// plugin gives (autosnap_, manual_, rollback_); null for others.
+// plugin gives (autosnap_, manual_, rollback_), held or not; null for others.
 function named_time($name) {
-  return preg_match('/^(autosnap|manual|rollback)_'.STAMP.'(_[a-z]+)?$/', $name, $m) ? stamp_time($m[2]) : null;
+  return preg_match('/^(autosnap|manual|rollback)_'.STAMP.'(_[a-z]+)?$/', own_name($name), $m) ? stamp_time($m[2]) : null;
 }
 
 // stamp is the time part of the names this plugin writes now.
@@ -191,7 +190,7 @@ function settings() {
   $s = @json_decode(@file_get_contents(SETTINGS), true);
   $hide = array_filter(array_map('strval', (array)($s['hide'] ?? [])), 'strlen');
   return ['hide_docker' => (bool)($s['hide_docker'] ?? true), 'hide' => array_values($hide),
-    'destructive' => (bool)($s['destructive'] ?? false)];
+    'destructive' => (bool)($s['destructive'] ?? false), 'main' => (bool)($s['main'] ?? true)];
 }
 
 function save_settings($set) { return save_json(SETTINGS, $set); }

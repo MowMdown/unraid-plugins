@@ -40,12 +40,10 @@ function policy_name_ok($n) {
 //   repls     the replication schedules (see repl_job)
 function schedules() {
   $saved = @json_decode(@file_get_contents(SCHEDULES), true);
-  $policies = $quiet = [];
+  $policies = [];
   foreach ((array)($saved['policies'] ?? POLICIES) as $n => $k) {
     if (!is_array($k) || !policy_name_ok((string)$n)) continue;
     $policies[$n] = keep_counts($k);
-    // Older versions kept quiet on the policy; a job without its own uses it.
-    $quiet[$n] = !empty($k['quiet']);
   }
   $jobs = [];
   foreach (array_filter((array)($saved['jobs'] ?? []), 'is_array') as $j) {
@@ -54,7 +52,7 @@ function schedules() {
     $jobs[] = ['pool' => (string)($j['pool'] ?? ''), 'rel' => (string)($j['rel'] ?? ''),
       'enabled' => !empty($j['enabled']), 'recursive' => !empty($j['recursive']),
       'policy' => $policy, 'own' => $own, 'keep' => $policy === 'custom' ? $own : $policies[$policy] ?? keep_counts([]),
-      'quiet' => (bool)($j['quiet'] ?? $quiet[$policy] ?? false)];
+      'quiet' => !empty($j['quiet'])];
   }
   $repls = array_map('repl_job', array_values(array_filter((array)($saved['repls'] ?? []), 'is_array')));
   return ['policies' => $policies, 'jobs' => $jobs, 'repls' => $repls];
@@ -189,17 +187,18 @@ function asleep_once($key, $on) {
 // ---- Autosnaps: names, what is due and what is past its count ----
 
 // autosnap_parse returns [time, period] for an autosnap name, or null.
-// New ones are autosnap_YYYYMMDD-HHMMSS_<suffix> (SUFFIX: h, d...);
-// older ones (and sanoid's, colons on zfs) spell the period
-// out: autosnap_YYYY-MM-DD_HH-MM-SS_hourly. Both count the same.
+// This plugin's are autosnap_YYYYMMDD-HHMMSS_<suffix> (SUFFIX: h, d...).
+// Sanoid's spell the period out: autosnap_YYYY-MM-DD_HH:MM:SS_hourly, and
+// _frequently for frequent. Both count the same, so that a schedule goes on
+// from what sanoid took.
 const SUFFIX = ['frequent' => 'f', 'hourly' => 'h', 'daily' => 'd', 'weekly' => 'w', 'monthly' => 'm', 'yearly' => 'y'];
 
 function autosnap_name($stamp, $period) { return "autosnap_{$stamp}_".SUFFIX[$period]; }
 
 function autosnap_parse($name) {
   if (!preg_match('/^autosnap_'.STAMP.'_([a-z]+)$/', $name, $m)) return null;
-  // freq: what test builds briefly wrote for frequent.
-  $p = in_array($m[2], PERIODS, true) ? $m[2] : ($m[2] == 'freq' ? 'frequent' : array_search($m[2], SUFFIX, true));
+  $p = $m[2] == 'frequently' ? 'frequent' : $m[2];
+  if (!in_array($p, PERIODS, true)) $p = array_search($p, SUFFIX, true);
   $t = stamp_time($m[1]);
   return $t === null || $p === false ? null : [$t, $p];
 }
@@ -218,10 +217,10 @@ function period_start($p, $t) {
 }
 
 // autosnap_due lists the periods that need a snapshot now: kept (> 0)
-// and none taken since the period started.
+// and none taken since the period started, one held since included.
 function autosnap_due($keep, $names, $now) {
   $have = [];
-  foreach ($names as $n) if ($a = autosnap_parse($n)) $have[$a[1]][] = $a[0];
+  foreach ($names as $n) if ($a = autosnap_parse(own_name($n))) $have[$a[1]][] = $a[0];
   $due = [];
   foreach (PERIODS as $p) {
     if ($keep[$p] <= 0) continue;

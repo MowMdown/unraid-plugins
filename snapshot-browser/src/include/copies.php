@@ -19,8 +19,8 @@ function zfs_guids($z) {
 // shares marks replicated snapshots in $items (a listing of $pool):
 //   recv   true on the side that received it
 //   peers  [pools] of the same kind that have it too
-//   as     [pool => its name there] (btrfs copies made by older versions
-//          have another name)
+//   as     [pool => its name there] (a renamed or, on btrfs, held
+//          one has another name)
 //   base   [pools] it is the replication base for: the newest one shared
 //          with that pool, which scripts/replicate sends changes from
 // It is the same snapshot by zfs guid or btrfs uuid, whatever its name.

@@ -8,10 +8,20 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
 (`/mnt/disks/...`) use the Snapshot Browser.
 
 - Datasets (zfs) or subvolumes (btrfs) as a collapsible tree, with snapshots
-- Add and rename; take and rename snapshots
-- zfs: **Hold** a snapshot (the pin; held ones show orange) so nothing deletes
-  it, not Prune, schedules or `zfs destroy`, until it is released. The hold is
-  tagged `snapshot-browser:manual`. btrfs has no holds.
+- **+Add Dataset** / **+Add Subvolume** (one **+Add Dataset/Subvol** button where
+  both kinds of pools are listed) above the table. New ones get the
+  owner and permissions of an Unraid share (nobody:users, 777)
+- Rename; take and rename snapshots
+- **Hold** a snapshot (the pin; held ones show orange) so Prune, schedules and
+  Delete leave it alone until it is released.
+  - zfs: a `zfs hold` tagged `snapshot-browser:manual`, so `zfs destroy` refuses
+    it too
+  - btrfs has no holds, so it is renamed: `autosnap_<time>_h` becomes
+    `hold_<time>_h`, any other `<name>` becomes `hold_<name>`, and Release gives
+    the old name back. Only this plugin goes by it: `btrfs subvolume delete`
+    still works. A held one takes none of the policy's counts, and once released
+    the schedule prunes it as any other. One not replicated yet isn't sent while
+    held. Deleting the subvolume leaves it, and Create here can use it
 - **Destructive mode** (switch above the table, off by default) shows Delete,
   and on each snapshot **Rollback**. zfs keeps what the dataset was as
   `<name>_rollback_<time>` beside it (not mounted, so it isn't a share),
@@ -47,9 +57,9 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   base**, is blue with a link icon, and Prune keeps it unless you tick *Also
   delete replication bases*
 - Snapshots received from another pool or server, or left by a deleted btrfs
-  subvolume, show as a ghost row with **Restore**, which makes a writable
-  subvolume (btrfs) or a clone (zfs) from one of them. The row is only on the
-  pools that hold such snapshots
+  subvolume, show as a ghost row with **Create here**, which makes a
+  writable subvolume (btrfs) or a clone (zfs) from one of them. The row is only
+  on the pools that hold such snapshots
 
 ## Snapshot Browser (Settings → User Utilities)
 
@@ -61,12 +71,35 @@ Docker directory from Settings → Docker, and any folder named with 64 hex
 digits) plus any name patterns you add, from both the tree and recursive
 schedules.
 
+### On the Main page
+
+Under each pool's disks, **Datasets and snapshots** (btrfs: **Subvolumes and
+snapshots**) opens that pool's tree, with the same icons on its rows as in the
+Snapshot Browser and, beside the line, **Add Dataset** (btrfs: **Add
+Subvolume**). The Snapshot Browser's Show folders, Relative and Destructive mode
+count here too: folders have Convert, and Destructive mode adds Delete, Rollback
+and Revert. The icon beside the line opens the Snapshot Browser, for ticking
+several rows at once. It starts collapsed, and nothing is read from a pool
+until you open it. Used and Free show as bars or text, as Unraid's own rows do
+(Display Settings). Free is what the dataset or subvolume can still grow by,
+within its quota if it has one; btrfs needs quotas on for sizes. **Show on
+Main** above the Snapshot Browser's table turns it off. A boot pool doesn't
+have it.
+
+The array has one such line below its last disk, when it has btrfs or zfs
+disks. It lists each of those as a pool, collapsed: a disk is read when you
+open it. With both kinds of disks the button is **Add Dataset/Subvol**; you pick
+the disk in the popup. Finding its replicated copies also looks at the other
+disks and pools of its kind.
+
 ### Diff tab
 
 Shows what changed in a subvolume/dataset between two of its snapshots, or
 since one (**Live**): only the added, modified, deleted and renamed paths, as a
-tree. Pick two dates: it compares the first snapshot of the From day with the
-last one of the To day.
+tree. Pick a date and one of its snapshots on each side. A date starts at its
+first snapshot under From and its last one under To, so all of that day is in.
+Only those two are compared: what changed and changed back between them, or came
+and went, doesn't show.
 Files can be downloaded, and entries restored, from either side. It uses
 `zfs diff` and `btrfs send --no-data`; Live on btrfs compares every file's
 size, date and owner (an `rsync` dry run), which takes longer.
@@ -83,6 +116,13 @@ your own) or custom counts. Only `autosnap_` snapshots are deleted by them, and
 the replication base is always kept. A **Quiet** schedule skips a pool while
 any of its hard drives is spun down (read without waking it), and takes what is
 due once it is awake.
+
+**Coming from sanoid and syncoid**: sanoid's snapshots
+(`autosnap_YYYY-MM-DD_HH:MM:SS_hourly`, `_frequently` and so on) count as this
+plugin's own, so a schedule goes on from them and prunes them by its policy.
+Turn sanoid off first, or both will prune. Syncoid's (`syncoid_<host>_<time>`)
+show as Syncoid and can be the replication base, but no schedule sends or
+deletes them: delete them yourself once syncoid no longer runs.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily or weekly, optionally
@@ -175,8 +215,8 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - **A server that is off** never holds up pruning here. zfs: the last autosnap
   sent is held (`snapshot-browser:<server>/<pool>`, the lock by its name) until
   the next one is sent, so the base outlives any schedule; unticking the server
-  releases it, and so does the lock. btrfs has no holds, so a long absence can
-  outlast the base.
+  releases it, and so does the lock. On btrfs nothing is held for this, so a
+  long absence can outlast the base.
 - **When no base is left**, the next replication sends a full copy by itself.
   btrfs puts it with the other copies. zfs can't receive one on top of an
   existing copy, so the old copy is renamed aside on the other server
@@ -205,8 +245,8 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - Deleted files and folders still in a snapshot show as gray rows where they
   were, and can be restored in place (newest 50 snapshots checked); a deleted
   folder opens its copy in the snapshot
-- The same ghost rows as in the Snapshot Browser, with **Restore**, in the folder
-  they would be in; one from a remote server shows as `<server>/<rel>`
+- The same ghost rows as in the Snapshot Browser, with **Create here**, in the
+  folder they would be in; one from a remote server shows as `<server>/<rel>`
 
 Restores and replicates run as Unraid background tasks, so they can't time out.
 
@@ -237,7 +277,7 @@ Where things are, in `src/`:
 
 | | |
 | --- | --- |
-| `*.page` | the tabs, as Unraid finds them: markup and help text only |
+| `*.page` | the tabs, as Unraid finds them: markup and help text only (`BrowseMarks` and `MainPools` add to Unraid's file browser and Main page) |
 | `javascript/`, `styles/` | one file for each page; `common.js` and `dialogs.js` are shared |
 | `include/actions.php`, `include/actions/` | what the pages post to, one file for each group of commands |
 | `include/lib.php` and the files it loads | pools, listings, replicated copies, holds, schedules, remote servers |

@@ -35,6 +35,9 @@ function like($dir, $src) {
   if ($st) { chmod($dir, $st['mode'] & 07777); chown($dir, $st['uid']); chgrp($dir, $st['gid']); }
 }
 
+// like_share gives folder $dir the mode, owner and group Unraid gives a share's.
+function like_share($dir) { chmod($dir, 0777); chown($dir, 'nobody'); chgrp($dir, 'users'); }
+
 // parents makes the missing folders above $top/$rel, each like the matching
 // one in $store (a pool's .snapshots). A remote server's copies don't carry
 // that: with no $store they are made as Unraid makes a share's folder.
@@ -45,7 +48,7 @@ function parents($top, $rel, $store) {
     if (is_dir("$top$sub")) continue;
     if (!@mkdir("$top$sub", 0755)) fail("Cannot create $top$sub");
     if ($store !== null) like("$top$sub", "$store$sub");
-    else { chmod("$top$sub", 0777); chown("$top$sub", 'nobody'); chgrp("$top$sub", 'users'); }
+    else like_share("$top$sub");
   }
 }
 

@@ -90,6 +90,34 @@
   const alreadyRolledBack = (rel, prev) =>
     info(`${baseName(rel)} is already rolled back`, `Revert it first, or delete ${baseName(prev)} to keep it as it is.`);
 
+  // ---- Add a subvolume or dataset ----
+
+  // addKind: what can be added on pools ([[pool, fs]]), btrfs, zfs or both.
+  function addKind(pools) {
+    const kinds = new Set(pools.map(([, fs]) => kindOf(fs)));
+    if (kinds.size > 1) return 'Dataset/Subvol';
+    return kinds.has('dataset') ? 'Dataset' : 'Subvolume';
+  }
+  // askAdd asks for a name, and which of pools when there are more (with its
+  // filesystem when they differ), creates it and gives done the pool.
+  function askAdd(pools, done) {
+    const [[first]] = pools;
+    const one = pools.length == 1;
+    const kind = addKind(pools);
+    const mixed = kind == 'Dataset/Subvol';
+    const options = pools.map(([p, fs]) => option(p, poolName(p) + (mixed ? ` (${fs})` : '')));
+    const place = pools.every(([p]) => /^disk\d+$/.test(p)) ? 'Disk' : 'Pool';
+    const where = one
+      ? `On <b>${esc(poolName(first))}</b>.`
+      : `${place}: <select id="sb-target">${options.join('')}</select>`;
+    const text = `${where}<br><br>Name, relative to the ${place.toLowerCase()} (use / to nest)`;
+    ask({ title: `Add ${kind}`, type: 'input', confirmButtonText: 'Add', text }, (typed) => {
+      const name = typed.trim();
+      const pool = one ? first : $('#sb-target').val();
+      if (name) post({ cmd: 'create', pool, name }, () => done(pool));
+    });
+  }
+
   // ---- Take a snapshot ----
 
   // The name a blank box gets on the server, shown as a hint.
@@ -119,28 +147,28 @@
     setTimeout(() => $('#sb-name').focus(), 50);
   }
 
-  // ---- Restore one with only snapshots here ----
+  // ---- Create here: one with only snapshots here ----
 
-  // askRestore makes a writable one from a snapshot in list; gives restore the
+  // askCreate makes a writable one from a snapshot in list; gives create the
   // key of the snapshot and, on zfs, the new dataset's name.
   // place: where it is created on btrfs; name: the one offered on zfs.
-  function askRestore({ rel, pool, fs, place, list, name = `${rel}_restored` }, restore) {
+  function askCreate({ rel, pool, fs, place, list, name = `${rel}_restored` }, create) {
     const zfs = fs == 'zfs';
     const text = `Makes a writable ${kindOf(fs)} on <b>${esc(poolName(pool))}</b> from the snapshot below.
       Its snapshots are left as they are, so a replication into them keeps working.
       <br><br>${picker(list, pool)}`;
-    const title = `Restore ${esc(rel)}`;
-    const common = { customClass: 'sb-pickw', confirmButtonText: 'Restore' };
+    const title = `Create ${esc(rel)} here`;
+    const common = { customClass: 'sb-pickw', confirmButtonText: 'Create here' };
     if (zfs) {
       const about = `New dataset name (it is a zfs clone: the snapshot cannot be pruned while the clone exists,
         until you run <b>zfs promote</b> on it):`;
       ask({ ...common, title, type: 'input', inputValue: name, text: text + about }, (typed) => {
         const snap = picked();
-        if (typed.trim()) restore(snap, typed.trim());
+        if (typed.trim()) create(snap, typed.trim());
       });
     } else {
       const about = `It is created at <b>${esc(place)}</b>.`;
-      ask({ ...common, title: `${title}?`, type: 'info', text: text + about }, () => restore(picked()));
+      ask({ ...common, title: `${title}?`, type: 'info', text: text + about }, () => create(picked()));
     }
     wirePicker(list, pool);
   }
@@ -194,5 +222,6 @@
   }
 
   Object.assign(sb, { sources, dayOptions, pickRow, picker, picked, wirePicker });
-  Object.assign(sb, { askSnapshot, askRestore, askReplicate, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack });
+  Object.assign(sb, { addKind, askAdd });
+  Object.assign(sb, { askSnapshot, askCreate, askReplicate, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack });
 })();

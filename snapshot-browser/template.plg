@@ -26,8 +26,6 @@ mkdir -p &emhttp;
 tar -C &emhttp; -xzf /boot/config/plugins/&name;/&name;-&version;.tgz
 chmod +x &emhttp;/scripts/* &emhttp;/event/*
 find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete
-# Replication bases are found on the servers themselves now; drop the old record.
-rm -f /boot/config/plugins/&name;/remote-bases.json
 # Remote servers allowed to send here (Remote tab) into authorized_keys.
 &emhttp;/scripts/remote-keys
 # Scheduled snapshots, then replications: one check every 15 minutes (see the

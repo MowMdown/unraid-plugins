@@ -4,9 +4,9 @@
 (() => {
   const { esc, option, poolName, baseName, info, error, ask, post, pickRow, dayOptions } = sb;
 
-  // The day in an autosnap_ name.
+  // The day in an autosnap_ name, or a held one's (hold_).
   function dayIn(snap) {
-    const m = /^autosnap_(\d{4})(\d\d)(\d\d)-/.exec(snap);
+    const m = /^(?:autosnap|hold)_(\d{4})(\d\d)(\d\d)-/.exec(snap);
     return m ? `${m[1]}-${m[2]}-${m[3]}` : 'other';
   }
 

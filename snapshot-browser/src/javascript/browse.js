@@ -4,8 +4,8 @@
 //   dataset or subvolume its snapshots, Take snapshot, Replicate, Roll back
 // - rows for received copies, and for deleted files still in a snapshot
 $(() => {
-  const { esc, icon, option, count, baseName, kindOf, notHere, trimSlash, size, day, stamp } = sb;
-  const { browseLink, later, success, ask, askSnapshot, askRestore, askReplicate, picker, picked, wirePicker } = sb;
+  const { esc, icon, count, baseName, kindOf, notHere, trimSlash, size, day, stamp } = sb;
+  const { browseLink, later, success, ask, askSnapshot, askCreate, askReplicate, picker, picked, wirePicker } = sb;
   const { dayOptions, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
 
   const dir = new URLSearchParams(location.search).get('dir') || '';
@@ -138,9 +138,10 @@ $(() => {
 
   // Those with only snapshots on this pool (received ones, or of a deleted btrfs
   // subvolume) and nothing writable at their place: a ghost row each, with
-  // Restore, named by its path from here (its own folder may not be there yet).
+  // Create here, named by its path from here (its own folder may not be there
+  // yet).
   // Where the browser already lists the folder (an empty zfs mountpoint), that
-  // row goes ghost instead and gets Restore in its Action menu.
+  // row goes ghost instead and gets Create here in its Action menu.
   function drawReceived() {
     const copies = Object.entries(browser.info.received || {}).filter(([, copy]) => copy.in == browser.here);
     const $foot = $('table.indexer tfoot'); // last on the list: it is loaded
@@ -164,7 +165,7 @@ $(() => {
     const name = path.slice(browser.here.length + 1);
     const here = copy.snaps.filter((x) => x.pool == browser.info.pool); // not those on other pools
     return $(`<tr class="sb-ghost sb-recv" title="${notHere(browser.info.fs)}"><td></td><td>${icon('database')}</td>
-      <td><a class="sb-recv-restore" title="Restore">${icon('undo')}</a>
+      <td><a class="sb-recv-create" title="Create here">${icon('plus')}</a>
       <span>${esc(name)} <small>(not on this pool, ${count(here.length, 'snapshot')})</small></span></td>
       <td colspan="${Math.max(1, columns - 3)}"></td></tr>`).attr({
       'data-path': path,
@@ -172,8 +173,8 @@ $(() => {
       'data-dir': '1',
     });
   }
-  $(document).on('click', '.sb-recv-restore', (e) => {
-    restoreReceived($(e.currentTarget).closest('tr').attr('data-path'));
+  $(document).on('click', '.sb-recv-create', (e) => {
+    createReceived($(e.currentTarget).closest('tr').attr('data-path'));
   });
 
   // ---- Action menu ----
@@ -208,9 +209,9 @@ $(() => {
       if (newer.length) add('Fast forward', 'fa-fast-forward red-text', (p) => goTo(p, newer, [], true));
       if ((list.length || copies.length) && rels[path] !== '')
         add('Roll back', 'fa-backward red-text', (p) => goTo(p, older, copies, false));
-      if (prev?.[path]) add('Revert', 'fa-exchange red-text', revert);
+      if (prev?.[path]) add('Revert', 'fa-retweet red-text', revert);
     }
-    if (received?.[path]) add('Restore', 'fa-undo', restoreReceived);
+    if (received?.[path]) add('Create here', 'fa-plus', createReceived);
     // A pool or drive's own folder opens the Snapshot Browser there.
     const pool = path.replace(/^\/mnt\//, '');
     if (pools?.includes(pool))
@@ -322,15 +323,15 @@ $(() => {
     );
   }
 
-  function restoreReceived(path) {
+  function createReceived(path) {
     const { fs, pool, received } = browser.info;
     const { rel, fetched, snaps } = received[path];
     // Fetched ones show only where the dataset is gone: its own name is free.
     const names = fetched ? { rel: fetched, name: fetched } : { rel };
-    askRestore({ ...names, pool, fs, place: path, list: snaps }, (snap, name) =>
+    askCreate({ ...names, pool, fs, place: path, list: snaps }, (snap, name) =>
       browser.post({ cmd: 'restorevol', rel, snap, name }, (reply) => {
-        if (reply.task) runTask(reply.task, `Restore ${baseName(path)}`);
-        else success('Restored', reply.msg || '', reloadList);
+        if (reply.task) runTask(reply.task, `Create ${baseName(path)} here`);
+        else success('Created', reply.msg || '', reloadList);
       }),
     );
   }
