@@ -10,7 +10,7 @@ $away = [];     // mount => btrfs copies on other pools
 $ro = [];       // read-only paths, shown with a lock
 $rels = [];     // mount => name in the pool, for Take snapshot and Replicate
 $prev = [];     // mount => what a zfs rollback set aside, for Revert
-$received = []; // where one with only snapshots here would be => its ghost row, with Restore
+$received = []; // where one with only snapshots here would be => its ghost row, with Create here
 
 if ($fs == 'btrfs' && is_dir("$top/.snapshots")) $marks["$top/.snapshots"] = 'store';
 foreach ($items as $rel => $it) {

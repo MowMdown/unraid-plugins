@@ -50,9 +50,9 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   base**, is blue with a link icon, and Prune keeps it unless you tick *Also
   delete replication bases*
 - Snapshots received from another pool or server, or left by a deleted btrfs
-  subvolume, show as a ghost row with **Restore**, which makes a writable
-  subvolume (btrfs) or a clone (zfs) from one of them. The row is only on the
-  pools that hold such snapshots
+  subvolume, show as a ghost row with **Create here**, which makes a
+  writable subvolume (btrfs) or a clone (zfs) from one of them. The row is only
+  on the pools that hold such snapshots
 
 ## Snapshot Browser (Settings → User Utilities)
 
@@ -67,16 +67,17 @@ schedules.
 ### On the Main page
 
 Under each pool's disks, **Datasets and snapshots** (btrfs: **Subvolumes and
-snapshots**) opens that pool's tree, with Browse, Snapshot and, beside the line,
-**Add Dataset** (btrfs: **Add Subvolume**). The Snapshot Browser's Show folders,
-Relative and Destructive mode count here too: folders have Convert, and
-Destructive mode adds Delete, Rollback and Revert. The icon beside
-the line opens the Snapshot Browser for the rest. It starts collapsed,
-and nothing is read from a pool until you open it. Used and Free show as bars
-or text, as Unraid's own rows do (Display Settings). Free is what the dataset
-or subvolume can still grow by, within its quota if it has one; btrfs needs
-quotas on for sizes. **Show on Main** above the Snapshot Browser's table turns
-it off. A boot pool doesn't have it.
+snapshots**) opens that pool's tree, with Browse, Snapshot, Create here (on one
+that is only there as snapshots) and, beside the line, **Add Dataset** (btrfs:
+**Add Subvolume**). The Snapshot Browser's Show folders, Relative and
+Destructive mode count here too: folders have Convert, and Destructive mode
+adds Delete, Rollback and Revert. The icon beside the line opens the Snapshot
+Browser for the rest. It starts collapsed, and nothing is read from a pool
+until you open it. Used and Free show as bars or text, as Unraid's own rows do
+(Display Settings). Free is what the dataset or subvolume can still grow by,
+within its quota if it has one; btrfs needs quotas on for sizes. **Show on
+Main** above the Snapshot Browser's table turns it off. A boot pool doesn't
+have it.
 
 The array has one such line below its last disk, when it has btrfs or zfs
 disks. It lists each of those as a pool, collapsed: a disk is read when you
@@ -228,8 +229,8 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - Deleted files and folders still in a snapshot show as gray rows where they
   were, and can be restored in place (newest 50 snapshots checked); a deleted
   folder opens its copy in the snapshot
-- The same ghost rows as in the Snapshot Browser, with **Restore**, in the folder
-  they would be in; one from a remote server shows as `<server>/<rel>`
+- The same ghost rows as in the Snapshot Browser, with **Create here**, in the
+  folder they would be in; one from a remote server shows as `<server>/<rel>`
 
 Restores and replicates run as Unraid background tasks, so they can't time out.
 

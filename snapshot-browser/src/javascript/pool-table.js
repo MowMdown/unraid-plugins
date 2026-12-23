@@ -47,7 +47,7 @@
     `<a data-a="${name}"${cls && ` class="${cls}"`} title="${esc(title)}">${icon(glyph)}</a>`;
   // An icon is always in the slot of its kind, empty on a row without it, so
   // they line up from row to row. main is what a row is mostly for: snapshot,
-  // restore, hold or convert. back is roll back, fast forward or revert.
+  // create here, hold or convert. back is roll back, fast forward or revert.
   const SLOTS = ['browse', 'main', 'send', 'rename', 'delete', 'back'];
   const MAIN_SLOTS = ['browse', 'main', 'delete', 'back'];
   const checkbox = (cls, attrs, checked, title = '') =>
@@ -64,9 +64,9 @@
 
   // page is what the tables share: {multi, changed(), destructive(on),
   // columnWidths(), and those of remotes() below}, see pools.js and main.js.
-  // Main also has brief, for no Hold, Restore, Replicate and Rename icons and no
-  // pool row, and bars (see bar). For the array it has multi, for a row for each
-  // disk, and array.
+  // Main also has brief, for no Hold, Replicate and Rename icons and no pool
+  // row, and bars (see bar). For the array it has multi, for a row for each disk,
+  // and array.
   class PoolTable {
     constructor($body, pool, index, page) {
       this.columns = page.brief ? MAIN_COLUMNS : COLUMNS;
@@ -365,10 +365,6 @@
       const names = this.page.brief ? MAIN_SLOTS : SLOTS;
       return names.map((slot) => `<span>${icons[slot] || ''}</span>`).join('');
     }
-    // The icons of a row; on a brief page main only when it is Snapshot.
-    icons(icons, snapshot = false) {
-      return this.slots(this.page.brief && !snapshot ? { ...icons, main: '' } : icons);
-    }
     itemActions(rel) {
       const it = this.items[rel];
       const root = rel === '';
@@ -376,11 +372,11 @@
       // An orphan opens its folder in .snapshots, with those it is restored from.
       const stored = it.orphan && this.data.store;
       const icons = { browse: browseLink(it.mnt || (stored ? `${this.data.store}/${rel}` : null)) };
-      // A received copy is only restored (or, zfs, deleted): snapshotting or
+      // A received copy only has Create here (and, zfs, Delete): snapshotting or
       // renaming it would break the next incremental receive. A zfs
       // one a rollback set aside is only reverted to or deleted.
       const live = !it.store && !it.recv && !prev;
-      if (it.recv && Object.keys(it.snaps).length) icons.main = action('restorevol', 'undo', 'Restore');
+      if (it.recv && Object.keys(it.snaps).length) icons.main = action('restorevol', 'random', 'Create here');
       if (live) icons.main = action('snapshot', 'camera', 'Snapshot');
       // The pool itself is never sent: what is next to its camera is free.
       if (root && this.data.quota == 'off')
@@ -394,8 +390,8 @@
         icons.delete = action('delete', 'trash', why || 'Delete', why ? 'sb-blocked' : 'sb-danger');
       }
       if (this.data.destructive && prev)
-        icons.back = action('revert', 'exchange', `Revert ${it.prev} to this`, 'sb-danger');
-      return this.icons(icons, live);
+        icons.back = action('revert', 'retweet', `Revert ${it.prev} to this`, 'sb-danger');
+      return this.slots(icons);
     }
     // noDelete says why a subvolume/dataset can't be deleted yet: snapshots or
     // other subvolumes/datasets inside it ('' when it can). zfs snapshots are
@@ -519,7 +515,7 @@
       const sn = it.snaps[snap];
       const live = !it.recv && !it.orphan && !it.prev;
       const icons = { browse: browseLink(sn.path) };
-      if (this.zfs) {
+      if (this.zfs && !this.page.brief) {
         const holds = otherHolds(sn);
         icons.main = holds.length
           ? action('release', 'thumb-tack', `Release (held by ${holds.join(', ')})`, 'sb-held')
@@ -534,7 +530,7 @@
         icons.back = this.isNewer(rel, snap)
           ? action('rollback', 'fast-forward', 'Fast forward to this snapshot', 'sb-danger')
           : action('rollback', 'backward', 'Roll back to this snapshot', 'sb-danger');
-      return this.icons(icons);
+      return this.slots(icons);
     }
     // Ahead of the subvolume (btrfs, after a rollback; see listing.php): going
     // to it is a fast forward.

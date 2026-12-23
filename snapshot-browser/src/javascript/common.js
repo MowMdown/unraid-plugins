@@ -28,7 +28,7 @@ window.sb = (() => {
   const kindOf = (fs) => (fs == 'zfs' ? 'dataset' : 'subvolume');
   // The tooltip of a ghost row: received, or a deleted btrfs subvolume.
   const notHere = (fs) =>
-    `This ${kindOf(fs)} doesn't exist here, but this pool has snapshots of it. Restore makes a writable copy here.`;
+    `This ${kindOf(fs)} doesn't exist here, but this pool has snapshots of it. Create here makes a writable copy.`;
 
   function size(bytes) {
     if (bytes === null || bytes === undefined) return '';

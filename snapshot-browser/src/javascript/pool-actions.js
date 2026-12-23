@@ -3,7 +3,7 @@
 // dataset (rel), its snapshot and, on a plain folder's row, the folder.
 (() => {
   const { esc, count, poolName, baseName, when, ask, error, info, success } = sb;
-  const { askSnapshot, askRestore, askReplicate, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
+  const { askSnapshot, askCreate, askReplicate, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
   const { sentTo } = SbPoolTable;
 
   const BASE_WARNING =
@@ -75,15 +75,15 @@
       const list = [...here, ...away];
       const place = `${poolName(pool)}/${rel}`;
       const names = it.fetched ? { rel: it.fetched, ...(table.items[it.fetched] ? {} : { name: it.fetched }) } : { rel };
-      askRestore({ ...names, pool, fs: table.data.fs, place, list }, (snap, name) =>
+      askCreate({ ...names, pool, fs: table.data.fs, place, list }, (snap, name) =>
         table.post({ cmd: 'restorevol', rel, snap, name }, (reply) => {
           if (reply.task) {
-            runTask(table, reply, `Restore ${rel}`);
+            runTask(table, reply, `Create ${rel} here`);
             return;
           }
           table.expand([rel]);
           table.load();
-          if (reply.msg) success('Restored', reply.msg);
+          if (reply.msg) success('Created', reply.msg);
         }),
       );
     },
@@ -117,7 +117,7 @@
           are deleted.`;
       else if (fetched) text = `This deletes the snapshot fetched for <b>${esc(fetched)}</b>.`;
       else if (!table.zfs && n)
-        text += ` Its ${count(n, 'snapshot')} ${n == 1 ? 'stays' : 'stay'} in .snapshots, and Restore can bring it
+        text += ` Its ${count(n, 'snapshot')} ${n == 1 ? 'stays' : 'stay'} in .snapshots, and Create here can bring it
           back from ${n == 1 ? 'it' : 'them'}.`;
       askTyped(`Delete ${esc(rel)}?`, text, rel, () => table.post({ cmd: 'delete', rel }, reload(table)));
     },

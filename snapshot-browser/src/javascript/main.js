@@ -21,9 +21,9 @@ $(() => {
     free: (text < 10 ? text % 10 != 0 : text % 10 == 0) && ((free) => color(100 - free)),
   };
 
-  // What the tables share, as in pools.js. brief: only Browse, Snapshot and
-  // Convert, and in Destructive mode Delete, Rollback and Revert; the rest is
-  // done in the Snapshot Browser.
+  // What the tables share, as in pools.js. brief: only Browse, Snapshot,
+  // Create here and Convert, and in Destructive mode Delete, Rollback and Revert;
+  // the rest is done in the Snapshot Browser.
   const remotes = SbPoolTable.remotes(() => views.flatMap((view) => view.tables));
   const page = {
     ...remotes,

@@ -58,7 +58,7 @@ case 'delete':
     must(array_merge(['zfs', 'destroy'], $prev ? ['-r'] : [], [$ds]));
   } else {
     // btrfs snapshots in .snapshots/<rel> are subvolumes of their own and
-    // stay (Restore brings the subvolume back from them). Only subvolumes
+    // stay (Create here brings the subvolume back from them). Only subvolumes
     // inside this one stop it: btrfs won't delete a subvolume holding them.
     $inside = [];
     foreach ($items as $k => $it) {

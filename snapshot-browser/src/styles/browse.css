@@ -17,14 +17,14 @@ tr.sb-gone td.sb-hname span {
   font-style: italic;
 }
 tr.sb-hist a,
-a.sb-recv-restore {
+a.sb-recv-create {
   cursor: pointer;
 }
 tr.sb-hist td.sb-under {
   padding-left: 28px;
 }
 a.sb-hist-restore,
-a.sb-recv-restore {
+a.sb-recv-create {
   margin-right: 8px;
 }
 
