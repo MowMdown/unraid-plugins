@@ -9,8 +9,8 @@
 //   mnt     where it is mounted, or null
 //   ro      read-only
 //   snaps   its snapshots, oldest first: name => [used, created, taken, ro,
-//           path, on zfs guid and holds, and on btrfs ahead: going to it
-//           is a fast forward]
+//           path, holds (the tags of a held one, see holds.php), on zfs
+//           guid, and on btrfs ahead: going to it is a fast forward]
 //   recv    received by a replication, not one of this pool's own
 //   orphan  btrfs: only a .snapshots/<rel> folder, no subvolume <rel> here
 //   from    where a received one came from: <pool>/<rel>, or
@@ -131,6 +131,7 @@ function btrfs_listing($top, $sizes) {
     // snapshot it copies was (the time in its name).
     $items[$rel]['snaps'][$name] = ['used' => $sized[$sv['id']]['exclusive'] ?? null, 'ro' => isset($ro[$p]),
       'created' => $created, 'taken' => named_time($name) ?? $created, 'path' => "$top/$p"];
+    if (is_held_name($name)) $items[$rel]['snaps'][$name]['holds'] = [HOLD_TAG];
   }
   foreach ($items as $rel => &$it) {
     uasort($it['snaps'], fn($a, $b) => $a['taken'] <=> $b['taken']);

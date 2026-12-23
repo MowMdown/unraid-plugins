@@ -8,13 +8,13 @@
   // Holds of the replication, on the last autosnap sent to a remote server:
   // snapshot-browser:<server>/<pool> (hold_tag in holds.php).
   const SENT = /^snapshot-browser:(?=[^/]+\/)/;
-  // The period at the end of an autosnap_ name: h, d... now, hourly, daily...
-  // in older names.
+  // The period at the end of an autosnap_ name, or a held btrfs one's (hold_):
+  // h, d... now, hourly, daily... in older names.
   const PERIODS = { f: 'Frequent', h: 'Hourly', d: 'Daily', w: 'Weekly', m: 'Monthly', y: 'Yearly' };
   const OLD_PERIODS = { frequent: 'f', freq: 'f', hourly: 'h', daily: 'd', weekly: 'w', monthly: 'm', yearly: 'y' };
 
   function interval(snap) {
-    const m = /^autosnap_.+_([a-z]+)$/.exec(snap);
+    const m = /^(?:autosnap|hold)_[\d:_-]+_([a-z]+)$/.exec(snap);
     return m ? PERIODS[OLD_PERIODS[m[1]] || m[1]] || '' : '';
   }
   // The counts a policy keeps, as "24H 7D 4W 3M", and in words for the tooltip.
@@ -488,7 +488,9 @@
     snapName(snap, sn) {
       let name = esc(snap);
       if (sn.holds?.length) {
-        const title = `Held by ${sn.holds.join(', ')}: zfs will not delete it until released`;
+        const title = this.zfs
+          ? `Held by ${sn.holds.join(', ')}: zfs will not delete it until released`
+          : 'Held: Snapshot Browser will not delete it until released';
         name = `<span class="sb-held" title="${esc(title)}">${name}</span>`;
       } else if (sn.base) name = `<span class="sb-base">${name}</span>`;
       if (sn.base) {
@@ -510,11 +512,15 @@
       const sn = it.snaps[snap];
       const live = !it.recv && !it.orphan && !it.prev;
       const icons = { browse: browseLink(sn.path) };
-      if (this.zfs) {
-        const holds = otherHolds(sn);
-        icons.main = holds.length
-          ? action('release', 'thumb-tack', `Release (held by ${holds.join(', ')})`, 'sb-held')
-          : action('hold', 'thumb-tack', 'Hold: zfs will not delete it until released');
+      const holds = otherHolds(sn);
+      if (holds.length) {
+        const title = this.zfs ? `Release (held by ${holds.join(', ')})` : 'Release: gives it its own name back';
+        icons.main = action('release', 'thumb-tack', title, 'sb-held');
+      } else {
+        const title = this.zfs
+          ? 'Hold: zfs will not delete it until released'
+          : 'Hold: renames it to hold_…, and Snapshot Browser will not delete it until released';
+        icons.main = action('hold', 'thumb-tack', title);
       }
       if (live && sn.ro && !sn.recv && rel !== '' && this.canReplicate)
         icons.send = action('replicate', 'clone', 'Send this snapshot to another pool or a remote server');

@@ -218,10 +218,10 @@ function period_start($p, $t) {
 }
 
 // autosnap_due lists the periods that need a snapshot now: kept (> 0)
-// and none taken since the period started.
+// and none taken since the period started, one held since included.
 function autosnap_due($keep, $names, $now) {
   $have = [];
-  foreach ($names as $n) if ($a = autosnap_parse($n)) $have[$a[1]][] = $a[0];
+  foreach ($names as $n) if ($a = autosnap_parse(own_name($n))) $have[$a[1]][] = $a[0];
   $due = [];
   foreach (PERIODS as $p) {
     if ($keep[$p] <= 0) continue;

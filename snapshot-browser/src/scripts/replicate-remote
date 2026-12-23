@@ -48,7 +48,7 @@ stream() {
 send_one() {
     local send st sum size
     if [ "$fs" = zfs ]; then send=(zfs send "${raw[@]}" ${prev:+-i "@$prev"} "$src@$1")
-    else send=(btrfs send -q ${prev:+-p "$sdir/$prev"} "$sdir/$1"); fi
+    else send=(btrfs send -q ${prev:+-p "$(path_now "$prev")"} "$sdir/$1"); fi
     rm -f "$tmp/sum"
     in_background stream "$1"
     grep -v '^At subvol' "$tmp/send.err"

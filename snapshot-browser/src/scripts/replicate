@@ -38,7 +38,7 @@ send_btrfs() {
     : >"$(mark "$tdir/$1")" || fail "cannot mark $tdir/$1 as receiving"
     partial="$tdir/$1"
     if [ -n "$prev" ]; then
-        in_background send_recv btrfs send -p "$sdir/$prev" "$sdir/$1" -- btrfs receive "$tdir"
+        in_background send_recv btrfs send -p "$(path_now "$prev")" "$sdir/$1" -- btrfs receive "$tdir"
     else
         in_background send_recv btrfs send "$sdir/$1" -- btrfs receive "$tdir"
     fi || return

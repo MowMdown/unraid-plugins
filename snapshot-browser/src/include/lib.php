@@ -11,7 +11,7 @@ require_once __DIR__.'/listing.php';    // what is on a pool
 require_once __DIR__.'/copies.php';     // snapshots that pools share
 require_once __DIR__.'/renames.php';    // older names of a file
 require_once __DIR__.'/place.php';      // putting a subvolume or dataset in place
-require_once __DIR__.'/holds.php';      // zfs holds
+require_once __DIR__.'/holds.php';      // held snapshots
 require_once __DIR__.'/schedules.php';  // snapshot and replication schedules
 require_once __DIR__.'/remote.php';     // remote servers
 require_once __DIR__.'/ssh.php';        // logging in to them, and their keys here
@@ -173,9 +173,9 @@ function stamp_time($s) {
 }
 
 // named_time is when a snapshot was taken by its name, for the names this
-// plugin gives (autosnap_, manual_, rollback_); null for others.
+// plugin gives (autosnap_, manual_, rollback_), held or not; null for others.
 function named_time($name) {
-  return preg_match('/^(autosnap|manual|rollback)_'.STAMP.'(_[a-z]+)?$/', $name, $m) ? stamp_time($m[2]) : null;
+  return preg_match('/^(autosnap|manual|rollback)_'.STAMP.'(_[a-z]+)?$/', own_name($name), $m) ? stamp_time($m[2]) : null;
 }
 
 // stamp is the time part of the names this plugin writes now.

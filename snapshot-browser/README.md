@@ -12,9 +12,16 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   both kinds of pools are listed) above the table. New ones get the
   owner and permissions of an Unraid share (nobody:users, 777)
 - Rename; take and rename snapshots
-- zfs: **Hold** a snapshot (the pin; held ones show orange) so nothing deletes
-  it, not Prune, schedules or `zfs destroy`, until it is released. The hold is
-  tagged `snapshot-browser:manual`. btrfs has no holds.
+- **Hold** a snapshot (the pin; held ones show orange) so Prune, schedules and
+  Delete leave it alone until it is released.
+  - zfs: a `zfs hold` tagged `snapshot-browser:manual`, so `zfs destroy` refuses
+    it too
+  - btrfs has no holds, so it is renamed: `autosnap_<time>_h` becomes
+    `hold_<time>_h`, any other `<name>` becomes `hold_<name>`, and Release gives
+    the old name back. Only this plugin goes by it: `btrfs subvolume delete`
+    still works. A held one takes none of the policy's counts, and once released
+    the schedule prunes it as any other. One not replicated yet isn't sent while
+    held. Deleting the subvolume leaves it, and Create here can use it
 - **Destructive mode** (switch above the table, off by default) shows Delete,
   and on each snapshot **Rollback**. zfs keeps what the dataset was as
   `<name>_rollback_<time>` beside it (not mounted, so it isn't a share),
@@ -199,8 +206,8 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - **A server that is off** never holds up pruning here. zfs: the last autosnap
   sent is held (`snapshot-browser:<server>/<pool>`, the lock by its name) until
   the next one is sent, so the base outlives any schedule; unticking the server
-  releases it, and so does the lock. btrfs has no holds, so a long absence can
-  outlast the base.
+  releases it, and so does the lock. On btrfs nothing is held for this, so a
+  long absence can outlast the base.
 - **When no base is left**, the next replication sends a full copy by itself.
   btrfs puts it with the other copies. zfs can't receive one on top of an
   existing copy, so the old copy is renamed aside on the other server

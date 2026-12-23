@@ -181,14 +181,23 @@ deleted_here() {
     if [ "$fs" = zfs ]; then zfs list -H "$src" >/dev/null 2>&1 && ! zfs list -H "$src@$1" >/dev/null 2>&1
     else [ -d "$sdir" ] && [ ! -e "$sdir/$1" ]; fi
 }
+# path_now <snapshot>: where a btrfs one is now. Hold and Release rename it (see
+# include/holds.php), also the one the next send builds on during a long send.
+path_now() {
+    local name
+    for name in "$1" "hold_${1#autosnap_}" "autosnap_${1#hold_}" "${1#hold_}"; do
+        [ -e "$sdir/$name" ] && { echo "$sdir/$name"; return; }
+    done
+    echo "$sdir/$1"
+}
 # skip_deleted <snapshot>: autosnap prunes while a long send goes on, also what
-# still waits to be sent. That one is passed over, as the next one's changes
-# cover it; only the one picked to be sent has to be there. False when it is
-# still here.
+# still waits to be sent, and on btrfs a hold renames it. That one is passed
+# over, as the next one's changes cover it; only the one picked to be sent has
+# to be there. False when it is still here.
 skip_deleted() {
     deleted_here "$1" || return
-    [ "$1" != "$want" ] || fail "$1 was deleted here before it could be sent"
-    say "  skipped $1: deleted here before it could be sent"
+    [ "$1" != "$want" ] || fail "$1 was deleted or renamed here before it could be sent"
+    say "  skipped $1: deleted or renamed here before it could be sent"
 }
 # take_autosnap <suffix>: takes one now, to be sent.
 take_autosnap() {

@@ -1,6 +1,10 @@
 <?php
-// zfs holds: a held snapshot can't be destroyed. Part of lib.php.
-// Whose a hold is shows in its tag:
+// Holds: a held snapshot is not deleted until it is released. Part of lib.php.
+// btrfs has none of its own: there a hold is a name that starts with hold_,
+// which only this plugin goes by. An autosnap_<time>_<period> becomes
+// hold_<time>_<period>, so no schedule counts or sends it; any other <name>
+// becomes hold_<name>.
+// On zfs, whose a hold is shows in its tag:
 //   snapshot-browser:manual           the Hold action (older versions left
 //                                     out the :manual)
 //   snapshot-browser:<server>/<pool>  scripts/replicate-remote, on the
@@ -8,6 +12,16 @@
 //       here to build on however long that server is off
 //   anything else                     not ours
 const HOLD_TAG = 'snapshot-browser:manual';
+
+// held_name and own_name: a btrfs snapshot's name while held, and without the
+// hold (the same for one that isn't held).
+function held_name($snap) { return 'hold_'.preg_replace('/^autosnap_(?='.STAMP.'_[a-z]+$)/', '', $snap); }
+function own_name($snap) {
+  if (!is_held_name($snap)) return $snap;
+  $name = substr($snap, strlen('hold_'));
+  return preg_match('/^'.STAMP.'_[a-z]+$/', $name) ? "autosnap_$name" : $name;
+}
+function is_held_name($snap) { return (bool)preg_match('/^hold_[A-Za-z0-9_]/', $snap); }
 
 // hold_tags lists the holds on $snaps (full names) as [snapshot, tag].
 function hold_tags($snaps) {
