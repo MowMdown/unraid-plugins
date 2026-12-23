@@ -3,15 +3,16 @@
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
 <!ENTITY version   "2026.12.23">
-<!ENTITY md5       "4759f21568128cefbfbaf0bc0e6da808">
+<!ENTITY md5       "62bce428d4698356c4e8446e0313c2d0">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
 ]>
-<PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&pluginURL;" support="&gitURL;/issues" icon="camera" min="7.0.0">
+<PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&pluginURL;" support="https://forums.unraid.net/topic/201646-plugin-snapshot-browser-zfs-btrfs-snapshots-subvolumes-and-datasets/" icon="camera" min="7.0.0">
 
 <CHANGES>
 ###&version;
+- Changed: the plugin's support link opens its thread on the Unraid forum, no longer GitHub issues
 - Added: under the number of snapshots, the Snapshots column shows what the policy of the snapshot schedule keeps: 24H 7D 4W 3M is 24 hourly, 7 daily, 4 weekly and 3 monthly (F frequent, Y yearly). Dimmed when the schedule is off; the tooltip names the policy
 - Changed: the icons in the Actions column are closer together, and the column is narrower
 - Fixed: every row of the table is as high, and the checkboxes and icons are centered in it
