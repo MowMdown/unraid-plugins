@@ -79,19 +79,24 @@ if [ "$fs" = zfs ] && ! $exists && [[ $rel == */* ]]; then
     zfs create -p "${dst%/*}" || fail "create ${dst%/*}"
 fi
 
-prev=$base
+prev=$base sent=0
 for n in "${after[@]}"; do
+    skip_deleted "$n" && continue
     if [ -n "$prev" ]; then
         say "Sending $n (changes since $prev)"
     else
         need_space "$free" "$tpool" "$n"
         say "Full send of $n"
     fi
-    "send_$fs" "$n" || { drop_partial; fail "send/receive of $n"; }
-    partial="" prev=$n
+    if ! "send_$fs" "$n"; then
+        drop_partial
+        skip_deleted "$n" && continue
+        fail "send/receive of $n"
+    fi
+    partial="" prev=$n sent=$((sent + 1))
     [ "${made##*[@/]}" = "$n" ] && made=""
     say "  received $n on $tpool"
 done
 # Tag the copy with where it came from, for the Datasets tab.
-if [ "$fs" = zfs ]; then zfs set snapshot-browser:from="$src" "$dst" || say "Could not tag $dst with its source"; fi
-say "Done: $spool/$rel to $tpool (${#after[@]} sent)"
+if [ "$fs" = zfs ] && [ "$sent" -gt 0 ]; then zfs set snapshot-browser:from="$src" "$dst" || say "Could not tag $dst with its source"; fi
+say "Done: $spool/$rel to $tpool ($sent sent)"

@@ -81,9 +81,11 @@ due once it is awake.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily or weekly, optionally
-recursive. A second cron check (`scripts/autorepl`, its own lock, so a long
-send never holds up snapshots) runs each one once its period has begun and
-sends the source's new autosnaps, under the same names. The target's **Prune
+recursive. The same cron check runs it (`scripts/autorepl`) after the snapshots
+are taken, in the background and with its own lock, so a long send never holds
+up snapshots. Each one runs once its period has begun and sends the source's
+new autosnaps, under the same names; one that is pruned while it waits to be
+sent is skipped. The target's **Prune
 policy** keeps the copies the source still has (Mirror source) or its own
 counts per period; a snapshot schedule on the target never prunes received
 copies. The shared replication base is never deleted on either end, nor is a

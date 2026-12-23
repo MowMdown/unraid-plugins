@@ -34,6 +34,17 @@ function start($name, $busy) {
   }
   if (stopping()) { say('the array is stopping; skipping'); exit(0); }
 }
+// wait_for waits until no run has the lock $name ($busy is said when one does).
+function wait_for($name, $busy) {
+  $other = fopen("/var/run/$name.lock", 'c');
+  if (!$other) return;
+  for ($said = false; !flock($other, LOCK_SH | LOCK_NB); sleep(1)) {
+    if (stopping()) { say('stopping; skipping'); exit(0); }
+    if (!$said) say($busy);
+    $said = true;
+  }
+  fclose($other);
+}
 // stopping: the array is (event/stopping), or the plugin is being removed
 // (SIGTERM). go_on is called before each step and ends the run then.
 function stopping() { return $GLOBALS['stop'] || file_exists(STOPPING); }
