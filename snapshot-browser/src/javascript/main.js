@@ -58,13 +58,12 @@ $(() => {
     const kinds = new Set(pools.map(([, fs]) => kindOf(fs)));
     const names = ['subvolume', 'dataset'].filter((kind) => kinds.has(kind)).map((kind) => `${kind}s`);
     const title = names.length > 1 ? 'Dataset/Subvol & Snapshots' : `${names[0]} and snapshots`;
-    const url = `/Settings/SnapshotManager${array ? '' : `?pool=${encodeURIComponent(pools[0][0])}`}`;
     const $body = $(
       `<tbody class="sb-main"><tr><td colspan="10">
         <a class="sb-open">${icon('plus-square-o')} ${title[0].toUpperCase()}${esc(title.slice(1))}</a>
         <span class="sb-tools" style="display:none"><a class="sb-add">${icon('plus')} Add ${addKind(pools)}</a>
         <a class="sb-reload" title="Refresh">${icon('refresh')}</a>
-        <a href="${esc(url)}" title="Open in the Snapshot Browser">${icon('external-link')}</a></span>
+        <a href="/Settings/SnapshotManager" title="Open in the Snapshot Browser">${icon('external-link')}</a></span>
         <div class="sb-view" style="display:none">${tableHtml}</div></td></tr></tbody>`,
     ).insertAfter($after);
     const view = { $table: $body.find('.sb-table'), tables: [] };
