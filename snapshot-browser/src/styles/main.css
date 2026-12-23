@@ -52,9 +52,13 @@ table.disk_status .sb-main > tr > td:last-child {
 .sb-main .sb-table .sb-cb {
   display: none;
 }
+/* Narrower than in the Snapshot Browser, so all icons fit next to Used and Free. */
 .sb-main .sb-table col.c-repl {
   width: 150px;
 }
-.sb-main .sb-table col.c-act {
-  width: 112px;
+.sb-main .sb-table col.c-int {
+  width: 70px;
+}
+.sb-main .sb-table col.c-type {
+  width: 78px;
 }

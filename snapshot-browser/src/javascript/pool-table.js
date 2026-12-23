@@ -49,7 +49,6 @@
   // they line up from row to row. main is what a row is mostly for: snapshot,
   // create here, hold or convert. back is roll back, fast forward or revert.
   const SLOTS = ['browse', 'main', 'send', 'rename', 'delete', 'back'];
-  const MAIN_SLOTS = ['browse', 'main', 'delete', 'back'];
   const checkbox = (cls, attrs, checked, title = '') =>
     `<td class="sb-cb"><input type="checkbox" class="${cls}" ${attrs}${checked ? ' checked' : ''}` +
     `${title && ` title="${title}"`}></td>`;
@@ -64,9 +63,8 @@
 
   // page is what the tables share: {multi, changed(), destructive(on),
   // columnWidths(), and those of remotes() below}, see pools.js and main.js.
-  // Main also has brief, for no Hold, Replicate and Rename icons and no pool
-  // row, and bars (see bar). For the array it has multi, for a row for each disk,
-  // and array.
+  // Main also has brief, for its columns and no pool row, and bars (see bar). For
+  // the array it has multi, for a row for each disk, and array.
   class PoolTable {
     constructor($body, pool, index, page) {
       this.columns = page.brief ? MAIN_COLUMNS : COLUMNS;
@@ -362,8 +360,7 @@
     }
 
     slots(icons) {
-      const names = this.page.brief ? MAIN_SLOTS : SLOTS;
-      return names.map((slot) => `<span>${icons[slot] || ''}</span>`).join('');
+      return SLOTS.map((slot) => `<span>${icons[slot] || ''}</span>`).join('');
     }
     itemActions(rel) {
       const it = this.items[rel];
@@ -502,11 +499,9 @@
       }
       const sent = sentTo(sn);
       if (sent.length) {
-        // On a brief page it is released only where Delete shows, which needs that.
-        const [click, release] =
-          this.page.brief && !this.data.destructive ? ['', ''] : [' Click to release it.', ' data-a="releasesent"'];
-        const title = `Held as the last autosnap sent to ${sent.join(', ')}, until the next one is sent.${click}`;
-        name += ` <a${release} title="${esc(title)}"><i class="fa fa-lock sb-held"></i></a>`;
+        const title =
+          `Held as the last autosnap sent to ${sent.join(', ')}, until the next one is sent. ` + 'Click to release it.';
+        name += ` <a data-a="releasesent" title="${esc(title)}"><i class="fa fa-lock sb-held"></i></a>`;
       }
       return name;
     }
@@ -515,7 +510,7 @@
       const sn = it.snaps[snap];
       const live = !it.recv && !it.orphan && !it.prev;
       const icons = { browse: browseLink(sn.path) };
-      if (this.zfs && !this.page.brief) {
+      if (this.zfs) {
         const holds = otherHolds(sn);
         icons.main = holds.length
           ? action('release', 'thumb-tack', `Release (held by ${holds.join(', ')})`, 'sb-held')
@@ -544,7 +539,7 @@
     used(bytes) {
       const text = size(bytes) || '—';
       if (text != '—' || this.data.quota != 'off') return text;
-      const where = this.page.brief ? ' in the Snapshot Browser' : '';
+      const where = this.top < 0 ? ' in the Snapshot Browser' : '';
       return `<span title="Sizes need btrfs quotas: use Show sizes (the pie icon) on the pool row${where}">—</span>`;
     }
 

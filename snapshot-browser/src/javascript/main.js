@@ -21,9 +21,8 @@ $(() => {
     free: (text < 10 ? text % 10 != 0 : text % 10 == 0) && ((free) => color(100 - free)),
   };
 
-  // What the tables share, as in pools.js. brief: only Browse, Snapshot,
-  // Create here and Convert, and in Destructive mode Delete, Rollback and Revert;
-  // the rest is done in the Snapshot Browser.
+  // What the tables share, as in pools.js. brief: Main's columns, and no row for
+  // the pool itself.
   const remotes = SbPoolTable.remotes(() => views.flatMap((view) => view.tables));
   const page = {
     ...remotes,
@@ -40,8 +39,8 @@ $(() => {
       views.forEach(({ $table }) => {
         $table.find('col.c-name').css('width', `${nameWidth}px`);
         $table.find('col.c-snaps').css('width', `${snapsWidth}px`);
-        // The rest: 597px of other columns, and about 16% for Used and Free.
-        $table.css('min-width', `${Math.ceil((nameWidth + snapsWidth + 597) / 0.84)}px`);
+        // The rest: 636px of other columns, and about 16% for Used and Free.
+        $table.css('min-width', `${Math.ceil((nameWidth + snapsWidth + 636) / 0.84)}px`);
       });
     },
   };

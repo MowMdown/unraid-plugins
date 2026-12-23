@@ -67,12 +67,12 @@ schedules.
 ### On the Main page
 
 Under each pool's disks, **Datasets and snapshots** (btrfs: **Subvolumes and
-snapshots**) opens that pool's tree, with Browse, Snapshot, Create here (on one
-that is only there as snapshots) and, beside the line, **Add Dataset** (btrfs:
-**Add Subvolume**). The Snapshot Browser's Show folders, Relative and
-Destructive mode count here too: folders have Convert, and Destructive mode
-adds Delete, Rollback and Revert. The icon beside the line opens the Snapshot
-Browser for the rest. It starts collapsed, and nothing is read from a pool
+snapshots**) opens that pool's tree, with the same icons on its rows as in the
+Snapshot Browser and, beside the line, **Add Dataset** (btrfs: **Add
+Subvolume**). The Snapshot Browser's Show folders, Relative and Destructive mode
+count here too: folders have Convert, and Destructive mode adds Delete, Rollback
+and Revert. The icon beside the line opens the Snapshot Browser, for ticking
+several rows at once. It starts collapsed, and nothing is read from a pool
 until you open it. Used and Free show as bars or text, as Unraid's own rows do
 (Display Settings). Free is what the dataset or subvolume can still grow by,
 within its quota if it has one; btrfs needs quotas on for sizes. **Show on

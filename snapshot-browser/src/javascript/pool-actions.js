@@ -210,7 +210,7 @@
         return;
       }
       if (sn.holds) {
-        error(`This snapshot is held: release it first${table.page.brief ? ', in the Snapshot Browser' : ''}.`);
+        error('This snapshot is held: release it first.');
         return;
       }
       const warning = sn.base
