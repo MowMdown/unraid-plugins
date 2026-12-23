@@ -90,6 +90,34 @@
   const alreadyRolledBack = (rel, prev) =>
     info(`${baseName(rel)} is already rolled back`, `Revert it first, or delete ${baseName(prev)} to keep it as it is.`);
 
+  // ---- Add a subvolume or dataset ----
+
+  // addKind: what can be added on pools ([[pool, fs]]), btrfs, zfs or both.
+  function addKind(pools) {
+    const kinds = new Set(pools.map(([, fs]) => kindOf(fs)));
+    if (kinds.size > 1) return 'Dataset/Subvol';
+    return kinds.has('dataset') ? 'Dataset' : 'Subvolume';
+  }
+  // askAdd asks for a name, and which of pools when there are more (with its
+  // filesystem when they differ), creates it and gives done the pool.
+  function askAdd(pools, done) {
+    const [[first]] = pools;
+    const one = pools.length == 1;
+    const kind = addKind(pools);
+    const mixed = kind == 'Dataset/Subvol';
+    const options = pools.map(([p, fs]) => option(p, poolName(p) + (mixed ? ` (${fs})` : '')));
+    const place = pools.every(([p]) => /^disk\d+$/.test(p)) ? 'Disk' : 'Pool';
+    const where = one
+      ? `On <b>${esc(poolName(first))}</b>.`
+      : `${place}: <select id="sb-target">${options.join('')}</select>`;
+    const text = `${where}<br><br>Name, relative to the ${place.toLowerCase()} (use / to nest)`;
+    ask({ title: `Add ${kind}`, type: 'input', confirmButtonText: 'Add', text }, (typed) => {
+      const name = typed.trim();
+      const pool = one ? first : $('#sb-target').val();
+      if (name) post({ cmd: 'create', pool, name }, () => done(pool));
+    });
+  }
+
   // ---- Take a snapshot ----
 
   // The name a blank box gets on the server, shown as a hint.
@@ -194,5 +222,6 @@
   }
 
   Object.assign(sb, { sources, dayOptions, pickRow, picker, picked, wirePicker });
+  Object.assign(sb, { addKind, askAdd });
   Object.assign(sb, { askSnapshot, askRestore, askReplicate, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack });
 })();

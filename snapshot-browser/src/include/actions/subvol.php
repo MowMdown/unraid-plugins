@@ -6,11 +6,15 @@ case 'create':
   if (!valid_rel($new)) fail('Bad name');
   // A new subvolume may take an orphan's name: those snapshots become its own.
   if (isset($items[$new]) && empty($items[$new]['orphan'])) fail("$new already exists");
-  if ($fs == 'zfs') must(['zfs', 'create', "$z/$new"]);
-  else {
+  // Left as made it belongs to root, and SMB users can't write to it.
+  if ($fs == 'zfs') {
+    must(['zfs', 'create', "$z/$new"]);
+    if (zprop("$z/$new", 'mounted')[0] == 'yes') like_share(zprop("$z/$new", 'mountpoint')[0]);
+  } else {
     if (file_exists("$top/$new")) fail("$top/$new already exists");
     if (!is_dir(dirname("$top/$new"))) fail('Parent folder does not exist');
     must(['btrfs', 'subvolume', 'create', "$top/$new"]);
+    like_share("$top/$new");
   }
   break;
 

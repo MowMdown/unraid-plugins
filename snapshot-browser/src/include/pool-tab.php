@@ -9,7 +9,7 @@ require_once '/usr/local/emhttp/plugins/snapshot-browser/include/assets.php';
 ?>
 <div id="sb-root" data-pool="<?=$sbMulti ? '' : htmlspecialchars($name)?>">
 <div class="sb-bar">
-<input type="button" class="sb-add" value="Add">
+<input type="button" class="sb-add" value="+Add" disabled>
 <input type="button" class="sb-refresh" value="Refresh">
 <?if ($sbMulti):?><label class="sb-fold" title="Refreshes every 5 seconds"><input type="checkbox" class="sb-auto"> Auto-refresh</label><?endif;?>
 <label class="sb-fold" title="Lists the plain folders inside each one, to convert"><input type="checkbox" class="sb-folders"> Show folders</label>

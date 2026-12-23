@@ -2,7 +2,7 @@
 // the toolbar that works across all of them. #sb-root's data-pool is the one
 // pool of a pool's own tab, empty on the Snapshot Browser page.
 (() => {
-  const { esc, option, count, ask, post, askSnapshot, BASE_WARNING, NO_UNDO, names, failures } = sb;
+  const { esc, count, ask, post, addKind, askAdd, askSnapshot, BASE_WARNING, NO_UNDO, names, failures } = sb;
   const $root = $('#sb-root');
   const $find = (selector) => $root.find(selector);
   const only = $root.attr('data-pool');
@@ -32,9 +32,11 @@
       button('.sb-prune', 'Prune', prune);
       button('.sb-snapshot', 'Snapshot', vols);
       $find('.sb-all').prop('checked', all > 0 && snaps + vols == all);
-      if (!multi && tables[0]?.data) $find('.sb-add').val(`Add ${tables[0].kind}`);
+      // The Add button names what the pools listed so far can hold.
+      const pools = addable();
+      if (pools.length) $find('.sb-add').val(`+Add ${addKind(pools)}`).prop('disabled', false);
       // Relative only where it does something: once a btrfs pool is listed.
-      $find('.sb-nestl').toggle(tables.some((t) => t.data?.fs == 'btrfs'));
+      $find('.sb-nestl').toggle(pools.some(([, fs]) => fs == 'btrfs'));
     },
 
     // Destructive mode is one setting for every pool: the switch shows it.
@@ -58,6 +60,8 @@
     },
   };
 
+  // The pools listed so far, as askAdd takes them.
+  const addable = () => tables.filter((t) => t.data).map((t) => [t.pool, t.data.fs]);
   const loadAll = () => tables.forEach((t) => t.load());
   // run posts one command for each pool, then loads them all and says what
   // failed. jobs: [[table, args]].
@@ -79,16 +83,7 @@
   // ---- Toolbar ----
 
   function add() {
-    const ready = tables.filter((t) => t.data);
-    if (!ready.length) return;
-    const pools = ready.map((t) => option(t.pool, t.pool)).join('');
-    const pick = multi ? `Pool: <select id="sb-target">${pools}</select><br><br>` : '';
-    const title = `Add ${multi ? 'subvolume or dataset' : ready[0].kind}`;
-    ask({ title, type: 'input', text: `${pick}Name, relative to the pool (use / to nest)` }, (name) => {
-      if (!name.trim()) return;
-      const table = multi ? ready.find((t) => t.pool == $('#sb-target').val()) : ready[0];
-      table.post({ cmd: 'create', name: name.trim() }, () => table.load());
-    });
+    askAdd(addable(), (pool) => tables.find((t) => t.pool == pool).load());
   }
 
   function snapshot() {

@@ -8,7 +8,10 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
 (`/mnt/disks/...`) use the Snapshot Browser.
 
 - Datasets (zfs) or subvolumes (btrfs) as a collapsible tree, with snapshots
-- Add and rename; take and rename snapshots
+- **+Add Dataset** / **+Add Subvolume** (one **+Add Dataset/Subvol** button where
+  both kinds of pools are listed) above the table. New ones get the
+  owner and permissions of an Unraid share (nobody:users, 777)
+- Rename; take and rename snapshots
 - zfs: **Hold** a snapshot (the pin; held ones show orange) so nothing deletes
   it, not Prune, schedules or `zfs destroy`, until it is released. The hold is
   tagged `snapshot-browser:manual`. btrfs has no holds.
@@ -64,10 +67,11 @@ schedules.
 ### On the Main page
 
 Under each pool's disks, **Datasets and snapshots** (btrfs: **Subvolumes and
-snapshots**) opens that pool's tree, with Browse and Snapshot. The Snapshot
-Browser's Show folders, Relative and Destructive mode count here too: folders
-have Convert, and Destructive mode adds Delete, Rollback and Revert. The icon
-beside the line opens the Snapshot Browser for the rest. It starts collapsed,
+snapshots**) opens that pool's tree, with Browse, Snapshot and, beside the line,
+**Add Dataset** (btrfs: **Add Subvolume**). The Snapshot Browser's Show folders,
+Relative and Destructive mode count here too: folders have Convert, and
+Destructive mode adds Delete, Rollback and Revert. The icon beside
+the line opens the Snapshot Browser for the rest. It starts collapsed,
 and nothing is read from a pool until you open it. Used and Free show as bars
 or text, as Unraid's own rows do (Display Settings). Free is what the dataset
 or subvolume can still grow by, within its quota if it has one; btrfs needs
@@ -76,8 +80,9 @@ it off. A boot pool doesn't have it.
 
 The array has one such line below its last disk, when it has btrfs or zfs
 disks. It lists each of those as a pool, collapsed: a disk is read when you
-open it. Finding its replicated copies also looks at the other disks and pools
-of its kind.
+open it. With both kinds of disks the button is **Add Dataset/Subvol**; you pick
+the disk in the popup. Finding its replicated copies also looks at the other
+disks and pools of its kind.
 
 ### Diff tab
 
