@@ -4,7 +4,7 @@
 //   dataset or subvolume its snapshots, Take snapshot, Replicate, Roll back
 // - rows for received copies, and for deleted files still in a snapshot
 $(() => {
-  const { esc, icon, option, count, baseName, kindOf, notHere, trimSlash, size, day, stamp } = sb;
+  const { esc, icon, count, baseName, kindOf, notHere, trimSlash, size, day, stamp } = sb;
   const { browseLink, later, success, ask, askSnapshot, askCreate, askReplicate, picker, picked, wirePicker } = sb;
   const { dayOptions, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
 

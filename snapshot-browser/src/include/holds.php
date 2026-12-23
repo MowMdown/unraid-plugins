@@ -5,8 +5,7 @@
 // hold_<time>_<period>, so no schedule counts or sends it; any other <name>
 // becomes hold_<name>.
 // On zfs, whose a hold is shows in its tag:
-//   snapshot-browser:manual           the Hold action (older versions left
-//                                     out the :manual)
+//   snapshot-browser:manual           the Hold action
 //   snapshot-browser:<server>/<pool>  scripts/replicate-remote, on the
 //       autosnap last sent there until the next one is sent, so it is still
 //       here to build on however long that server is off

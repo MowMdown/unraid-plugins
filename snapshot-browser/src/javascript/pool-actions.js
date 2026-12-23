@@ -2,7 +2,7 @@
 // data-a in pool-table.js, called with the table, the row's subvolume or
 // dataset (rel), its snapshot and, on a plain folder's row, the folder.
 (() => {
-  const { esc, count, poolName, baseName, when, ask, error, info, success } = sb;
+  const { esc, count, poolName, when, ask, error, info, success } = sb;
   const { askSnapshot, askCreate, askReplicate, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
   const { sentTo } = SbPoolTable;
 

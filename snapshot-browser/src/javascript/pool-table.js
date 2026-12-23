@@ -11,7 +11,7 @@
   // The period at the end of an autosnap_ name, or a held btrfs one's (hold_):
   // h, d... now, hourly, daily... in older names.
   const PERIODS = { f: 'Frequent', h: 'Hourly', d: 'Daily', w: 'Weekly', m: 'Monthly', y: 'Yearly' };
-  const OLD_PERIODS = { frequent: 'f', freq: 'f', hourly: 'h', daily: 'd', weekly: 'w', monthly: 'm', yearly: 'y' };
+  const OLD_PERIODS = { frequent: 'f', hourly: 'h', daily: 'd', weekly: 'w', monthly: 'm', yearly: 'y' };
 
   function interval(snap) {
     const m = /^(?:autosnap|hold)_[\d:_-]+_([a-z]+)$/.exec(snap);

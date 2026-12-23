@@ -40,12 +40,10 @@ function policy_name_ok($n) {
 //   repls     the replication schedules (see repl_job)
 function schedules() {
   $saved = @json_decode(@file_get_contents(SCHEDULES), true);
-  $policies = $quiet = [];
+  $policies = [];
   foreach ((array)($saved['policies'] ?? POLICIES) as $n => $k) {
     if (!is_array($k) || !policy_name_ok((string)$n)) continue;
     $policies[$n] = keep_counts($k);
-    // Older versions kept quiet on the policy; a job without its own uses it.
-    $quiet[$n] = !empty($k['quiet']);
   }
   $jobs = [];
   foreach (array_filter((array)($saved['jobs'] ?? []), 'is_array') as $j) {
@@ -54,7 +52,7 @@ function schedules() {
     $jobs[] = ['pool' => (string)($j['pool'] ?? ''), 'rel' => (string)($j['rel'] ?? ''),
       'enabled' => !empty($j['enabled']), 'recursive' => !empty($j['recursive']),
       'policy' => $policy, 'own' => $own, 'keep' => $policy === 'custom' ? $own : $policies[$policy] ?? keep_counts([]),
-      'quiet' => (bool)($j['quiet'] ?? $quiet[$policy] ?? false)];
+      'quiet' => !empty($j['quiet'])];
   }
   $repls = array_map('repl_job', array_values(array_filter((array)($saved['repls'] ?? []), 'is_array')));
   return ['policies' => $policies, 'jobs' => $jobs, 'repls' => $repls];
@@ -198,8 +196,7 @@ function autosnap_name($stamp, $period) { return "autosnap_{$stamp}_".SUFFIX[$pe
 
 function autosnap_parse($name) {
   if (!preg_match('/^autosnap_'.STAMP.'_([a-z]+)$/', $name, $m)) return null;
-  // freq: what test builds briefly wrote for frequent.
-  $p = in_array($m[2], PERIODS, true) ? $m[2] : ($m[2] == 'freq' ? 'frequent' : array_search($m[2], SUFFIX, true));
+  $p = in_array($m[2], PERIODS, true) ? $m[2] : array_search($m[2], SUFFIX, true);
   $t = stamp_time($m[1]);
   return $t === null || $p === false ? null : [$t, $p];
 }
