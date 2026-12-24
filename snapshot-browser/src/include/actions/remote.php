@@ -58,7 +58,7 @@ case 'restoreremote':
   $d = remote_send($server) ?? fail('No such remote server');
   [$rpool, $name, $snap, $tpool] = array_map(fn($k) => (string)($_POST[$k] ?? ''), ['rpool', 'name', 'snap', 'target']);
   $act = (string)($_POST['action'] ?? 'keep');
-  if (!valid_rel($name)) fail('Bad name');
+  if (!valid_rel($name)) fail(NAME_RULE);
   if (!valid_pool($rpool)) fail('Bad pool');
   if (!valid_snap($snap)) fail('Bad snapshot name');
   if (!isset($pools[$tpool])) fail("$tpool is not a btrfs or zfs pool");

@@ -20,7 +20,7 @@ define('AUTH_KEYS', getenv('SB_AUTH_KEYS') ?: '/root/.ssh/authorized_keys');
 
 // ---- Names, hosts and keys ----
 
-function remote_name_ok($n) { return (bool)preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/', $n); }
+function remote_name_ok($n) { return (bool)preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/D', $n); }
 const KEY_TYPES = ['ssh-ed25519', 'ssh-rsa', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521',
   'sk-ssh-ed25519@openssh.com'];
 function remote_host_ok($h) { return (bool)preg_match('/^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/', $h); }
@@ -51,26 +51,23 @@ function key_name($s) {
 
 // ---- authorized_keys ----
 
-// These lines find our block again, so their wording never changes.
-const AUTH_BEGIN = '# BEGIN snapshot-browser paired servers (managed by the plugin: Snapshot Browser > Remote)';
-const AUTH_END = '# END snapshot-browser paired servers';
-// sync_authorized_keys rewrites our block in root's authorized_keys to
-// hold exactly the enabled servers; lines outside it are kept. A server whose
+// A line of ours ends in snapshot-browser@<server> (older versions: with a :).
+const OUR_KEY = '/ snapshot-browser[@:](\S+)$/D';
+// sync_authorized_keys rewrites our lines in root's authorized_keys to
+// hold exactly the enabled servers; all others are kept. A server whose
 // line changed or went is logged out: an open login keeps the old line's rights.
 function sync_authorized_keys($accept = null) {
   // Not read is not empty: root's other keys would be lost.
   $old = file_exists(AUTH_KEYS) ? @file_get_contents(AUTH_KEYS) : '';
   if ($old === false) return false;
   $keys = $was = [];
-  $ours = false;
-  foreach (explode("\n", rtrim($old, "\n")) as $line) {
-    if ($line === AUTH_BEGIN) $ours = true;
-    elseif ($line === AUTH_END) $ours = false;
-    elseif ($ours) $was[] = $line;
-    elseif ($line !== '') $keys[] = $line;
+  foreach (preg_split('/\r?\n/', rtrim($old)) as $line) {
+    if (preg_match(OUR_KEY, $line)) $was[] = $line;
+    // Legacy: the lines older versions put around ours.
+    elseif ($line !== '' && !preg_match('/^# (BEGIN|END) snapshot-browser paired servers/', $line)) $keys[] = $line;
   }
   $block = array_filter(array_map('auth_line', $accept ?? remotes()['accept']));
-  if ($block) $keys = [...$keys, AUTH_BEGIN, ...array_values($block), AUTH_END];
+  $keys = [...$keys, ...array_values($block)];
   $new = $keys ? implode("\n", $keys)."\n" : '';
   if ($new === $old) return true;
   // Through a link to where the file really is (the flash), so the link
@@ -83,7 +80,7 @@ function sync_authorized_keys($accept = null) {
   @chmod($tmp, 0600);
   if (!@rename($tmp, $file)) return false;
   // After the new lines are in place, so the next login goes by them.
-  $gone = array_map(fn($line) => preg_match('/ snapshot-browser:(\S+)$/', $line, $m) ? $m[1] : '', array_diff($was, $block));
+  $gone = array_map(fn($line) => preg_match(OUR_KEY, $line, $m) ? $m[1] : '', array_diff($was, $block));
   end_logins(array_filter($gone, 'strlen'));
   return true;
 }
@@ -138,7 +135,7 @@ function auth_line($a) {
   if (!$a['enabled'] || !$key || !remote_name_ok($a['name'])) return null;
   $from = $a['from'] ?? '';
   $only = $from !== '' && remote_from_ok($from) ? ",from=\"$from\"" : '';
-  return 'command="'.SCRIPTS."/remote-serve $a[name]\",restrict$only $key snapshot-browser:$a[name]";
+  return 'command="'.SCRIPTS."/remote-serve $a[name]\",restrict$only $key snapshot-browser@$a[name]";
 }
 
 // ---- Requests ----

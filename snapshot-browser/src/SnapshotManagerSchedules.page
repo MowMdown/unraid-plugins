@@ -9,7 +9,7 @@ Markdown="false"
 <p>One check runs every 15 minutes. For each schedule that is on, it takes the <b>autosnap_</b> snapshots that are due and deletes the oldest ones past the keep counts of its policy: <b>frequent</b> every 15 minutes, then <b>hourly</b>, <b>daily</b>, <b>weekly</b> (from Monday), <b>monthly</b> and <b>yearly</b>. A count of 0 takes none of that kind.</p>
 <p><b>Recursive</b> also snapshots and prunes every child dataset or subvolume, except copies received by replication and anything under Exclusions below. The closest schedule wins: a child goes by its own schedule, else by the nearest recursive one above it. That holds for a schedule that is off too: it leaves what it covers alone, neither snapshotted nor pruned.</p>
 <p><b>Quiet</b> skips a schedule while any hard drive of its pool is spun down, so it never wakes them; due snapshots are taken once it is awake again. <b>Run now</b> still runs.</p>
-<p>Only snapshots named <b>autosnap_…</b> are deleted here; replications are pruned by their own schedules below. The newest snapshot shared with another pool (the replication base) is always kept, and so are held ones (the pin). On btrfs a held one is named <b>hold_…</b> and doesn't count toward the policy.</p>
+<p>Only snapshots named <b>autosnap_…</b> are deleted here; replications are pruned by their own schedules below. The last snapshot sent to another pool or server (the replication base) is always kept, and so are held ones (the pin). On btrfs a base is named <b>base_…_POOL</b> until a newer one was sent, and counts toward the policy; a held one is named <b>hold_…</b> and doesn't.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbs-jobs">
@@ -30,11 +30,19 @@ Markdown="false"
 
 <div class="title"><span class="left"><i class="fa fa-exchange title"></i>Scheduled replication</span></div>
 <blockquote class="inline_help">
-<p>Each row sends a subvolume or dataset to the same name on another pool or drive of the same kind (btrfs to btrfs, zfs to zfs), on its own schedule: <b>every 15 minutes</b>, <b>hourly</b>, <b>daily</b> or <b>weekly</b> (from Monday). The same 15-minute check starts a replication once its period has begun and nothing was sent in it yet. It sends the source's new autosnap_ snapshots, oldest first, each as the changes since the one before; on the target each keeps its name, as btrfs and zfs receive it. With no new autosnap it first takes one, marked with the replication's period. Manual snapshots are not sent, as the next autosnap carries their changes; send one with the Replicate icon on its row. A replication still running when the next check comes is left to finish; it is never started twice. With <b>Recursive</b>, every child is sent too, each on its own (not received copies or anything under Exclusions).</p>
-<p>A target can also be a pool on a remote server (<b>server:pool</b>, set up on the Remote tab). While that server is off, the source is pruned as usual; zfs holds the last autosnap sent until the next one is, and when nothing is shared any more a full copy goes. It is pruned the same way, through the locked-down SSH command, which deletes only copies this server sent there and never the newest one. Quiet then only looks at this server's disks.</p>
-<p>The source's snapshot schedule decides what the source keeps. Without one (a <i class="fa fa-exclamation-triangle"></i> by the source), the source keeps only the newest autosnap the target also has, so a mirrored target keeps just that one too. A schedule that is off deletes nothing: the autosnaps replication takes then stay on the source.</p>
+<p>Each row sends a subvolume or dataset to the same name on another pool or drive of the same kind (btrfs to btrfs, zfs to zfs), on its own schedule: <b>frequently</b> (every 15 minutes), <b>hourly</b>, <b>daily</b>, <b>weekly</b> (from Monday), <b>monthly</b>, or <b>custom</b>: a cron schedule, with a field for each part (a whole one can be pasted into any of them), such as <code>0 */6 * * *</code> for every 6 hours, and not more often than every 15 minutes. <b>User script</b> never runs by itself: a script of yours starts it, with the command under <i class="fa fa-terminal"></i>. The same 15-minute check starts a replication once its period has begun and nothing was sent in it yet. It sends the source's new autosnap_ snapshots, oldest first, each as the changes since the one before; on the target each keeps its name, as btrfs and zfs receive it. With no new autosnap it first takes one, marked with the replication's period (for a custom one the closest: hourly for every 6 hours; daily for user script). Manual snapshots are not sent, as the next autosnap carries their changes; send one with the Replicate icon on its row. A replication still running when the next check comes is left to finish; it is never started twice. With <b>Recursive</b>, every child is sent too, each on its own (not received copies or anything under Exclusions).</p>
+<p>To start a replication from a script of yours, any time, call it by its source and target:</p>
+<pre>#!/bin/bash
+if /usr/local/emhttp/plugins/snapshot-browser/scripts/autorepl --job 'POOL/NAME&gt;TARGET'; then
+  echo "Sent"
+else
+  echo "Failed, see the Log tab"
+fi</pre>
+<p><b>POOL/NAME</b> is the source and <b>TARGET</b> the target pool, or <b>remote:SERVER:POOL</b> for one on a remote server. Keep the quotes. It works for every saved replication, whatever its interval, also one that is off. It waits for a replication that is still running, and exits with 0 only when everything was sent and pruned.</p>
+<p>A target can also be a pool on a remote server (<b>server:pool</b>, set up on the Remote tab). While that server is off, the source is pruned as usual; the last autosnap sent is kept until the next one is, and when nothing is shared any more a full copy goes. It is pruned the same way, through the locked-down SSH command, which deletes only copies this server sent there and never the newest one. Quiet then only looks at this server's disks.</p>
+<p>Replication never prunes the source: only its snapshot schedule does. Without one, or with one that is off (a <i class="fa fa-exclamation-triangle"></i> by the source), the autosnaps replication takes stay on the source.</p>
 <p><b>Prune policy</b> is what the target keeps. <b>Mirror source</b> keeps the copies of the autosnaps the source still has, so the target matches it. A retention policy keeps its own counts per period (e.g. 30 dailies, 12 monthlies), so the target can hold more history than the source.</p>
-<p>The newest snapshot both ends share (the replication base) is never deleted on either end, so the next send can always be incremental. A target that is not mounted (an unplugged Unassigned Devices drive) is skipped and shown under Last run; zfs holds the base (the lock by its name) until the next one is sent or the schedule is deleted. Stopping the array stops a running replication within seconds and removes its unfinished copy.</p>
+<p>The newest snapshot both ends share (the replication base) is never deleted on either end, so the next send can always be incremental. A target that is not mounted (an unplugged Unassigned Devices drive) is skipped and shown under Last run; the base is kept until the next one is sent or the schedule is deleted. Stopping the array stops a running replication within seconds and removes its unfinished copy.</p>
 <p><b>Quiet</b> skips a replication while any hard drive of its source or target is spun down, so it never wakes them; it runs once both are awake. <b>Run now</b> still runs.</p>
 </blockquote>
 <div class="sbs-sec">
@@ -57,10 +65,11 @@ Markdown="false"
 
 <div class="title"><span class="left"><i class="fa fa-history title"></i>Retention policies</span></div>
 <blockquote class="inline_help"><p>How many snapshots of each kind a snapshot schedule keeps, or a replication keeps on its target (Prune policy). Rename or add your own; a policy in use cannot be removed.</p>
+<p><b>Keep newest</b>: the newest N autosnaps of each subvolume or dataset are never pruned, of any kind and whatever the other counts are. It is a minimum, not N extra; 0 turns it off. A target that mirrors its source goes by the source only.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbs-policies">
-<thead><tr><td>Name</td><td>Frequent</td><td>Hourly</td><td>Daily</td><td>Weekly</td><td>Monthly</td><td>Yearly</td><td></td></tr></thead>
+<thead><tr><td>Name</td><td>Frequent</td><td>Hourly</td><td>Daily</td><td>Weekly</td><td>Monthly</td><td>Yearly</td><td>Keep newest</td><td></td></tr></thead>
 <tbody></tbody>
 </table>
 <div class="sbs-row"><input type="button" id="sbs-addpolicy" value="Add policy"></div>

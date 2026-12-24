@@ -32,12 +32,15 @@ function sanoid_conf_ok($path) {
   return (bool)preg_match('#^/[^\0\n]*sanoid\.conf$#D', $path) && basename($path) == 'sanoid.conf' && !preg_match('#(^|/)\.\.?(/|$)#', $path);
 }
 
+// CRON_LIMITS: minute, hour, day, month and weekday (0 and 7 are Sunday).
+const CRON_LIMITS = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
+
 // cron_ok: five fields of numbers, * / - and , (cronOk in schedules.js is the
 // same). Strict, as one bad line could cost the server its whole crontab.
 function cron_ok($when) {
   $fields = explode(' ', $when);
   if (count($fields) != 5) return false;
-  foreach ([[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]] as $i => [$min, $max]) {
+  foreach (CRON_LIMITS as $i => [$min, $max]) {
     foreach (explode(',', $fields[$i]) as $part) {
       if (!preg_match('#^(?:\*|(\d{1,2})(?:-(\d{1,2}))?)(?:/(\d{1,2}))?$#D', $part, $m, PREG_UNMATCHED_AS_NULL)) return false;
       [, $from, $to, $step] = $m + [null, null, null, null];
@@ -62,6 +65,57 @@ function cron_days($when) {
   sort($days);
   $fields[4] = implode(',', $days);
   return implode(' ', $fields);
+}
+
+// cron_times lists what each field of a good one stands for.
+function cron_times($when) {
+  $times = [];
+  foreach (explode(' ', cron_days($when)) as $i => $field) {
+    $all = [];
+    foreach (explode(',', $field) as $part) {
+      [$range, $step] = explode('/', $part) + [1 => 1];
+      [$from, $to] = $range == '*' ? CRON_LIMITS[$i] : explode('-', $range) + [1 => $range];
+      for ($n = (int)$from; $n <= (int)$to; $n += (int)$step) $all[$n] = $n;
+    }
+    sort($all);
+    $times[] = $all;
+  }
+  return $times;
+}
+// cron_last is the last time it came, up to $t; 0 when it never does (February 31).
+function cron_last($when, $t) {
+  [$minutes, $hours, $dates, $months, $weekdays] = cron_times($when);
+  $fields = explode(' ', $when);
+  // With both a day and a weekday, cron takes either.
+  $either = $fields[2][0] != '*' && $fields[4][0] != '*';
+  [$y, $m, $d] = array_map('intval', explode('-', date('Y-n-j', $t)));
+  for ($back = 0; $back <= 8 * 366; $back++) {  // February 29 can be 8 years apart
+    [$month, $date, $weekday] = array_map('intval', explode(' ', date('n j w', mktime(12, 0, 0, $m, $d - $back, $y))));
+    $onDate = in_array($date, $dates, true);
+    $onDay = in_array($weekday, $weekdays, true);
+    if (!in_array($month, $months, true) || !($onDate && $onDay || $either && ($onDate || $onDay))) continue;
+    foreach (array_reverse($hours) as $hour)
+      foreach (array_reverse($minutes) as $minute)
+        if (($at = mktime($hour, $minute, 0, $m, $d - $back, $y)) <= $t) return $at;
+  }
+  return 0;
+}
+// cron_too_often: it comes again within 15 minutes, and there is one check in those.
+function cron_too_often($when) {
+  [$minutes, $hours] = cron_times($when);
+  for ($i = 1; $i < count($minutes); $i++) if ($minutes[$i] - $minutes[$i - 1] < 15) return true;
+  // From one hour into the next.
+  return 60 + $minutes[0] - end($minutes) < 15 && array_filter($hours, fn($h) => in_array(($h + 1) % 24, $hours, true));
+}
+// cron_period is the period closest to how often it comes.
+function cron_period($when) {
+  [$minutes, $hours, $dates, , $weekdays] = cron_times($when);
+  $fields = explode(' ', $when);
+  if (count($minutes) > 1) return 'frequent';
+  if (count($hours) > 1) return 'hourly';
+  if (count($weekdays) == 1 && $fields[2] == '*') return 'weekly';
+  if (count($dates) == 1 && $fields[4] == '*') return 'monthly';
+  return 'daily';
 }
 
 // sanoid_cron_file writes the cron line that runs sanoid, there only while a

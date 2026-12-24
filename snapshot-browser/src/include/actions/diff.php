@@ -13,6 +13,7 @@ if ($from === $to) fail('Pick two different snapshots');
 $a = $sn[$from]['path'];
 $b = $to === '' ? $live : $sn[$to]['path'];
 if (!$a || !$b) fail('Not mounted, so its files cannot be compared');
+if (file_exists(STOPPING)) fail('The array is stopping');
 
 // Snapshots do not change: a pair is worked out once and kept in RAM.
 $dir = '/var/run/snapshot-browser-diff';
@@ -55,6 +56,13 @@ if ($frozen) {
 echo $json;
 exit;
 
+// diff_run is run, for a command that stops when the array does.
+function diff_run($argv) {
+  $done = run([SCRIPTS.'/diff-run', ...$argv]);
+  if (file_exists(STOPPING)) fail('Stopped: the array is stopping');
+  return $done;
+}
+
 // Each returns path => [A|M|D|R, old path], paths inside the subvolume.
 
 // merge puts what is gone ($del, by its old path) in with the rest ($ch, by
@@ -93,7 +101,7 @@ function origin($ch, $p) {
 
 // zfs diff -FH: "<M|+|-|R>\t<type>\t<path>[\t<new path>]", odd bytes as \0ooo.
 function diff_zfs($from, $to, $mnt, $a, $b) {
-  [$rc, $out, $err] = run(['zfs', 'diff', '-FH', $from, $to]);
+  [$rc, $out, $err] = diff_run(['zfs', 'diff', '-FH', $from, $to]);
   if ($rc != 0) fail(trim($err) ?: 'zfs diff failed');
   $in = function($p) use ($mnt) {
     $p = preg_replace_callback('/\\\\([0-7]{4})/', fn($m) => chr(octdec($m[1])), $p);
@@ -120,7 +128,7 @@ function diff_btrfs($a, $b) {
   // receive leaves at the end mark; cat takes the rest, or send breaks.
   $script = 'set -o pipefail
     btrfs send -q --no-data -p "$1" "$2" | { btrfs receive --dump; rc=$?; cat >/dev/null; exit $rc; }';
-  [$rc, $out, $err] = run(['bash', '-c', $script, '-', $a, $b]);
+  [$rc, $out, $err] = diff_run(['bash', '-c', $script, '-', $a, $b]);
   if ($rc != 0) fail(trim($err) ?: 'btrfs send failed');
   $root = './'.basename($b);
   $in = fn($p) => strpos($p, "$root/") === 0 ? substr($p, strlen($root) + 1) : ($p === $root ? '' : $p);
@@ -173,7 +181,7 @@ function dump_words($l) {
 // Live data (or a writable snapshot) cannot be sent: a dry run of rsync
 // compares every file's size, date and owner. It changes nothing.
 function diff_rsync($a, $b) {
-  [$rc, $out, $err] = run(['rsync', '-anx8', '--delete', '--out-format=%i %n', "$b/", "$a/"]);
+  [$rc, $out, $err] = diff_run(['rsync', '-anx8', '--delete', '--out-format=%i %n', "$b/", "$a/"]);
   if ($rc != 0 && $rc != 24) fail(trim($err) ?: 'rsync failed'); // 24: a file went away meanwhile
   $ch = [];
   foreach (explode("\n", $out) as $l) {

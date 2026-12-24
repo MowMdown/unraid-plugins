@@ -27,16 +27,10 @@ function zfs_guids($z) {
 //   base   [pools] it is the replication base for: the newest one shared
 //          with that pool, which scripts/replicate sends changes from
 // It is the same snapshot by zfs guid or btrfs uuid, whatever its name.
-// Remote servers are not asked here: remote_shares (remote.php) does.
+// Only $pools are looked at. Remote servers are not asked here: remote_shares
+// (bases.php) does.
 function shares(&$items, $pools, $pool, $fs, $top) {
-  $ids = $fs == 'btrfs' ? btrfs_ids($top) : [];
-  foreach ($items as $rel => &$it) {
-    if ($rel === '') continue;
-    foreach ($it['snaps'] as $n => &$sn)
-      $sn['recv'] = $fs == 'zfs' ? !empty($it['recv']) : ($ids[".snapshots/$rel/$n"][1] ?? '-') != '-';
-    unset($sn);
-  }
-  unset($it);
+  $ids = mark_received($items, $fs, $top);
   foreach ($pools as $peer => $p) {
     if ($peer == $pool || $p['fs'] != $fs) continue;
     $same = $fs == 'zfs' ? zfs_same($p['z']) : btrfs_same("/mnt/$peer", $ids);
@@ -63,6 +57,17 @@ function shares(&$items, $pools, $pool, $fs, $top) {
     $it['snaps'][array_key_last($it['snaps'])]['base'][] = $server;
   }
   unset($it);
+}
+// mark_received sets recv alone, which reads no other pool. Returns btrfs_ids.
+function mark_received(&$items, $fs, $top) {
+  $ids = $fs == 'btrfs' ? btrfs_ids($top) : [];
+  foreach ($items as $rel => &$it) {
+    if ($rel === '') continue;
+    foreach ($it['snaps'] as $n => &$sn)
+      $sn['recv'] = $fs == 'zfs' ? !empty($it['recv']) : ($ids[".snapshots/$rel/$n"][1] ?? '-') != '-';
+    unset($sn);
+  }
+  return $ids;
 }
 // zfs_same and btrfs_same return a function that finds a snapshot (rel, name
 // and entry of a listing) on another pool: its name there, or null.

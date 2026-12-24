@@ -27,14 +27,16 @@ send_zfs() {
     if [ -n "$prev" ]; then
         zfs list -H "$dst@$1" >/dev/null 2>&1 && fail "$dst@$1 already exists"
         partial="$dst@$1"
-        in_background send_recv zfs send -i "@$prev" "$src@$1" -- zfs recv -u "$dst@$1"
+        in_background send_recv zfs send "${raw[@]}" -i "@$prev" "$src@$1" -- zfs recv -u "$dst@$1"
     else
         partial=$dst
-        in_background send_recv zfs send "$src@$1" -- zfs recv -u -o canmount=noauto -o readonly=on "$dst@$1"
+        in_background send_recv zfs send "${raw[@]}" "$src@$1" -- zfs recv -u -o canmount=noauto -o readonly=on "$dst@$1"
     fi
 }
 send_btrfs() {
-    [ -e "$tdir/$1" ] && fail "$tdir/$1 already exists"
+    local own name
+    own=$(own_name "$1")
+    for name in "$1" "$own"; do [ -e "$tdir/$name" ] && fail "$tdir/$name already exists"; done
     : >"$(mark "$tdir/$1")" || fail "cannot mark $tdir/$1 as receiving"
     partial="$tdir/$1"
     if [ -n "$prev" ]; then
@@ -42,14 +44,16 @@ send_btrfs() {
     else
         in_background send_recv btrfs send "$sdir/$1" -- btrfs receive "$tdir"
     fi || return
-    keep_copy "$tdir/$1"
+    keep_copy "$tdir/$1" "$tdir/$own"
 }
 
 say "Replicating $spool/$rel to $tpool ($fs)"
 theirs=()  # the target's snapshots
+raw=()     # an encrypted zfs dataset is sent as it is, never decrypted
 if [ "$fs" = zfs ]; then
     src="$spool/$rel" dst="$tpool/$rel"
     mapfile -t here < <(snaps_here zfs "$src")
+    [[ $(zfs get -H -o value encryption "$src") == @(|off) ]] || raw=(-w)
     exists=false
     if zfs list -H -o name "$dst" >/dev/null 2>&1; then
         exists=true
@@ -72,7 +76,15 @@ for line in "${theirs[@]}"; do
     for id in $ids; do have[$id]=$name rank[$id]=$n; done
 done
 find_base
-[ "$fs" = zfs ] && $exists && [ -z "$base" ] && fail "$dst exists but shares no snapshot with $src"
+if [ "$fs" = zfs ] && $exists; then
+    if [ ${#theirs[@]} -eq 0 ] && [ "$(zfs list -H -o name -t filesystem -d 1 "$dst" | wc -l)" -gt 1 ]; then
+        fail "Only copies of its children are on $tpool. Delete them there, then replicate again"
+    fi
+    [ -n "$base" ] || fail "$dst exists but shares no snapshot with $src"
+    if [ ${#raw[@]} -gt 0 ] && [ "$(zfs get -H -o value encryption "$dst")" = off ]; then
+        fail "The copy on $tpool is not encrypted, delete it to send an encrypted one"
+    fi
+fi
 pick_snaps "$tpool"
 [ ${#after[@]} -gt 0 ] || take_autosnap "$sfx"
 if [ "$fs" = zfs ] && ! $exists && [[ $rel == */* ]]; then
@@ -81,11 +93,12 @@ fi
 
 prev=$base sent=0
 for n in "${after[@]}"; do
+    n=$(name_now "$n")
     skip_deleted "$n" && continue
     if [ -n "$prev" ]; then
         say "Sending $n (changes since $prev)"
     else
-        need_space "$free" "$tpool" "$n"
+        need_space "$free" "$tpool" "$n" "${raw[@]}"
         say "Full send of $n"
     fi
     if ! "send_$fs" "$n"; then
@@ -93,9 +106,11 @@ for n in "${after[@]}"; do
         skip_deleted "$n" && continue
         fail "send/receive of $n"
     fi
-    partial="" prev=$n sent=$((sent + 1))
+    partial="" sent=$((sent + 1))
     [ "${made##*[@/]}" = "$n" ] && made=""
-    say "  received $n on $tpool"
+    say "  received $(own_name "$n") on $tpool"
+    mark_base "$n" "$prev" "$tpool"
+    prev=$n
 done
 # Tag the copy with where it came from, for the Datasets tab.
 if [ "$fs" = zfs ] && [ "$sent" -gt 0 ]; then zfs set snapshot-browser:from="$src" "$dst" || say "Could not tag $dst with its source"; fi

@@ -4,7 +4,12 @@ $(() => {
   const { esc, icon, option, poolName, two, later, info, success, ask, post } = sb;
 
   const PERIODS = ['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'];
-  const EVERY = { frequent: 'every 15 min', hourly: 'hourly', daily: 'daily', weekly: 'weekly' };
+  // What a policy counts: newest is how many are never pruned, of any period.
+  const COUNTS = [...PERIODS, 'newest'];
+  const EVERY = { frequent: 'frequently', hourly: 'hourly', daily: 'daily', weekly: 'weekly', monthly: 'monthly', script: 'user script' };
+  // A replication's interval is one of those (script: only by COMMAND), or a cron schedule.
+  const everyText = (every) => EVERY[every] || `cron ${every}`;
+  const COMMAND = '/usr/local/emhttp/plugins/snapshot-browser/scripts/autorepl --job';
   // Each section is applied and reset on its own.
   const SECTIONS = ['jobs', 'policies', 'repls'];
 
@@ -30,7 +35,7 @@ $(() => {
   }
   const keepOf = (job, policies) => (job.policy == 'custom' ? job.own : policies[job.policy] || {});
   function keepText(keep) {
-    const kept = PERIODS.filter((p) => keep[p] > 0).map((p) => `${keep[p]} ${p}`);
+    const kept = COUNTS.filter((p) => keep[p] > 0).map((p) => `${keep[p]} ${p}`);
     return kept.join(', ') || 'nothing';
   }
   function ago(time) {
@@ -67,7 +72,7 @@ $(() => {
     ` <span class="sb-warn" title="${title}">${icon('exclamation-triangle')}${text && ` ${text}`}</span>`;
   // of: whose counts these are, a policy's name or a job's index.
   const countInputs = (keep, of) =>
-    PERIODS.map(
+    COUNTS.map(
       (p) => `<td><input class="n" type="number" min="0" max="10000" ${of} data-period="${p}" value="${keep[p]}"></td>`,
     ).join('');
 
@@ -82,7 +87,7 @@ $(() => {
   function jobRow(job, i) {
     const custom = job.policy == 'custom';
     const policies = Object.keys(edited.policies).map((name) => option(name, name, name == job.policy));
-    const own = `<table class="sbs-own"><tr>${PERIODS.map((p) => `<td>${p}</td>`).join('')}</tr>
+    const own = `<table class="sbs-own"><tr>${COUNTS.map((p) => `<td>${p == 'newest' ? 'keep newest' : p}</td>`).join('')}</tr>
       <tr>${countInputs(job.own, `data-job="${i}"`)}</tr></table>`;
     const recursive =
       'Also snapshots and prunes every child under it, except received copies, anything under Exclusions and what a ' +
@@ -125,10 +130,9 @@ $(() => {
       )}
       ${checkbox('recursive', repl.recursive, recursive)}
       ${checkbox('quiet', repl.quiet, 'Skip while the source or target disks sleep')}
-      ${select(
-        'every',
-        Object.keys(EVERY).map((e) => option(e, EVERY[e], e == repl.every)),
-      )}
+      <td><select data-field="every">${Object.keys(EVERY).map((e) => option(e, EVERY[e], e == repl.every)).join('')}
+        ${option('custom', 'custom (cron)', !EVERY[repl.every])}</select>${EVERY[repl.every] ? '' : cronInput(repl.every)}
+        ${repl.every == 'script' ? button('command', 'terminal', 'The command for your script') : ''}</td>
       ${select(
         'dst',
         prune.map((p) => option(p, p == 'mirror' ? 'Mirror source' : p, p == repl.dst)),
@@ -138,6 +142,18 @@ $(() => {
         ${button('remove', 'trash', 'Remove replication schedule (the replications stay)')}</td>
       <td>${lastRun(repl)}</td></tr>`;
   }
+  // A field for each part of a cron schedule, and what it comes to in words.
+  function cronInput(when) {
+    const parts = when.split(' ');
+    const field = (name, i) => {
+      const [min, max] = CRON_RANGES[i];
+      const title = `${min} to ${max}${name == 'Weekday' ? ' (0 and 7 are Sunday)' : ''}, * for every, */2 for every 2nd, 1-5 or 1,3`;
+      return `<label>${name}<input type="text" value="${esc(parts[i] ?? '')}" title="${title}"></label>`;
+    };
+    return `<div class="cron">${['Minute', 'Hour', 'Day', 'Month', 'Weekday'].map(field).join('')}</div>
+      <div class="sbs-when">${cronNote(when)}</div>`;
+  }
+  const cronNote = (when) => (cronBad(when) ? warning('', cronBad(when)) : `runs ${cronText(when)}`);
   // What the source of a replication keeps when no snapshot schedule prunes it.
   function sourceNote(repl) {
     if (bySanoid(repl.pool)) return '';
@@ -147,7 +163,7 @@ $(() => {
     return warning(
       job
         ? `The snapshot schedule of ${name} is off: replication still takes and sends an autosnap each time, and none are deleted on the source until it is on again`
-        : `No snapshot schedule covers ${name}: the source keeps only the newest autosnap the target has`,
+        : 'No snapshot schedule for this source, so its autosnaps are never pruned.',
     );
   }
   function lastRun(repl) {
@@ -178,13 +194,13 @@ $(() => {
     showChanges();
   }
 
-  // Apply and Reset light up once their section changes. Preview and Run now
-  // work with what is saved, so they are off until then.
+  // Apply and Reset light up once their section changes. Preview, Run now and
+  // the command work with what is saved, so they are off until then.
   function showChanges() {
     SECTIONS.forEach((s) =>
       $(`.sbs-save[data-section=${s}],.sbs-undo[data-section=${s}]`).prop('disabled', !changed(s)),
     );
-    const runs = (table) => $(table).find('[data-does=run],[data-does=preview]');
+    const runs = (table) => $(table).find('[data-does=run],[data-does=preview],[data-does=command]');
     runs('#sbs-jobs').toggleClass('off', changed('jobs') || changed('policies'));
     runs('#sbs-repls').toggleClass('off', changed('repls'));
   }
@@ -256,12 +272,27 @@ $(() => {
     $(`#sbs-${section}`).on('change', '[data-field]', (e) => {
       const { field } = e.target.dataset;
       edited[section][rowIndex(e.target)][field] = e.target.type == 'checkbox' ? e.target.checked : e.target.value;
-      // Another policy keeps other counts.
-      if (field == 'policy') draw();
+      if (e.target.value == 'custom' && field == 'every') edited[section][rowIndex(e.target)].every = '*/15 * * * *';
+      // Another policy keeps other counts, and a custom interval has a field.
+      if (['policy', 'every'].includes(field)) draw();
       else showChanges();
     }),
   );
-  // Counts: a policy's, or a custom schedule's own.
+  $('#sbs-repls').on('input', '.cron input', (e) => {
+    const $cell = $(e.target).closest('td');
+    const $fields = $cell.find('.cron input');
+    // A whole schedule pasted into one goes into all five.
+    const pasted = e.target.value.trim().split(/\s+/);
+    if (pasted.length == 5) $fields.each((i, field) => $(field).val(pasted[i]));
+    const every = $fields.get().map((field) => field.value.replace(/\s/g, '')).join(' ');
+    edited.repls[rowIndex(e.target)].every = every;
+    $cell.find('.sbs-when').html(cronNote(every));
+    showChanges();
+  });
+  // Counts: a policy's, or a custom schedule's own. Only digits go in, typed or pasted.
+  $('#sbs-jobs,#sbs-policies').on('beforeinput', '[data-period]', (e) => {
+    if (/\D/.test(e.originalEvent.data || '')) e.preventDefault();
+  });
   $('#sbs-jobs,#sbs-policies').on('input change', '[data-period]', (e) => {
     const { policy, job, period } = e.target.dataset;
     const keep = policy === undefined ? edited.jobs[job].own : edited.policies[policy];
@@ -329,6 +360,11 @@ $(() => {
       }),
     );
   }
+  function showCommand(repl) {
+    const text = `<pre class="sb-output">${esc(`${COMMAND} '${replKey(repl)}'`)}</pre>
+      It waits for a replication that is still running, and exits with 0 only when everything was sent and pruned.`;
+    swal({ title: 'Send from a user script', html: true, text });
+  }
   [
     ['jobs', runJob],
     ['repls', runRepl],
@@ -340,7 +376,8 @@ $(() => {
       if (does == 'remove') {
         edited[section].splice(i, 1);
         draw();
-      } else if ($(e.target).hasClass('off')) info('Apply first', 'Run now and Preview use the saved schedules.');
+      } else if ($(e.target).hasClass('off')) info('Apply first', 'This uses the saved schedules.');
+      else if (does == 'command') showCommand(edited[section][i]);
       else run(edited[section][i], does == 'preview');
     }),
   );
@@ -423,7 +460,7 @@ $(() => {
     });
     const text = `${lines.join('<br>') || 'none'}<br><br>The next check (every 15 minutes) takes what is due, then
       deletes autosnap_ snapshots past these counts, never a replication base.`;
-    // Removing the schedule of a source that is still replicated deletes.
+    // Nothing prunes a source that is still replicated without one.
     const lost = next.repls.filter((r) => r.enabled && scheduleOf(saved.jobs, r) && !scheduleOf(next.jobs, r));
     return {
       title: 'Apply scheduled snapshots?',
@@ -432,13 +469,9 @@ $(() => {
     };
   }
   function lostWarning(repls) {
-    const lines = repls.map((repl) => {
-      const mirrors = repl.dst == 'mirror' ? ', and the target mirrors that' : '';
-      return `<b>${esc(label(repl))}</b> → <b>${esc(targetName(repl.target))}</b>: the next replication deletes its
-        ${EVERY[repl.every]} autosnaps on the source but the newest one sent${mirrors}`;
-    });
-    return `<br><br><b>These are still replicated, with no snapshot schedule left:</b><br>${lines.join('<br>')}<br>
-      To keep them, press Cancel, then Reset, and turn the schedule off instead of removing it.`;
+    const lines = repls.map((repl) => `<b>${esc(label(repl))}</b> → <b>${esc(targetName(repl.target))}</b>`);
+    return `<br><br><b>These are still replicated, with no snapshot schedule left, so their autosnaps are never
+      pruned on the source:</b><br>${lines.join('<br>')}`;
   }
 
   function applyRepls(next) {
@@ -447,9 +480,14 @@ $(() => {
       applyPoliciesFirst(unsaved.dst);
       return null;
     }
+    const bad = edited.repls.find(({ every }) => !EVERY[every] && cronBad(every));
+    if (bad) {
+      info(`Can't use ${bad.every.trim() || 'an empty schedule'}`, `${label(bad)}: ${cronBad(bad.every)}. Each field takes numbers, * / - and , such as */15 or 1-5`);
+      return null;
+    }
     const lines = edited.repls.map((repl) => {
       const prune = repl.dst == 'mirror' ? 'target mirrors source' : `target policy ${repl.dst}`;
-      const what = [...flags(repl), EVERY[repl.every], prune];
+      const what = [...flags(repl), everyText(repl.every), prune];
       return `<b>${esc(label(repl))}</b> → <b>${esc(targetName(repl.target))}</b>${repl.recursive ? ' (recursive)' : ''}:
         ${esc(what.join(', '))}`;
     });
@@ -486,6 +524,77 @@ $(() => {
       return !from || (+from >= min && +to <= max && +from <= +to);
     };
     return CRON_RANGES.every((range, i) => fields[i].split(',').every((part) => partOk(part, range)));
+  }
+  // cronTimes lists what each field of a good one stands for, Sunday as 0.
+  const cronTimes = (when) =>
+    when.split(' ').map((field, i) => {
+      const all = field.split(',').flatMap((part) => {
+        const [range, step = 1] = part.split('/');
+        const [from, to = from] = range == '*' ? CRON_RANGES[i] : range.split('-');
+        const list = [];
+        for (let n = +from; n <= +to; n += +step) list.push(i == 4 ? n % 7 : n);
+        return list;
+      });
+      return [...new Set(all)].sort((a, b) => a - b);
+    });
+  // cronBad says what is wrong with one ('' when nothing is).
+  function cronBad(when) {
+    if (!when || !cronOk(when)) return 'Not a cron schedule';
+    const [minutes, hours] = cronTimes(when);
+    const nextHour = hours.some((h) => hours.includes((h + 1) % 24));
+    const close = minutes.some((m, i) => (i ? m - minutes[i - 1] : nextHour ? m + 60 - minutes.at(-1) : 60) < 15);
+    return close ? 'Cannot run more than every 15 minutes' : '';
+  }
+  // cronText says in words when a good one runs: every day at 4:00, or every Monday
+  // and Wednesday every 20 minutes.
+  function cronText(when) {
+    const [minutes, hours, dates, months, weekdays] = cronTimes(when);
+    const [, , date, , weekday] = when.split(' ');
+    const clock = (h, m) => `${h}:${two(m)}`;
+    const and = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : `${list[0]}`);
+    // The step of a list that goes evenly around (minutes in 60, hours in 24), else 0.
+    const even = (list, around) => {
+      const step = around / list.length;
+      return list.every((n, i) => n == list[0] + i * step) ? step : 0;
+    };
+    const inRow = (list) => list.length > 2 && list.at(-1) - list[0] == list.length - 1;
+    const every = (n, unit) => (n == 1 ? `every ${unit}` : `every ${n} ${unit}s`);
+
+    let time = '';
+    let often = true; // it says how often: that is every day, without saying so
+    const perHour = even(minutes, 60);
+    const span = inRow(hours) ? ` from ${clock(hours[0], minutes[0])} to ${clock(hours.at(-1), minutes.at(-1))}` : '';
+    if (perHour && (hours.length == 24 || span)) {
+      time = perHour == 60 ? 'every hour' : every(perHour, 'minute');
+      if (hours.length < 24) time += span;
+      else if (minutes[0]) time += perHour == 60 ? ` at :${two(minutes[0])}` : ` from ${clock(0, minutes[0])}`;
+    } else if (minutes.length == 1 && hours.length > 2 && even(hours, 24)) {
+      time = every(even(hours, 24), 'hour');
+      if (hours[0] || minutes[0]) time += ` from ${clock(hours[0], minutes[0])}`;
+    } else if (hours.length == 24) time = `every hour at ${and(minutes.map((m) => `:${two(m)}`))}`;
+    else {
+      often = false;
+      time = `at ${and(hours.flatMap((h) => minutes.map((m) => clock(h, m))))}`;
+    }
+
+    const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const names = (list) => (inRow(list) ? `${DAYS[list[0]]} to ${DAYS[list.at(-1)]}` : `every ${and(list.map((d) => DAYS[d]))}`);
+    const onDays = weekdays.length < 7 ? names(weekdays) : '';
+    const year = 'January February March April May June July August September October November December'.split(' ');
+    const some = months.length < 12 ? and(months.map((m) => year[m - 1])) : '';
+    // 1st, 2nd, 3rd, 4th, 11th
+    const nth = (n) => n + ((n < 11 || n > 13) && ['', 'st', 'nd', 'rd'][n % 10] || 'th');
+    let days = onDays;
+    if (dates.length < 31) {
+      const once = dates.length == 1 && !onDays && !often && hours.length * minutes.length == 1;
+      const which = inRow(dates) ? `${nth(dates[0])} to ${nth(dates.at(-1))}` : and(dates.map(nth));
+      const lead = some ? (once && months.length == 1 ? 'once per year ' : '') : once ? 'once per month ' : 'every month ';
+      days = `${lead}on the ${which} day${some && ` of ${some}`}`;
+      // With both a day and a weekday, cron takes either, unless one begins with *.
+      const either = date[0] != '*' && weekday[0] != '*';
+      if (onDays) days += either ? ` and ${onDays}${some && ` in ${some}`}` : `, if it is ${onDays.replace('every ', '')},`;
+    } else if (some) days = `${days || 'every day'} in ${some}`;
+    return `${days || (often ? '' : 'every day')} ${time}`.trim();
   }
   function checkCron() {
     const ok = cronOk(typed('#sbz-cron'));

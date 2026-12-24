@@ -86,9 +86,7 @@ function use_pool($id) {
   $pool = $id; $fs = $pools[$id]['fs']; $z = $pools[$id]['z']; $top = "/mnt/$id";
 }
 function rel_arg($s) {
-  global $fs;
-  // zfs names take no spaces.
-  if (!valid_rel((string)$s) || ($fs == 'zfs' && strpos($s, ' ') !== false)) bail('bad name');
+  if (!valid_rel((string)$s)) bail(NAME_RULE);
   return $s;
 }
 function snap_arg($s) {
@@ -170,6 +168,12 @@ function holds_copies($rel) {
     if ($e[0] !== '.' && @fileinode(sdir($rel)."/$e") === 256 && !file_exists(mark($rel, $e))) return true;
   }
   return false;
+}
+// only_children: rel is a dataset made to hold copies of what is inside it.
+function only_children($rel) {
+  global $fs;
+  $in = fn($type) => count(lines(run(['zfs', 'list', '-H', '-o', 'name', '-t', $type, '-d', '1', ds($rel)])[1]));
+  return $fs == 'zfs' && $in('snapshot') == 0 && $in('filesystem') > 1;
 }
 // uncommitted: copies of rel that arrived but were never committed (the
 // sender was cut off before it could): zfs ones still pending, btrfs ones
@@ -284,6 +288,7 @@ function serve_recv($rel, $snap, $args) {
   // copies its snapshots, nor among another source's copies.
   $tag = from($rel);
   if ($tag !== $from && !holds_copies($rel)) $tag = ''; // its last copy is gone
+  if ($tag !== $from && only_children($rel)) bail("Only copies of its children are on $pool. Delete them there, then replicate again");
   if ($tag !== '' && $tag !== $from) bail("$rel on $pool here holds copies of something else; send it to another pool there, or remove them on this server");
   if ($tag === '' && in_use($rel)) bail("$rel on $pool here is in use by this server (a share or its snapshots); send it to another pool there");
   // A copy left uncommitted by an earlier try that was cut off: the
@@ -335,7 +340,7 @@ function btrfs_recv($rel, $snap) {
   // Earlier tries that were cut off, finished or not (clean-incomplete
   // also takes received copies that were never committed).
   run([__DIR__.'/clean-incomplete', $top]);
-  if (file_exists("$dir/$snap")) bail("$dir/$snap already exists");
+  foreach ([$snap, base_for($snap) ? own_name($snap) : $snap] as $name) if (file_exists("$dir/$name")) bail("$dir/$name already exists");
   // Held shared until this ends, as scripts/replicate does, so
   // clean-incomplete leaves this receive alone.
   $lock = fopen('/var/run/snapshot-browser-recv.lock', 'c');
@@ -343,6 +348,7 @@ function btrfs_recv($rel, $snap) {
   if (@file_put_contents(mark($rel, $snap), '') === false) bail("cannot mark $dir/$snap as receiving");
   return ['btrfs', 'receive', '-q', $dir];
 }
+const QUIET_FOR = 600;  // seconds without data before the sender counts as gone
 // take_in feeds the stream on stdin to $recv; returns its size and sha256.
 function take_in($recv, $rel, $snap) {
   global $peer, $pool;
@@ -351,21 +357,30 @@ function take_in($recv, $rel, $snap) {
   if (!is_resource($p)) bail("cannot run $recv[0]");
   // The sender gone (sshd hangs up) or the array stopping (stop-runs): stop
   // the receive and take back what it made.
-  on_hangup(function() use ($p, $pipes, $rel, $snap, $went) {
+  $stop = function($why) use ($p, $pipes, $rel, $snap, $went) {
     @fclose($pipes[0]);
     proc_terminate($p);
     proc_close($p);
     drop($rel, $snap);
     $went(0, 'failed');
     if (file_exists(STOPPING)) bail('its array is stopping');
-    notify_lost($rel, $snap, 'the sender stopped, or the connection was lost');
+    notify_lost($rel, $snap, $why);
     exit(1);
-  });
+  };
+  on_hangup(fn() => $stop('the sender stopped, or the connection was lost'));
   $in = fopen('php://stdin', 'rb');
   $hash = hash_init('sha256');
   $size = 0;
   $ok = true;
-  while ($ok && !feof($in) && ($part = fread($in, 1 << 20)) !== false && $part !== '') {
+  while ($ok && !feof($in)) {
+    // A sender that lost its power says nothing any more, and its next try
+    // can't have this copy while it is waited for.
+    $ready = [$in];
+    $none = null;
+    $n = @stream_select($ready, $none, $none, QUIET_FOR);
+    if ($n === 0) $stop('nothing received for 10 minutes, dropped the unfinished copy');
+    if (!$n) continue;  // a signal came
+    if (($part = fread($in, 1 << 20)) === false || $part === '') break;
     hash_update($hash, $part);
     $size += strlen($part);
     $went(strlen($part));
@@ -433,7 +448,11 @@ function serve_commit($rel, $snap, $args) {
   }
   if ($fs == 'zfs') must(['zfs', 'inherit', 'snapshot-browser:pending', ds($rel)."@$snap"]);
   else {
+    // The sender names what others build on base_ (holds.php); not so here.
+    $own = base_for($snap) ? own_name($snap) : $snap;
+    if ($own !== $snap && !@rename(sdir($rel)."/$snap", sdir($rel)."/$own")) bail("cannot rename $rel@$snap to $own");
     if (!@unlink(mark($rel, $snap))) bail("cannot keep $rel@$snap: its mark can't be deleted");
+    $snap = $own;
     must(['btrfs', 'filesystem', 'sync', $top]);
   }
   notify_kept($rel, $snap, (int)$sum);
@@ -495,6 +514,7 @@ function serve_delete($rel, $snap) {
   $have = sent_here($rel);
   if (!isset($have[$snap])) answer(['ok' => true, 'gone' => true]);
   if ($snap === (string)array_key_last($have)) bail("$rel@$snap is the newest copy here; it stays as the base for the next send");
+  if ($fs == 'zfs' ? zprop(ds($rel)."@$snap", 'userrefs')[0] > 0 : is_held_name($snap)) bail("$rel@$snap is held here");
   if ($fs == 'zfs') must(['zfs', 'destroy', ds($rel)."@$snap"]);
   else must(['btrfs', 'subvolume', 'delete', sdir($rel)."/$snap"]);
   answer(['ok' => true]);

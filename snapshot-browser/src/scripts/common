@@ -81,12 +81,13 @@ drop_partial() {
 # mark <copy>: the file beside a btrfs copy while it is received.
 # scripts/clean-incomplete deletes a marked copy that never finished.
 mark() { echo "${1%/*}/.${1##*/}.receiving"; }
-# keep_copy <copy>: a btrfs copy that arrived counts from here on. btrfs
+# keep_copy <copy> [<new path>]: a btrfs copy that arrived counts from here on
+# (one sent under its base_ name under its own again). btrfs
 # receive leaves the files in RAM: after a power loss the copy would look
 # whole but hold empty files. So they go to disk before the mark goes, and
 # then its removal does, or the mark could come back and the copy be deleted.
 keep_copy() {
-    btrfs filesystem sync "${1%/*}" && rm -f "$(mark "$1")" && btrfs filesystem sync "${1%/*}"
+    btrfs filesystem sync "${1%/*}" && { [ "${2:-$1}" = "$1" ] || mv "$1" "$2"; } && rm -f "$(mark "$1")" && btrfs filesystem sync "${1%/*}"
 }
 # start_receiving <pool mount>: cleans up after earlier runs, then keeps
 # clean-incomplete away until this script ends (it needs the lock alone).
@@ -107,7 +108,7 @@ snaps_here() {
         zfs list -H -p -o name,guid -t snapshot -d 1 -s createtxg "$2" | sed 's/^[^@]*@//' | tr '\t' ' '
         return
     fi
-    local line name re='received_uuid ([^ ]+) +uuid ([^ ]+) .*path (<FS_TREE>/)?(.*)$'
+    local line name re='received_uuid ([^ ]+) +uuid ([^ ]+) +path (<FS_TREE>/)?(.*)$'
     while IFS= read -r line; do
         [[ $line =~ $re ]] || continue
         name=${BASH_REMATCH[4]#".snapshots/$3/"}
@@ -152,6 +153,7 @@ find_base() {
 # autosnaps after the base, and $want, the one snapshot picked to be sent
 # (if any), in its place among them. Other snapshots are not sent: the next
 # autosnap's changes cover them.
+older=""    # the picked one is older than the base, which then stays the base
 pick_snaps() {
     local line name ids id shared past="" wanted=""
     after=()
@@ -165,7 +167,7 @@ pick_snaps() {
             [ -z "$shared" ] || { say "Done: $1 already has $want"; rm -rf "$tmp"; exit 0; }
             wanted=true
         fi
-        [ -z "$shared" ] && [ -n "$past" ] && { [[ $name == autosnap_* ]] || [ "$name" = "$want" ]; } && after+=("$name")
+        [ -z "$shared" ] && [ -n "$past" ] && { [[ $(own_name "$name") == autosnap_* ]] || [ "$name" = "$want" ]; } && after+=("$name")
     done
     [ -n "$want" ] || return 0
     [ -n "$wanted" ] || fail "no read-only snapshot $want of $src"
@@ -173,7 +175,7 @@ pick_snaps() {
     # Older than the base: btrfs sends it on its own, as the changes from the
     # base; zfs only takes newer ones.
     [ "$fs" = btrfs ] || fail "$1 already has the newer snapshot $base, and zfs only takes snapshots newer than the ones it has: $want can't be sent any more"
-    after=("$want")
+    after=("$want") older=yes
 }
 # deleted_here <snapshot>: it is gone from the source since it was picked. A
 # source that can't be read at all doesn't count.
@@ -184,11 +186,82 @@ deleted_here() {
 # path_now <snapshot>: where a btrfs one is now. Hold and Release rename it (see
 # include/holds.php), also the one the next send builds on during a long send.
 path_now() {
-    local name
-    for name in "$1" "hold_${1#autosnap_}" "autosnap_${1#hold_}" "${1#hold_}"; do
+    local name own
+    own=$(own_name "$1")
+    for name in "$(name_now "$1")" "hold_${own#autosnap_}" "autosnap_${own#hold_}" "${own#hold_}"; do
         [ -e "$sdir/$name" ] && { echo "$sdir/$name"; return; }
     done
     echo "$sdir/$1"
+}
+
+# ---- Bases on btrfs ----
+# What the next send to a pool builds on is named base_<time>_<period>_<pool>
+# here, so that no schedule prunes it while that pool or server is away
+# (include/holds.php). One that is it for two: base_..._<pool>+<pool>.
+
+# own_name <snapshot>: its name without that, autosnap_<time>_<period>.
+own_name() {
+    if [[ $1 =~ ^base_([0-9]{8}-[0-9]{6}_[a-z]+)_. ]]; then echo "autosnap_${BASH_REMATCH[1]}"; else echo "$1"; fi
+}
+# name_now <snapshot>: its name now, which another replication may have changed.
+name_now() {
+    local own path
+    if [ "$fs" = btrfs ] && [ ! -e "$sdir/$1" ]; then
+        own=$(own_name "$1")
+        for path in "$sdir/$own" "$sdir/base_${own#autosnap_}_"*; do
+            [ -e "$path" ] && { echo "${path##*/}"; return; }
+        done
+    fi
+    echo "$1"
+}
+# base_for <snapshot>: the pools it is the base for, joined with a +.
+base_for() { [ "$(own_name "$1")" = "$1" ] || echo "${1#base_*_*_}"; }
+# name_base <snapshot> <pools>: renames it to be the base for those.
+name_base() {
+    local to
+    to=$(own_name "$1")
+    [ -z "$2" ] || to="base_${to#autosnap_}_$2"
+    [ "$to" = "$1" ] || [ -e "$sdir/$to" ] || mv "$sdir/$1" "$sdir/$to" || say "Could not rename $1 to $to"
+}
+# mark_base <snapshot> <the one before> <pool>: the snapshot has arrived, so it
+# is the base for <pool> from now on, and only then the one before no longer is.
+# SB_SAME is how many targets have a pool of that name: with more than one, each
+# keeps its base, and never fewer than the oldest and the newest stay.
+mark_base() {
+    local new prev pool=${3##*/} pools name path others=() n had=0
+    if [ "$fs" != btrfs ] || [ -n "$older" ]; then return 0; fi
+    new=$(name_now "$1") prev=$(own_name "$2")
+    [[ $(own_name "$new") =~ ^autosnap_[0-9]{8}-[0-9]{6}_[a-z]+$ ]] || return 0
+    pools=$(base_for "$new")
+    if [[ +$pools+ == *"+$pool+"* ]]; then had=1; else name_base "$new" "${pools:+$pools+}$pool"; fi
+    # Oldest first, as the names sort.
+    for path in "$sdir"/base_*; do
+        name=${path##*/}
+        [ "$(own_name "$name")" = "$(own_name "$new")" ] && continue
+        [[ +$(base_for "$name")+ == *"+$pool+"* ]] && others+=("$name")
+    done
+    n=${#others[@]}
+    # As many bases as targets: each has its own, so the one before was only this one's.
+    if [ $((n + had)) -ge "${SB_SAME:-1}" ]; then
+        for name in "${others[@]}"; do
+            [ "$(own_name "$name")" = "$prev" ] && not_base "$name" "$pool" && n=$((n - 1))
+        done
+    fi
+    while [ "$n" -ge "${SB_SAME:-1}" ] && [ "$n" -gt 0 ]; do
+        name=${others[-1]}
+        unset 'others[-1]'
+        [ -e "$sdir/$name" ] || continue
+        not_base "$name" "$pool"
+        n=$((n - 1))
+    done
+}
+# not_base <snapshot> <pool>: it is no longer the base for <pool>.
+not_base() {
+    local pools
+    pools="+$(base_for "$1")+"
+    pools=${pools/"+$2+"/+}
+    pools=${pools#+}
+    name_base "$1" "${pools%+}"
 }
 # skip_deleted <snapshot>: autosnap prunes while a long send goes on, also what
 # still waits to be sent, and on btrfs a hold renames it. That one is passed

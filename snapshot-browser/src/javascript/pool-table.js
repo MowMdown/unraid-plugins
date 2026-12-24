@@ -8,21 +8,24 @@
   // Holds of the replication, on the last autosnap sent to a remote server:
   // snapshot-browser:<server>/<pool>, or ./<pool> for one here (holds.php).
   const SENT = /^snapshot-browser:(?=[^/]+\/)/;
-  // The period at the end of an autosnap_ name, or a held btrfs one's (hold_):
+  // The period in an autosnap_ name, or that of a held btrfs one (hold_) or a base (base_):
   // h, d... in this plugin's, hourly, daily... in sanoid's.
   const PERIODS = { f: 'Frequent', h: 'Hourly', d: 'Daily', w: 'Weekly', m: 'Monthly', y: 'Yearly' };
   const LONG_PERIODS = { frequent: 'f', frequently: 'f', hourly: 'h', daily: 'd', weekly: 'w', monthly: 'm', yearly: 'y' };
 
+  // A base on btrfs: base_<time>_<period>_<pool>[+<pool>] (holds.php).
+  const BASE = /^base_\d{8}-\d{6}_([a-z]+)_(.+)$/;
+
   function interval(snap) {
     if (/^syncoid_/.test(snap)) return 'Syncoid';
-    const m = /^(?:autosnap|hold)_[\d:_-]+_([a-z]+)$/.exec(snap);
+    const m = /^(?:autosnap|hold)_[\d:_-]+_([a-z]+)$/.exec(snap) || BASE.exec(snap);
     return m ? PERIODS[LONG_PERIODS[m[1]] || m[1]] || '' : '';
   }
-  // The counts a policy keeps, as "24H 7D 4W 3M", and in words for the tooltip.
+  // The counts a policy keeps, as "24H 7D 4W 3M 5N" (N: the newest, of any kind), and in words for the tooltip.
   const kept = (policy) => Object.entries(policy.keep).filter(([, n]) => n > 0);
   const policyText = (policy) =>
     kept(policy)
-      .map(([period, n]) => `${n}${LONG_PERIODS[period].toUpperCase()}`)
+      .map(([period, n]) => `${n}${(LONG_PERIODS[period] || 'n').toUpperCase()}`)
       .join(' ') || 'none';
   function policyTitle({ name, off, by, prune, ...policy }) {
     const counts = kept(policy).map(([period, n]) => `${n} ${period}`);
@@ -133,17 +136,18 @@
     }
 
     // Puts the replication bases found on remote servers into the snapshots:
-    // remote says where one is the base. base0: its bases here alone.
+    // remote says where one is the base. base0: its bases here alone. A target that
+    // is away can't be seen, but its base says so in its name.
     markRemoteBases() {
       const bases = this.page.remoteBases()[this.pool] || {};
       Object.entries(this.items).forEach(([rel, it]) => {
         Object.entries(it.snaps).forEach(([snap, sn]) => {
-          if (sn.remote) sn.base = sn.base0;
-          delete sn.remote;
+          if (!('base0' in sn)) sn.base0 = sn.base;
           const remote = bases[rel]?.[snap];
-          if (!remote) return;
-          sn.base0 = sn.base;
-          sn.base = (sn.base || []).concat(remote);
+          const seen = [...(sn.base0 || []), ...(remote || [])];
+          const named = sn.recv ? [] : (BASE.exec(snap)?.[2].split('+') || []);
+          const all = seen.concat(named.filter((pool) => !seen.some((place) => baseName(place) == pool)));
+          sn.base = all.length ? all : undefined;
           sn.remote = remote;
         });
       });

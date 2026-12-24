@@ -13,7 +13,7 @@ if ($snap !== '' && (!$isSnap || empty($items[$rel]['snaps'][$snap]['ro']))) fai
 $target = $_POST['target'] ?? '';
 $suffix = SUFFIX['daily'];
 foreach (schedules()['repls'] as $r)
-  if ($r['pool'] === $pool && $r['rel'] === $rel && $r['target'] === $target) $suffix = SUFFIX[$r['every']];
+  if ($r['pool'] === $pool && $r['rel'] === $rel && $r['target'] === $target) $suffix = SUFFIX[every_period($r['every'])];
 
 if ($remote = remote_target($target)) {
   [$server, $rpool] = $remote;
@@ -28,5 +28,12 @@ if ($remote = remote_target($target)) {
 }
 if (!TASK) task(['cmd' => 'replicate', 'pool' => $pool, 'rel' => $rel, 'target' => $target, 'snap' => $snap]);
 $argv[0] = SCRIPTS."/$argv[0]";
+putenv('SB_SAME='.same_name($pool, $rel, $target));
 must($argv, true);
+// The other scripts keep the base themselves.
+if (!$remote && $fs == 'zfs') {
+  $items = listing($top, $z, $fs, false);
+  shares($items, [$target => $pools[$target]], $pool, $fs, $top);
+  hold_base($items, $pools, $pool, $rel, $target);
+}
 reply(['msg' => "Replicated $rel".($snap === '' ? '' : "@$snap").' to '.($remote ? "$server/$rpool" : $target)]);

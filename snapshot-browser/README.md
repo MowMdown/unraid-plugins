@@ -46,7 +46,7 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
     snapshot's row sends that one, and schedules never prune it on the target
 - Under the number of snapshots, the Snapshots column shows what the schedule's
   policy keeps: `24H 7D 4W 3M` is 24 hourly, 7 daily, 4 weekly and 3 monthly
-  (F is frequent, Y yearly); dimmed when that schedule is off
+  (F is frequent, Y yearly, N keep newest); dimmed when that schedule is off
 - Snapshots (take, or Snapshot for the selection) can include nested
   subvolumes / child datasets; received copies are never snapshotted
 - Ticking a subvolume/dataset ticks its snapshots too, not those of others
@@ -117,6 +117,8 @@ for each enabled schedule and prunes the oldest past its keep counts: frequent
 (15 min), hourly, daily, weekly, monthly, yearly. Schedules are set per
 subvolume/dataset (optionally recursive; the closest schedule wins, on or off)
 and use a named policy (default, frequent, archive, your own) or custom counts.
+**Keep newest** N never prunes the newest N autosnaps, of any kind and whatever
+the other counts are (a minimum, not N extra; 0 is off).
 Only `autosnap_` snapshots are deleted by them, and the replication base is
 always kept. A **Quiet** schedule skips a pool while any of its hard drives is
 spun down (read without waking it), and takes what is due once it is awake.
@@ -143,28 +145,36 @@ sanoid. That includes the last one sent by a scheduled replication, to a remote
 server or (`snapshot-browser:./<pool>`) another pool here, as the next send
 builds on it. Without sanoid it is held too, so it is still there after the
 other pool was away; deleting the replication schedule to that pool releases it.
+btrfs has no holds: there `autosnap_<time>_d` becomes `base_<time>_d_<pool>` once it
+was sent to that pool or a server's, and gets its name back when a newer one was. It is
+never pruned, and counts as the autosnap it is. One that is the base for two
+ends in `_<pool>+<pool>`; targets with pools of the same name keep the oldest and
+the newest of theirs. A copy keeps its `autosnap_` name.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
-the same kind, every 15 minutes, hourly, daily or weekly, optionally
-recursive. The same cron check runs it (`scripts/autorepl`) after the snapshots
-are taken, in the background and with its own lock, so a long send never holds
+the same kind, frequently (every 15 minutes), hourly, daily, weekly, monthly or
+on a cron schedule of your own (at most every 15 minutes), optionally recursive. The same
+cron check runs it (`scripts/autorepl`) after the snapshots are taken, in the
+background and with its own lock, so a long send never holds
 up snapshots. Each one runs once its period has begun and sends the source's
 new autosnaps, under the same names; one that is pruned while it waits to be
 sent is skipped. The target's **Prune
 policy** keeps the copies the source still has (Mirror source) or its own
 counts per period; a snapshot schedule on the target never prunes received
 copies. The shared replication base is never deleted on either end, nor is a
-held snapshot. The source's snapshot schedule decides what the source keeps:
-with none, only the newest autosnap the target also has; one that is off
-deletes nothing. Removing the schedule of a source that is still replicated
-warns first. **Quiet** replications wait while either end's hard drives
+held snapshot. Only the source's snapshot schedule prunes the source:
+with none, or one that is off, its autosnaps stay. Removing the schedule of a source
+that is still replicated warns first. **Quiet** replications wait while either end's hard drives
 sleep, then send everything since the last one. Each section has its own
 Apply and Reset. Log (its own tab):
 `/var/log/snapshot-browser-autosnap.log`; config:
 `/boot/config/plugins/snapshot-browser/schedules.json` (kept on uninstall).
 Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
 `scripts/autosanoid [--dry-run]`,
-`scripts/autorepl [--dry-run] [--job 'pool/name>target']`.
+`scripts/autorepl [--dry-run] [--job 'pool/name>target']`. With
+`--job` a replication waits for one that is still running, and exits with 0 only
+when everything was sent and pruned; a mistake in the call exits with 1. One with send interval **user script** runs only that
+way, from a script of your own; the terminal icon by it shows the command.
 
 ### Remote tab: remote servers
 
@@ -198,7 +208,7 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   server shows `→ server` on the newest snapshot sent. The tooltip gives the
   full `server:pool/rel`. The newest copy received from a server is its
   replication base on both ends. Incremental after the first; encrypted zfs
-  datasets are sent raw. A copy counts only once the size and sha256 the receiver got
+  datasets are sent raw, to a pool here too. A copy counts only once the size and sha256 the receiver got
   match what was sent; anything cut off is taken away. A copy only goes where
   that same source's copies are, or where nothing is yet: never next to a
   share of the receiving server's own (it would become that share's
@@ -216,8 +226,8 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - **Logins**: all requests to a server share one SSH login, which closes after
   10 minutes without any (or when the array stops). Pages go by the servers'
   last answer; **Refresh** asks them again, as does the first page opened after
-  a replication. Pruning always asks before it deletes, so an hourly snapshot
-  schedule shows up in their syslog without a replication schedule too.
+  a replication. Pruning only asks when nothing here says yet which
+  snapshot is the base.
 - **Syslog**: a server says what others ask of it, as
   `snapshot-browser: tower: refresh snapshots`. The `sshd-session` lines
   around it are sshd's own; with `LogLevel VERBOSE` it writes two per request.
@@ -234,16 +244,15 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   copies there are pruned through the same forced command, which deletes only
   copies that server sent and never its newest one. The
   receiving server's own schedules leave received copies alone.
-- **Replication base**: the newest snapshot both servers have, found each time
+- **Replication base**: the newest snapshot both servers have, found at each send
   by comparing the two servers' snapshots by zfs guid or btrfs uuid
-  (received_uuid on the copy), never by name. No record of it is kept, so
-  renaming or deleting snapshots outside the plugin can't put it out of step.
+  (received_uuid on the copy), never by name. The hold or name here that keeps it
+  from being pruned doesn't decide what is sent.
   Both servers need the same plugin version.
 - **A server that is off** never holds up pruning here. zfs: the last autosnap
   sent is held (`snapshot-browser:<server>/<pool>`, the lock by its name) until
   the next one is sent, so the base outlives any schedule; unticking the server
-  releases it, and so does the lock. On btrfs nothing is held for this, so a
-  long absence can outlast the base.
+  releases it, and so does the lock. btrfs: it keeps its `base_` name until then.
 - **When no base is left**, the next replication sends a full copy by itself.
   btrfs puts it with the other copies. zfs can't receive one on top of an
   existing copy, so the old copy is renamed aside on the other server

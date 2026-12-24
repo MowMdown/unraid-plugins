@@ -11,8 +11,14 @@ const SCHEDULES = CONFIG.'/schedules.json';
 
 const PERIODS = ['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'];
 
-// How often a replication schedule may run.
-const EVERY = ['frequent', 'hourly', 'daily', 'weekly'];
+// How often a replication schedule may run, or it has a cron schedule. script:
+// only a script of the user runs it, with --job.
+const EVERY = ['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'script'];
+function every_ok($every) { return in_array($every, EVERY, true) || is_string($every) && cron_ok($every); }
+// every_period is what the autosnaps it takes are marked with.
+function every_period($every) { return cron_ok($every) ? cron_period($every) : ($every === 'script' ? 'daily' : $every); }
+// every_since is when it last had to run, up to $t.
+function every_since($every, $t) { return cron_ok($every) ? cron_last($every, $t) : period_start($every, $t); }
 
 // Default policies (autosnap_ keep counts), used until the user saves
 // their own.
@@ -24,19 +30,21 @@ const POLICIES = [
 
 function keep_counts($k) {
   $keep = [];
-  foreach (PERIODS as $p) $keep[$p] = max(0, min(10000, (int)($k[$p] ?? 0)));
+  // newest: how many are never pruned, of any period.
+  foreach ([...PERIODS, 'newest'] as $p) $keep[$p] = max(0, min(10000, (int)($k[$p] ?? 0)));
   return $keep;
 }
 
 // ---- schedules.json ----
 
 function policy_name_ok($n) {
-  return preg_match('/^[A-Za-z0-9_.-]{1,32}$/', $n) && !in_array($n, ['custom', 'mirror'], true);
+  return preg_match('/^[A-Za-z0-9_.-]{1,32}$/D', $n) && !in_array($n, ['custom', 'mirror'], true);
 }
 // schedules returns:
 //   policies  name => keep counts
 //   jobs      the snapshot schedules. Each names a policy, or 'custom' with
-//             its own counts; keep holds the counts that apply.
+//             its own counts; keep holds the counts that apply. gone: there
+//             is no such policy, so nothing may be taken or pruned.
 //   repls     the replication schedules (see repl_job)
 function schedules() {
   $saved = read_json(SCHEDULES);
@@ -51,7 +59,7 @@ function schedules() {
     $own = keep_counts($j['keep'] ?? []);
     $jobs[] = ['pool' => (string)($j['pool'] ?? ''), 'rel' => (string)($j['rel'] ?? ''),
       'enabled' => !empty($j['enabled']), 'recursive' => !empty($j['recursive']),
-      'policy' => $policy, 'own' => $own, 'keep' => $policy === 'custom' ? $own : $policies[$policy] ?? keep_counts([]),
+      'policy' => $policy, 'gone' => $policy !== 'custom' && !isset($policies[$policy]), 'own' => $own, 'keep' => $policy === 'custom' ? $own : $policies[$policy] ?? keep_counts([]),
       'quiet' => !empty($j['quiet'])];
   }
   $repls = array_map('repl_job', array_values(array_filter((array)($saved['repls'] ?? []), 'is_array')));
@@ -66,11 +74,16 @@ function repl_job($r) {
   return ['pool' => (string)($r['pool'] ?? ''), 'rel' => trim((string)($r['rel'] ?? ''), '/'),
     'target' => (string)($r['target'] ?? ''),
     'enabled' => !empty($r['enabled']), 'recursive' => !empty($r['recursive']), 'quiet' => !empty($r['quiet']),
-    'every' => in_array($r['every'] ?? '', EVERY, true) ? $r['every'] : 'daily',
+    'every' => every_ok($r['every'] ?? '') ? $r['every'] : 'daily',
     'dst' => policy_name_ok($dst) ? $dst : 'mirror'];
 }
 // repl_key names a replication schedule: pool/rel>target.
 function repl_key($r) { return label($r['pool'], $r['rel']).'>'.$r['target']; }
+
+// repl_covers: replication schedule $r sends $rel on $pool.
+function repl_covers($r, $pool, $rel) {
+  return $r['pool'] === $pool && ($r['rel'] === $rel || $r['recursive'] && ($r['rel'] === '' || strpos($rel, "$r[rel]/") === 0));
+}
 
 // save_schedules checks the lists from the Schedules tab and saves them.
 function save_schedules($policies, $jobs, $repls) {
@@ -94,7 +107,8 @@ function job_checked($j, $policies) {
   $pool = (string)($j['pool'] ?? '');
   $rel = trim((string)($j['rel'] ?? ''), '/');
   $label = label($pool, $rel);
-  if (!valid_pool($pool) || ($rel !== '' && !valid_rel($rel))) throw new RuntimeException("Bad schedule: $label");
+  if ($rel !== '' && !valid_rel($rel)) throw new RuntimeException("$label: ".NAME_RULE);
+  if (!valid_pool($pool)) throw new RuntimeException("Bad schedule: $label");
   $policy = (string)($j['policy'] ?? 'custom');
   if ($policy !== 'custom' && !isset($policies[$policy])) throw new RuntimeException("$label uses policy $policy, which does not exist");
   $job = ['pool' => $pool, 'rel' => $rel, 'enabled' => !empty($j['enabled']), 'recursive' => !empty($j['recursive']),
@@ -103,12 +117,16 @@ function job_checked($j, $policies) {
   return $job;
 }
 function repl_checked($r, $policies) {
+  $every = $r['every'] ?? '';
   $r = repl_job($r);
   $label = label($r['pool'], $r['rel']).' to '.$r['target'];
   $remote = remote_target($r['target']);
   $target = $remote ? remote_name_ok($remote[0]) && valid_pool($remote[1])
     : valid_pool($r['target']) && $r['target'] !== $r['pool'];
-  if (!valid_pool($r['pool']) || !valid_rel($r['rel']) || !$target) throw new RuntimeException("Bad replication: $label");
+  if ($r['rel'] !== '' && !valid_rel($r['rel'])) throw new RuntimeException("$label: ".NAME_RULE);
+  if (!valid_pool($r['pool']) || $r['rel'] === '' || !$target) throw new RuntimeException("Bad replication: $label");
+  if ($r['every'] !== $every || !every_since($every, time())) throw new RuntimeException("Bad period for $label: ".(is_string($every) ? $every : ''));
+  if (cron_ok($every) && cron_too_often($every)) throw new RuntimeException("$label: $every cannot run more than every 15 minutes");
   if ($r['dst'] !== 'mirror' && !isset($policies[$r['dst']]))
     throw new RuntimeException("$label keeps policy $r[dst] on the target, which does not exist");
   return $r;
@@ -207,6 +225,8 @@ function autosnap_name($t, $period, $fs) {
 function short_name($name) { return (bool)preg_match('/^autosnap_\d{8}-\d{6}_[a-z]$/', $name); }
 
 function autosnap_parse($name, $taken = null) {
+  // A base on btrfs counts as the autosnap it is.
+  if (base_for($name)) $name = own_name($name);
   if (!preg_match('/^autosnap_'.STAMP.'_([a-z]+)$/', $name, $m)) return null;
   $p = $m[2] == 'frequently' ? 'frequent' : $m[2];
   if (!in_array($p, PERIODS, true)) $p = array_search($p, SUFFIX, true);
@@ -248,12 +268,19 @@ function autosnap_due($keep, $snaps, $now) {
   return $due;
 }
 
+// clock_went_back: this hour comes for the second time, as daylight saving time
+// ended. The names for it are taken.
+function clock_went_back($now) { return date('I', $now) === '0' && date('I', $now - 3600) === '1'; }
+
 // autosnap_expired lists the autosnaps past each period's keep count,
-// oldest first, leaving out the names in $protect. $times: name => time, or
+// oldest first, leaving out the newest ones it always keeps and the names in $protect. $times: name => time, or
 // anything that puts them in order.
 function autosnap_expired($keep, $times, $protect) {
   $by = [];
-  foreach ($times as $n => $t) if ($a = autosnap_parse((string)$n)) $by[$a[1]][$n] = $t;
+  $all = [];
+  foreach ($times as $n => $t) if ($a = autosnap_parse((string)$n)) $all[$n] = $by[$a[1]][$n] = $t;
+  arsort($all);
+  $protect += array_fill_keys(array_slice(array_keys($all), 0, $keep['newest']), 1);
   $out = [];
   foreach (PERIODS as $p) {
     $of = $by[$p] ?? [];

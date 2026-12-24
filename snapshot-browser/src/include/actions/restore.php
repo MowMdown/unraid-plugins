@@ -10,7 +10,7 @@ case 'restorevol':
   if (!$isSnap && !$aw) fail('Unknown snapshot');
   if ($fs == 'zfs') {
     $new = trim($new, '/');
-    if (!valid_rel($new)) fail('Bad name');
+    if (!valid_rel($new)) fail(NAME_RULE);
     if ($h = taken($items, $new)) fail($h);
     must(['zfs', 'clone', '-p', '-o', 'readonly=off', '-o', 'canmount=on', "$ds@$snap", "$z/$new"]);
     reply(['msg' => "Created $z/$new from $snap"]);

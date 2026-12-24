@@ -174,14 +174,15 @@ function counted($n, $word) { return "$n $word".($n == 1 ? '' : 's'); }
 function rel_of($z, $ds) { return $ds === $z ? '' : substr($ds, strlen($z) + 1); }
 
 // A relative name: path segments, no "..", nothing under a snapshot folder.
+const NAME_RULE = 'Only plain English letters, numbers, spaces and _ . : + - are allowed in names';
 function valid_rel($rel) {
-  if (!preg_match('#^[A-Za-z0-9_][A-Za-z0-9 _.:+-]*(/[A-Za-z0-9_][A-Za-z0-9 _.:+-]*)*$#', $rel)) return false;
+  if (!preg_match('#^[A-Za-z0-9_][A-Za-z0-9 _.:+-]*(/[A-Za-z0-9_][A-Za-z0-9 _.:+-]*)*$#D', $rel)) return false;
   return !preg_match('#(^|/)\.\.?(/|$)#', $rel) && !preg_match('#^\.snapshots(/|$)#', $rel);
 }
 
 // valid_pool: a pool's id (see pools), as in schedules and requests.
-function valid_pool($id) { return (bool)preg_match('#^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$#', $id); }
-function valid_snap($s) { return (bool)preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.:+-]*$/', $s); }
+function valid_pool($id) { return (bool)preg_match('#^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$#D', $id); }
+function valid_snap($s) { return (bool)preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.:+-]*$/D', $s); }
 
 // stamp_time reads the time in a snapshot name: YYYYMMDD-HHMMSS (what
 // this plugin writes), or sanoid's YYYY-MM-DD_HH:MM:SS (dashes too). null if it is neither.
