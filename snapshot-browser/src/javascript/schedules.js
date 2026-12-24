@@ -4,7 +4,7 @@ $(() => {
   const { esc, icon, option, poolName, two, later, info, success, ask, post } = sb;
 
   const PERIODS = ['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'];
-  const EVERY = { frequent: 'frequently', hourly: 'hourly', daily: 'daily', weekly: 'weekly', monthly: 'monthly', script: 'script' };
+  const EVERY = { frequent: 'frequently', hourly: 'hourly', daily: 'daily', weekly: 'weekly', monthly: 'monthly', script: 'user script' };
   // A replication's interval is one of those (script: only by COMMAND), or a cron schedule.
   const everyText = (every) => EVERY[every] || `cron ${every}`;
   const COMMAND = '/usr/local/emhttp/plugins/snapshot-browser/scripts/autosnap replicate --job';
@@ -345,7 +345,7 @@ $(() => {
   function showCommand(repl) {
     const text = `<pre class="sb-output">${esc(`${COMMAND} '${replKey(repl)}'`)}</pre>
       It waits for a replication that is still running, and exits with 0 only when everything was sent.`;
-    swal({ title: 'Send from a script', html: true, text });
+    swal({ title: 'Send from a user script', html: true, text });
   }
   [
     ['jobs', runJob],

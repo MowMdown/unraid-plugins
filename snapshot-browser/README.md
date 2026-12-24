@@ -167,8 +167,8 @@ Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
 `scripts/autosnap sanoid [--dry-run]`,
 `scripts/autosnap replicate [--dry-run] [--job 'pool/name>target']`. With
 `--job` a replication waits for one that is still running, and exits with 0 only
-when everything was sent. One with send interval **script** runs only that way,
-from a script of your own; the terminal icon by it shows the command.
+when everything was sent. One with send interval **user script** runs only that
+way, from a script of your own; the terminal icon by it shows the command.
 
 ### Remote tab: remote servers
 
