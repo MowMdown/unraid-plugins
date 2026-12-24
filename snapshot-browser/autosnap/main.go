@@ -40,7 +40,7 @@ func main() {
 }
 
 func newRun(command string, args []string) *runner {
-	r := &runner{out: os.Stdout}
+	r := &runner{mark: "run:" + command, out: os.Stdout}
 	f := flag.NewFlagSet(strings.TrimSpace("autosnap "+command), flag.ExitOnError)
 	f.BoolVar(&r.dry, "n", false, "the same as --dry-run")
 	f.BoolVar(&r.dry, "dry-run", false, "say what would be done, change nothing")
@@ -62,17 +62,17 @@ func (r *runner) run(do func(*runner) int) (code int) {
 	defer func() {
 		if wrong := recover(); wrong != nil {
 			r.say("ERROR %v", wrong)
-			r.ended("run", what, "", fmt.Errorf("%v", wrong))
+			r.ended(r.mark, what, "", fmt.Errorf("%v", wrong))
 			code = 1
 		}
 	}()
 	if err := checkSaved(); err != nil {
 		r.say("ERROR %v", err)
-		r.ended("run", what, "", err)
+		r.ended(r.mark, what, "", err)
 		return 1
 	}
 	code = do(r)
-	r.ended("run", "", "", nil)
+	r.ended(r.mark, "", "", nil)
 	return code
 }
 

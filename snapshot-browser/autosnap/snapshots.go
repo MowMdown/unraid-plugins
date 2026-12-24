@@ -564,6 +564,7 @@ type runner struct {
 	only  string    // one schedule now, even one that is off
 	quiet bool      // no output but the log
 	out   io.Writer // where the output goes
+	mark  string    // of a run that ends early: each command its own, or one that works clears another's
 
 	now      time.Time
 	jobs     []Job
