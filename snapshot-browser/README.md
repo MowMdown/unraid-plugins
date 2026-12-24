@@ -106,16 +106,19 @@ size, date and owner (an `rsync` dry run), which takes longer.
 
 ### Schedules tab
 
-Scheduled `autosnap_YYYYMMDD-HHMMSS_<period>` (period `f`, `h`, `d`, `w`, `m` or `y`) snapshots, sanoid style. One cron
-check every 15 minutes (`scripts/autosnap`, installed via the plugin's .cron
-file) takes what is due for each enabled schedule and prunes the oldest past
-its keep counts: frequent (15 min), hourly, daily, weekly, monthly, yearly.
-Schedules are set per subvolume/dataset (optionally recursive; the closest
-schedule wins, on or off) and use a named policy (default, frequent, archive,
-your own) or custom counts. Only `autosnap_` snapshots are deleted by them, and
-the replication base is always kept. A **Quiet** schedule skips a pool while
-any of its hard drives is spun down (read without waking it), and takes what is
-due once it is awake.
+Scheduled `autosnap_` snapshots. On zfs they are named as sanoid does,
+`autosnap_YYYY-MM-DD_HH:MM:SS_hourly` (or `_frequently`, `_daily`, `_weekly`,
+`_monthly`, `_yearly`); on btrfs `autosnap_YYYYMMDD-HHMMSS_<period>` (period
+`f`, `h`, `d`, `w`, `m` or `y`). Zfs ones with a short name, from older
+versions, still count and are pruned the same. One cron check every 15 minutes
+(`scripts/autosnap`, installed via the plugin's .cron file) takes what is due
+for each enabled schedule and prunes the oldest past its keep counts: frequent
+(15 min), hourly, daily, weekly, monthly, yearly. Schedules are set per
+subvolume/dataset (optionally recursive; the closest schedule wins, on or off)
+and use a named policy (default, frequent, archive, your own) or custom counts.
+Only `autosnap_` snapshots are deleted by them, and the replication base is
+always kept. A **Quiet** schedule skips a pool while any of its hard drives is
+spun down (read without waking it), and takes what is due once it is awake.
 
 **Coming from sanoid and syncoid**: sanoid's snapshots
 (`autosnap_YYYY-MM-DD_HH:MM:SS_hourly`, `_frequently` and so on) count as this
@@ -123,6 +126,17 @@ plugin's own, so a schedule goes on from them and prunes them by its policy.
 Turn sanoid off first, or both will prune. Syncoid's (`syncoid_<host>_<time>`)
 show as Syncoid and can be the replication base, but no schedule sends or
 deletes them: delete them yourself once syncoid no longer runs.
+
+**Running alongside sanoid** (Policy Engine section, zfs pools only): set a
+pool's snapshots to be managed by sanoid and this plugin's schedules skip it,
+so the two never prune the same snapshots. You install and run sanoid yourself.
+The Snapshots column then shows what `sanoid.conf` keeps (default
+`/etc/sanoid/sanoid.conf`). Edit opens that file, and saves it only if sanoid
+could read it. Replication still sends sanoid's autosnaps and prunes its
+targets, so leave replicated copies out of `sanoid.conf`. Held snapshots can't
+be deleted by sanoid. That includes the last one sent by a scheduled
+replication, to a remote server or (`snapshot-browser:./<pool>`) another pool
+here, as the next send builds on it.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily or weekly, optionally

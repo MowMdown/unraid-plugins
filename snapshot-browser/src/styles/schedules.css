@@ -68,6 +68,20 @@
   opacity: 0.5;
 }
 
+/* Schedules of a pool left to sanoid: nothing here has any effect. */
+#sbs tr.sbs-rests {
+  pointer-events: none;
+}
+#sbs tr.sbs-rests > td {
+  opacity: 0.4;
+}
+#sbs tr.sbs-rests i.act {
+  opacity: 1;
+}
+#sbs tr.sbs-rests .sb-warn {
+  color: inherit;
+}
+
 /* A custom schedule's own counts, in its Keeps cell. */
 #sbs table.sbs-own td {
   padding: 0 4px;
@@ -91,6 +105,30 @@
 }
 #sbs table.sbs-addt input[type='button'] {
   margin: 0;
+}
+
+/* Sanoid. */
+#sbs input#sbz-conf {
+  width: 28em;
+  max-width: 100%;
+  margin: 0;
+}
+
+#sbs #sbz-editor {
+  margin: 14px 0 0;
+}
+#sbs #sbz-text {
+  width: 100%;
+  max-width: 900px;
+  height: 420px;
+  margin: 8px 0 0;
+}
+#sbs #sbz-text textarea.plain {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  margin: 0;
+  font-family: monospace;
 }
 
 /* Exclusions. */

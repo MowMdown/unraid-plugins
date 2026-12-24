@@ -5,7 +5,8 @@
 # snapshots go is as in scripts/replicate: the autosnaps after the newest
 # snapshot both servers have (the base), oldest first, each as the changes
 # since the one before; with none newer it first takes
-# autosnap_<now>_<suffix> (default d); and <snapshot>, when one is picked.
+# an autosnap for the period <suffix> stands for (default d); and <snapshot>,
+# when one is picked.
 # With no base a full copy goes. zfs also needs one when the newest copy there
 # is gone here; the server then keeps the old copy beside the new one,
 # renamed. On zfs the last autosnap sent is held here (tag

@@ -38,6 +38,8 @@ $(() => {
     const date = d.toDateString() == new Date().toDateString() ? 'today' : d.toLocaleDateString();
     return `${date} ${two(d.getHours())}:${two(d.getMinutes())}`;
   }
+  // Sanoid takes the snapshots of this pool (as saved), so its schedules rest.
+  const bySanoid = (pool) => server.pools[pool]?.fs == 'zfs' && server.settings.sanoid.includes(pool);
   const shorten = (text) => (text.length > 50 ? `${text.slice(0, 50)}…` : text);
 
   // Pools of the same kind as this one, then those of the remote servers.
@@ -85,7 +87,9 @@ $(() => {
     const recursive =
       'Also snapshots and prunes every child under it, except received copies, anything under Exclusions and what a ' +
       'closer schedule covers';
-    return `<tr data-i="${i}">${checkbox('enabled', job.enabled)}
+    // Grayed out while sanoid takes the snapshots of its pool (draw).
+    const rests = bySanoid(job.pool) ? ' class="sbs-rests"' : '';
+    return `<tr data-i="${i}"${rests}>${checkbox('enabled', job.enabled)}
       <td>${esc(label(job))}${missing(job)}</td>
       ${checkbox('recursive', job.recursive, recursive)}
       ${checkbox('quiet', job.quiet, "Skip while the pool's disks sleep")}
@@ -98,6 +102,7 @@ $(() => {
   function missing(job) {
     const pool = server.pools[job.pool];
     if (pool?.bad) return warning('This pool could not be read', 'pool unreadable');
+    if (bySanoid(job.pool)) return warning('Sanoid takes the snapshots of this pool: this does not run', 'sanoid');
     return pool?.rels.includes(job.rel) ? '' : warning('Not mounted or no longer there', 'not found');
   }
 
@@ -132,6 +137,7 @@ $(() => {
   }
   // What the source of a replication keeps when no snapshot schedule prunes it.
   function sourceNote(repl) {
+    if (bySanoid(repl.pool)) return '';
     const job = scheduleOf(saved.jobs, repl);
     if (job?.enabled) return '';
     const name = esc(label(repl));
@@ -157,8 +163,12 @@ $(() => {
     const noRepls = 'No scheduled replications yet. Pick a source and target below and add one.';
     $('#sbs-policies tbody').html(Object.keys(edited.policies).map(policyRow).join(''));
     $('#sbs-jobs tbody').html(edited.jobs.map(jobRow).join('') || empty(7, noJobs));
+    $('#sbs-jobs .sbs-rests').find('input,select').prop('disabled', true);
     $('#sbs-repls tbody').html(edited.repls.map(replRow).join('') || empty(10, noRepls));
-    fillPools($('#sbs-pool'));
+    fillPools(
+      $('#sbs-pool'),
+      Object.keys(server.pools).filter((id) => !bySanoid(id)),
+    );
     fillJobRels();
     fillPools($('#sbr-pool'));
     fillReplRels();
@@ -178,14 +188,12 @@ $(() => {
 
   // ---- Add rows ----
 
-  function fillPools($select) {
+  function fillPools($select, ids = Object.keys(server.pools)) {
     const { pools } = server;
     const was = $select.val();
     const text = (id) => `${poolName(id)} (${pools[id].fs}${pools[id].bad ? ', unreadable' : ''})`;
     $select.html(
-      Object.keys(pools)
-        .map((id) => option(id, text(id), id == was))
-        .join(''),
+      ids.map((id) => option(id, text(id), id == was)).join(''),
     );
   }
   // What has no snapshot schedule yet.
@@ -325,6 +333,7 @@ $(() => {
     $(`#sbs-${section}`).on('click', '[data-does]', (e) => {
       const i = rowIndex(e.target);
       const { does } = e.target.dataset;
+      if ($(e.target).closest('.sbs-rests').length) return;
       if (does == 'remove') {
         edited[section].splice(i, 1);
         draw();
@@ -448,7 +457,132 @@ $(() => {
     };
   }
 
+  // ---- Sanoid ----
+
+  // Which zfs pools leave their snapshots to sanoid (settings.json). Shown
+  // when there is a zfs pool, or one that was left to it.
+  let sanoid = null;
+  const sanoidPicked = () =>
+    $('#sbz-pools select')
+      .filter((i, el) => el.value == 'sanoid')
+      .map((i, el) => el.dataset.pool)
+      .get();
+  // The path of sanoid.conf matters only with a pool left to sanoid.
+  const showPath = () =>
+    $('#sbz-path').toggle(sanoidPicked().length > 0 || $('#sbz-conf').val().trim() != sanoid.conf);
+  function showSanoid() {
+    const { sanoid: pools, sanoid_conf: conf } = server.settings;
+    sanoid = { pools, conf };
+    const zfs = Object.keys(server.pools).filter((id) => server.pools[id].fs == 'zfs');
+    const ids = [...zfs, ...pools.filter((id) => !server.pools[id])];
+    const gone = (id) => (server.pools[id] ? '' : warning('This pool is not mounted', 'not mounted'));
+    const row = (id) => `<tr><td>${esc(poolName(id))}${gone(id)}</td>
+      <td><select data-pool="${esc(id)}">${option('plugin', 'snapshot-browser', !pools.includes(id))}
+        ${option('sanoid', 'sanoid', pools.includes(id))}</select></td></tr>`;
+    $('#sbz-pools tbody').html(ids.map(row).join(''));
+    $('#sbz-conf').val(conf);
+    showPath();
+    $('#sbz').toggle(ids.length > 0);
+    $('#sbz-save,#sbz-undo').prop('disabled', true);
+  }
+  const sanoidChanged = () =>
+    !!sanoid &&
+    ($('#sbz-conf').val().trim() != sanoid.conf ||
+      [...sanoidPicked()].sort().join('\n') != [...sanoid.pools].sort().join('\n'));
+  $('#sbz').on('input change', 'select,#sbz-conf', () => {
+    showPath();
+    $('#sbz-save,#sbz-undo').prop('disabled', !sanoidChanged());
+  });
+  $('#sbz-undo').click(showSanoid);
+
+  // The editor of sanoid.conf: Unraid's own (Ace), else a plain text box.
+  const ACE = '/webGui/javascript/ace/ace.js';
+  let editor = null; // { get, set }
+  let opened = null; // the reply it was opened or last saved with
+  const confEdited = () => !!opened && editor.get() != opened.text;
+  const showEdited = () => $('#sbz-write').prop('disabled', !confEdited());
+  function plainEditor() {
+    const $box = $('<textarea class="plain" spellcheck="false">').appendTo($('#sbz-text').empty());
+    $box.on('input', showEdited);
+    return { get: () => $box.val(), set: (text) => $box.val(text) };
+  }
+  function aceEditor() {
+    const { ace } = window;
+    ace.config.set('basePath', ACE.replace('/ace.js', ''));
+    const box = ace.edit('sbz-text');
+    const dark = /black|gray/i.test(document.documentElement.className);
+    box.setTheme(`ace/theme/${dark ? 'tomorrow_night' : 'tomorrow'}`);
+    box.session.setMode('ace/mode/ini');
+    box.session.setUseSoftTabs(false);
+    box.setOptions({ fontSize: 14, showPrintMargin: false });
+    box.on('change', showEdited);
+    return { get: () => box.getValue(), set: (text) => box.setValue(text, -1) };
+  }
+  function withEditor(go) {
+    const start = () => {
+      try {
+        editor ??= window.ace ? aceEditor() : plainEditor();
+      } catch (e) {
+        editor = plainEditor();
+      }
+      go();
+    };
+    if (editor || window.ace) start();
+    else $.ajax({ url: ACE, dataType: 'script', cache: true }).always(start);
+  }
+  function openConf(reply) {
+    opened = reply;
+    $('#sbz-file').text(reply.path);
+    $('#sbz-editor').show();
+    withEditor(() => {
+      editor.set(reply.text);
+      showEdited();
+    });
+  }
+  function closeConf() {
+    opened = null;
+    $('#sbz-editor').hide();
+  }
+  function discard(go) {
+    const text = 'sanoid.conf stays as it was.';
+    if (confEdited()) ask({ title: 'Discard your changes?', type: 'warning', confirmButtonText: 'Discard', text }, go);
+    else go();
+  }
+  $('#sbz-edit').click(() => {
+    if ($('#sbz-conf').val().trim() != sanoid.conf) info('Apply first', 'Edit opens the saved path: press Apply first.');
+    else discard(() => post({ cmd: 'sanoidconf' }, openConf));
+  });
+  $('#sbz-close').click(() => discard(closeConf));
+  $('#sbz-write').click(() => {
+    const text = editor.get();
+    post({ cmd: 'savesanoidconf', text, was: opened.md5 }, (reply) => {
+      // Typed while it was saved: still there, still to save.
+      const more = editor.get() != text;
+      opened = reply;
+      if (!more) editor.set(reply.text);
+      showEdited();
+      success('Saved', `${reply.path} is saved. Sanoid uses it the next time it runs.`);
+      reloadTables();
+      reload();
+    });
+  });
+  $('#sbz-save').click(() => {
+    const conf = $('#sbz-conf').val().trim();
+    post({ cmd: 'sanoid', pools: JSON.stringify(sanoidPicked()), conf }, () => {
+      reloadTables();
+      sanoid = null;
+      reload();
+    });
+  });
+
   // ---- Exclusions ----
+
+  // The tables on the Snapshot Browser tab.
+  function reloadTables() {
+    Object.keys(window)
+      .filter((name) => /^sbReload\d+$/.test(name))
+      .forEach((name) => window[name]());
+  }
 
   // Exclusions (settings.json) are kept apart from the schedules: excluded is
   // what is saved.
@@ -481,11 +615,8 @@ $(() => {
     ask({ title: 'Apply exclusions?', type: 'info', confirmButtonText: 'Apply', text }, () =>
       post({ cmd: 'settings', hide_docker: docker ? 1 : '', hide: list.join('\n') }, (reply) => {
         showExclusions(reply.settings);
-        // The tables on the Snapshot Browser tab, and the pickers here.
-        Object.keys(window)
-          .filter((name) => /^sbReload\d+$/.test(name))
-          .forEach((name) => window[name]());
-        reload();
+        reloadTables();
+        reload(); // the pickers here
       }),
     );
   });
@@ -504,6 +635,8 @@ $(() => {
       SECTIONS.filter((s) => !keep.includes(s)).forEach((s) => (edited[s] = copy(saved[s])));
       draw();
       if (!excluded) showExclusions(reply.settings);
+      if (!sanoidChanged()) showSanoid();
+      $('#sbz-wrong').html(reply.sanoidwrong ? warning(esc(reply.sanoidwrong), esc(reply.sanoidwrong)) : '');
     });
   }
   reload();

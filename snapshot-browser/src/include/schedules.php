@@ -187,19 +187,30 @@ function asleep_once($key, $on) {
 // ---- Autosnaps: names, what is due and what is past its count ----
 
 // autosnap_parse returns [time, period] for an autosnap name, or null.
-// This plugin's are autosnap_YYYYMMDD-HHMMSS_<suffix> (SUFFIX: h, d...).
-// Sanoid's spell the period out: autosnap_YYYY-MM-DD_HH:MM:SS_hourly, and
-// _frequently for frequent. Both count the same, so that a schedule goes on
-// from what sanoid took.
+// On btrfs they are autosnap_YYYYMMDD-HHMMSS_<suffix> (SUFFIX: h, d...). On
+// zfs they are named as sanoid does, so either can go on from the other's:
+// autosnap_YYYY-MM-DD_HH:MM:SS_hourly, and _frequently for frequent.
+// Legacy: older versions used the short ones on zfs too. They count the same
+// until they are gone; a later version can drop that (and short_name).
+// Sanoid's cron job often runs in UTC, and its names with it: $taken, when
+// given, is used for those instead of the time in the name (on zfs a listing's
+// taken is what zfs recorded, on copies too).
 const SUFFIX = ['frequent' => 'f', 'hourly' => 'h', 'daily' => 'd', 'weekly' => 'w', 'monthly' => 'm', 'yearly' => 'y'];
 
-function autosnap_name($stamp, $period) { return "autosnap_{$stamp}_".SUFFIX[$period]; }
+// autosnap_name names one taken at $t (take_autosnap in scripts/common does too).
+function autosnap_name($t, $period, $fs) {
+  if ($fs == 'zfs') return 'autosnap_'.date('Y-m-d_H:i:s', $t).'_'.($period == 'frequent' ? 'frequently' : $period);
+  return 'autosnap_'.date('Ymd-His', $t).'_'.SUFFIX[$period];
+}
 
-function autosnap_parse($name) {
+// short_name (legacy on zfs): an autosnap sanoid can't have taken, and never prunes.
+function short_name($name) { return (bool)preg_match('/^autosnap_\d{8}-\d{6}_[a-z]$/', $name); }
+
+function autosnap_parse($name, $taken = null) {
   if (!preg_match('/^autosnap_'.STAMP.'_([a-z]+)$/', $name, $m)) return null;
   $p = $m[2] == 'frequently' ? 'frequent' : $m[2];
   if (!in_array($p, PERIODS, true)) $p = array_search($p, SUFFIX, true);
-  $t = stamp_time($m[1]);
+  $t = $m[1][4] == '-' ? $taken ?? stamp_time($m[1]) : stamp_time($m[1]);
   return $t === null || $p === false ? null : [$t, $p];
 }
 
@@ -216,11 +227,18 @@ function period_start($p, $t) {
   }
 }
 
+// autosnap_times gives the autosnaps of a listing's $snaps: name => time.
+function autosnap_times($snaps) {
+  $times = [];
+  foreach ($snaps as $n => $sn) if ($a = autosnap_parse((string)$n, $sn['taken'] ?? null)) $times[$n] = $a[0];
+  return $times;
+}
+
 // autosnap_due lists the periods that need a snapshot now: kept (> 0)
 // and none taken since the period started, one held since included.
-function autosnap_due($keep, $names, $now) {
+function autosnap_due($keep, $snaps, $now) {
   $have = [];
-  foreach ($names as $n) if ($a = autosnap_parse(own_name($n))) $have[$a[1]][] = $a[0];
+  foreach ($snaps as $n => $sn) if ($a = autosnap_parse(own_name((string)$n), $sn['taken'] ?? null)) $have[$a[1]][] = $a[0];
   $due = [];
   foreach (PERIODS as $p) {
     if ($keep[$p] <= 0) continue;
@@ -231,10 +249,11 @@ function autosnap_due($keep, $names, $now) {
 }
 
 // autosnap_expired lists the autosnaps past each period's keep count,
-// oldest first, leaving out the names in $protect.
-function autosnap_expired($keep, $names, $protect) {
+// oldest first, leaving out the names in $protect. $times: name => time, or
+// anything that puts them in order.
+function autosnap_expired($keep, $times, $protect) {
   $by = [];
-  foreach ($names as $n) if ($a = autosnap_parse($n)) $by[$a[1]][$n] = $a[0];
+  foreach ($times as $n => $t) if ($a = autosnap_parse((string)$n)) $by[$a[1]][$n] = $t;
   $out = [];
   foreach (PERIODS as $p) {
     $of = $by[$p] ?? [];

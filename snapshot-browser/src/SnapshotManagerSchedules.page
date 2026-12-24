@@ -68,6 +68,28 @@ Markdown="false"
 </div>
 <blockquote class="inline_help"><p>Each section has its own <b>Apply</b> and <b>Reset</b>: Apply saves only that section, Reset puts back what is saved for it.</p></blockquote>
 
+<div id="sbz" style="display:none">
+<div class="title"><span class="left"><i class="fa fa-camera title"></i>Policy Engine</span></div>
+<blockquote class="inline_help">
+<p>For zfs pools whose snapshots <b>sanoid</b> takes. This plugin doesn't install or run sanoid: set it up yourself, with its own cron job. On a pool managed by sanoid, the scheduled snapshots above don't run, so the two never prune the same snapshots, and the Snapshots column shows what <b>sanoid.conf</b> keeps. <b>Edit</b> opens that file. It is saved only when sanoid could read it: every line, setting and template name is checked. Sanoid uses it the next time it runs.</p>
+<p>Scheduled replication still works: it sends sanoid's autosnap_ snapshots and prunes the target, so leave replicated copies out of sanoid.conf. A held snapshot, and the last one sent to another pool or server (the lock by its name), can't be deleted by sanoid until it is let go; its log shows an error for it until then.</p>
+<p>Before you change a pool back to <b>snapshot-browser</b>, stop sanoid for it.</p>
+</blockquote>
+<div class="sbs-sec">
+<table class="unraid" id="sbz-pools">
+<thead><tr><td>Pool</td><td>Snapshots managed by</td></tr></thead>
+<tbody></tbody>
+</table>
+<div class="sbs-row" id="sbz-path"><label for="sbz-conf">Path of sanoid.conf</label>&nbsp;<input type="text" id="sbz-conf" spellcheck="false">&nbsp;<input type="button" id="sbz-edit" value="Edit"><span id="sbz-wrong"></span></div>
+<div id="sbz-editor" style="display:none">
+<b id="sbz-file"></b>
+<div id="sbz-text"></div>
+<div class="sbs-row"><input type="button" id="sbz-write" value="Save file" disabled><input type="button" id="sbz-close" value="Close"></div>
+</div>
+<div class="sbs-row"><input type="button" id="sbz-save" value="Apply" disabled><input type="button" id="sbz-undo" value="Reset" disabled></div>
+</div>
+</div>
+
 <div class="title"><span class="left"><i class="fa fa-eye-slash title"></i>Exclusions</span></div>
 <blockquote class="inline_help"><p>Excluded subvolumes and datasets are left out of the Snapshot Browser tree and are never snapshotted or pruned by a recursive schedule. Nothing is deleted. Patterns match the name relative to its pool; <b>*</b> matches anything, <b>/</b> included.</p></blockquote>
 <div class="sbs-sec">

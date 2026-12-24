@@ -6,7 +6,7 @@
   const { browseLink, post } = sb;
 
   // Holds of the replication, on the last autosnap sent to a remote server:
-  // snapshot-browser:<server>/<pool> (hold_tag in holds.php).
+  // snapshot-browser:<server>/<pool>, or ./<pool> for one here (holds.php).
   const SENT = /^snapshot-browser:(?=[^/]+\/)/;
   // The period at the end of an autosnap_ name, or a held btrfs one's (hold_):
   // h, d... in this plugin's, hourly, daily... in sanoid's.
@@ -24,13 +24,17 @@
     kept(policy)
       .map(([period, n]) => `${n}${LONG_PERIODS[period].toUpperCase()}`)
       .join(' ') || 'none';
-  function policyTitle({ name, off, ...policy }) {
+  function policyTitle({ name, off, by, prune, ...policy }) {
     const counts = kept(policy).map(([period, n]) => `${n} ${period}`);
+    if (by) {
+      const not = off ? '. Nothing is taken or deleted' : prune ? '' : '. Nothing is deleted (autoprune is off)';
+      return `Sanoid (${name}): keeps ${counts.join(', ') || 'none'}${not}`;
+    }
     return `Policy ${name}: keeps ${counts.join(', ') || 'none'}${off ? '. The schedule is off: nothing is taken or deleted' : ''}`;
   }
 
   // sentTo: the remote servers' pools a snapshot is held for.
-  const sentTo = (sn) => (sn.holds || []).filter((h) => SENT.test(h)).map((h) => h.replace(SENT, ''));
+  const sentTo = (sn) => (sn.holds || []).filter((h) => SENT.test(h)).map((h) => h.replace(SENT, '').replace(/^\.\//, ''));
   const otherHolds = (sn) => (sn.holds || []).filter((h) => !SENT.test(h));
 
   // A ghost row is received, or a btrfs subvolume deleted here: then some of its
