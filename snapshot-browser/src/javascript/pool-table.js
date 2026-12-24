@@ -496,7 +496,7 @@
         depth,
         name: `${this.caret('', false)}${icon('camera')} ${this.snapName(snap, sn)}${lock(sn)}`,
         repl: this.replication(rel, sn),
-        interval: interval(snap),
+        interval: [interval(snap), otherHolds(sn).length ? 'Hold' : ''].filter(Boolean).join(', '),
         type: 'Snapshot',
         used: this.used(sn.used),
         created: when(sn.created) || '—',
