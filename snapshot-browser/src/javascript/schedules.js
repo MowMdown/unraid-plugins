@@ -140,9 +140,17 @@ $(() => {
         ${button('remove', 'trash', 'Remove replication schedule (the replications stay)')}</td>
       <td>${lastRun(repl)}</td></tr>`;
   }
-  const cronInput = (when) =>
-    `<input type="text" class="cron" value="${esc(when)}" title="Cron: minute, hour, day, month, weekday">
+  // A field for each part of a cron schedule, and what it comes to in words.
+  function cronInput(when) {
+    const parts = when.split(' ');
+    const field = (name, i) => {
+      const [min, max] = CRON_RANGES[i];
+      const title = `${min} to ${max}${name == 'Weekday' ? ' (0 and 7 are Sunday)' : ''}, * for every, */2 for every 2nd, 1-5 or 1,3`;
+      return `<label>${name}<input type="text" value="${esc(parts[i] ?? '')}" title="${title}"></label>`;
+    };
+    return `<div class="cron">${['Minute', 'Hour', 'Day', 'Month', 'Weekday'].map(field).join('')}</div>
       <div class="sbs-when">${cronNote(when)}</div>`;
+  }
   const cronNote = (when) => (cronBad(when) ? warning('', cronBad(when)) : `runs ${cronText(when)}`);
   // What the source of a replication keeps when no snapshot schedule prunes it.
   function sourceNote(repl) {
@@ -268,10 +276,15 @@ $(() => {
       else showChanges();
     }),
   );
-  $('#sbs-repls').on('input', '.cron', (e) => {
-    const every = e.target.value.trim().replace(/\s+/g, ' ');
+  $('#sbs-repls').on('input', '.cron input', (e) => {
+    const $cell = $(e.target).closest('td');
+    const $fields = $cell.find('.cron input');
+    // A whole schedule pasted into one goes into all five.
+    const pasted = e.target.value.trim().split(/\s+/);
+    if (pasted.length == 5) $fields.each((i, field) => $(field).val(pasted[i]));
+    const every = $fields.get().map((field) => field.value.replace(/\s/g, '')).join(' ');
     edited.repls[rowIndex(e.target)].every = every;
-    $(e.target).siblings('.sbs-when').html(cronNote(every));
+    $cell.find('.sbs-when').html(cronNote(every));
     showChanges();
   });
   // Counts: a policy's, or a custom schedule's own.
@@ -468,7 +481,7 @@ $(() => {
     }
     const bad = edited.repls.find(({ every }) => !EVERY[every] && cronBad(every));
     if (bad) {
-      info(`Can't use ${bad.every || 'an empty schedule'}`, `${label(bad)}: ${cronBad(bad.every)}. Give five fields of numbers, * / - and , such as 0 */6 * * *`);
+      info(`Can't use ${bad.every.trim() || 'an empty schedule'}`, `${label(bad)}: ${cronBad(bad.every)}. Each field takes numbers, * / - and , such as */15 or 1-5`);
       return null;
     }
     const lines = edited.repls.map((repl) => {
