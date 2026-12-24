@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.24">
-<!ENTITY md5       "28faefa60a979c90577c22360b4388fd">
+<!ENTITY version   "2026.12.24a">
+<!ENTITY md5       "2bfd39d37e6cff1a2d2e7b7868c8a027">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,20 @@
 
 <CHANGES>
 ###&version;
+- Added: Keep newest: a policy never prunes the newest N autosnaps
+- Added: btrfs keeps what the next replication builds on, as base_…_POOL, also while its target is away
+- Changed: replication only prunes the target; the source goes by its snapshot schedule
+- Changed: encrypted zfs datasets stay encrypted when sent to another pool here
+- Changed: a script gets exit code 1 when pruning failed or --job is wrong
+- Fixed: a schedule whose policy is gone, or a full zfs pool, prunes nothing and says so
+- Fixed: Convert works on folders with copy-on-write off
+- Fixed: the pools of a remote server are checked before each run
+- Fixed: a remote copy with no data for 10 minutes is dropped, and held copies are never deleted
+- Fixed: stopping the array also stops a running Diff
+- Added: send interval "user script": a replication runs only when a script of yours starts it
+- Added: replication can run monthly or on a custom cron schedule
+
+###2026.12.24
 - Added: notifications for received snapshots, and for failed snapshots, replications and tasks
 - Added: Unraid's footer shows copies going to and from remote servers
 - Added: delete plain folders in Destructive mode
