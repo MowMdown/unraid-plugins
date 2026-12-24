@@ -128,10 +128,11 @@ function zfs_received($only) {
 function btrfs_received($only) {
   global $top, $peer;
   $copies = [];
-  foreach (btrfs_subvols($top, ['-u', '-R', '-r']) as $path => $sv) {
-    if ($sv['received_uuid'] == '-' || !preg_match('#^\.snapshots/'.preg_quote($peer, '#').'/(.+)/([^/]+)$#', $path, $m)) continue;
-    [, $rel, $snap] = $m;
-    if (($only === null || $rel === $only) && !file_exists(mark($rel, $snap))) $copies[$rel][$snap] = $sv['received_uuid'];
+  $line = '#^ID .* received_uuid +([^ -]\S*) .*?path (?:<FS_TREE>/)?\.snapshots/'.preg_quote($peer, '#').'/(.+)/([^/]+)$#';
+  foreach (lines(must(['btrfs', 'subvolume', 'list', '-R', '-r', $top])) as $l) {
+    if (!preg_match($line, $l, $m)) continue;
+    [, $uuid, $rel, $snap] = $m;
+    if (($only === null || $rel === $only) && !file_exists(mark($rel, $snap))) $copies[$rel][$snap] = $uuid;
   }
   return $copies;
 }

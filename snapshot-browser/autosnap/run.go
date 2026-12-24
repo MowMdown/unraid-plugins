@@ -242,7 +242,7 @@ func (r *runner) prune(j Job, p Pool, items Items, rels []string, name string) (
 		}
 		return gone
 	}
-	markBases(items, p, r.pools)
+	markShared(items, p, r.pools)
 	if len(list()) == 0 {
 		return 0, nil
 	}
@@ -251,7 +251,14 @@ func (r *runner) prune(j Job, p Pool, items Items, rels []string, name string) (
 	if err != nil {
 		return 0, fmt.Errorf("nothing pruned, as the replication bases on remote servers are not known: %w", err)
 	}
-	markRemoteBases(items, bases)
+	for rel, names := range bases {
+		if it := items.get(rel); it != nil {
+			for i := range it.Snaps {
+				s := &it.Snaps[i]
+				s.held = s.held || slices.Contains(names, s.Name)
+			}
+		}
+	}
 	pruned := 0
 	for _, t := range list() {
 		of := label(p.ID, t.rel)

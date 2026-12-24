@@ -64,11 +64,11 @@ function left_asleep($key, $label, $ids) {
 
 // prune deletes the snapshots of $rels on $pool that $expired names, given
 // the snapshots of one and the names it must keep (replication bases and
-// held ones). $items is the listing they are in. Returns how many went.
-function prune($items, $rels, $pools, $pool, $expired, $label) {
+// held ones). Returns how many went.
+function prune($rels, $pools, $pool, $expired, $label) {
   global $dry;
   ['fs' => $fs, 'z' => $z] = $pools[$pool];
-  shares($items, $pools, $pool, $fs, "/mnt/$pool");
+  $items = listing($pool, 'shared');
   $list = function() use (&$items, $rels, $expired) {
     $go = [];
     foreach ($rels as $rel) {
@@ -82,7 +82,7 @@ function prune($items, $rels, $pools, $pool, $expired, $label) {
   // prune. One that is off never holds it up: zfs has the last autosnap sent
   // there held, and btrfs falls back to a full send.
   if (!$list()) return 0;
-  remote_shares($items, $pool, $fs, "/mnt/$pool");
+  remote_shares($items, $pool, $fs);
   $pruned = 0;
   foreach ($list() as [$rel, $snap]) {
     $of = label($pool, $rel);

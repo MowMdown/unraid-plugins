@@ -299,21 +299,21 @@ Where things are, in `src/`:
 | `*.page` | the tabs, as Unraid finds them: markup and help text only (`BrowseMarks` and `MainPools` add to Unraid's file browser and Main page) |
 | `javascript/`, `styles/` | one file for each page; `common.js` and `dialogs.js` are shared |
 | `include/actions.php`, `include/actions/` | what the pages post to, one file for each group of commands |
-| `include/lib.php` and the files it loads | pools, listings, replicated copies, holds, schedules, remote servers |
+| `include/lib.php` and the files it loads | asking the engine, holds, copies on other pools, remote servers |
 | `include/checks.php` | what is asked before something in use is touched |
-| `scripts/autosnap` | the policy engine, built from `autosnap/` (below) |
+| `scripts/autosnap` | the engine, built from `autosnap/` (below) |
 | `include/cron.php`, `scripts/autosanoid`, `scripts/autorepl` | the other scheduled runs |
 | `scripts/remote-bases` | tells the engine which snapshots remote servers still build on |
 | `scripts/replicate`, `scripts/replicate-remote`, `scripts/restore-remote` | sending and fetching; `common` and `remote-ssh` are shared |
 | `scripts/remote-serve` | the one command a remote server may run here |
 | `event/`, `scripts/stop-runs`, `scripts/clean-incomplete` | array stop and start |
 
-### The policy engine
+### The engine
 
 `autosnap/` is a Go program with no dependencies, built as one static file. It
 is the only place that knows `schedules.json`, how autosnaps are named, and
-which are due or past their counts. Cron runs it, as it would sanoid; the pages
-and scripts ask it for the rest, with JSON on stdin and stdout, so another
+which are due or past their counts, and that reads what is on the pools. Cron runs
+it, as it would sanoid; the pages and scripts ask it for the rest, with JSON on stdin and stdout, so another
 interface can too:
 
 | | |
@@ -325,9 +325,14 @@ interface can too:
 | `autosnap times <period> <now>`, `autosnap expired` | when autosnaps were taken, and which are past their counts |
 | `autosnap name <zfs\|btrfs> <period>` | the name for one taken now |
 | `autosnap asleep <key> <pool>...` | the pools' sleeping disks |
+| `autosnap pools` | the pools and disks here |
+| `autosnap table <pool> [folders]` | all a pool's table shows |
+| `autosnap marks <folder> [pool]` | all the file browser shows in a folder |
+| `autosnap items <pool> [shared] [away]` | subvolumes or datasets and snapshots, for the buttons and replication |
+| `autosnap kinds <folder>` | the subvolumes or datasets right in a folder |
 
 `unraid/` is all it knows of Unraid: the paths for settings, log and locks, where
-pools are mounted, which disks sleep, and when the array stops. Nothing in
+pools are mounted, Docker's folder, which disks sleep, and when the array stops. Nothing in
 `autosnap/` names a path of Unraid's, so a new Unraid only changes that folder.
 
 `go test ./...` in this folder runs the tests.

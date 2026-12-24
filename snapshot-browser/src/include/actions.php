@@ -6,8 +6,8 @@ header('Content-Type: application/json');
 require_once __DIR__.'/lib.php';
 require_once __DIR__.'/checks.php';
 
-// Which file in actions/ does a command. Those of settings, schedules and
-// remote need no pool; a file that returns goes on here.
+// Which file in actions/ does a command. Those in NO_POOL need no pool picked
+// here; one of them that returns goes on here.
 const ACTIONS = [
   'settings'  => ['pools', 'settings', 'destructive', 'onmain'],
   'schedules' => ['schedules', 'saveschedules', 'runschedule', 'runrepl', 'sanoid', 'sanoidconf', 'savesanoidconf', 'sanoidpreview'],
@@ -23,6 +23,7 @@ const ACTIONS = [
   'replicate' => ['replicate'],
   'convert'   => ['convert'],
 ];
+const NO_POOL = ['settings', 'schedules', 'remote', 'marks', 'list'];
 function action_file($cmd) {
   foreach (ACTIONS as $file => $cmds) if (in_array($cmd, $cmds, true)) return __DIR__."/actions/$file.php";
   fail('Unknown command');
@@ -31,23 +32,16 @@ function action_file($cmd) {
 $pools = pools();
 $cmd = $_POST['cmd'] ?? '';
 $file = action_file($cmd);
-if (in_array(basename($file, '.php'), ['settings', 'schedules', 'remote'], true)) require $file;
+if (in_array(basename($file, '.php'), NO_POOL, true)) require $file;
 
 // The file browser sends only a path; the pool tab sends its pool.
 $pool = $_POST['pool'] ?? pool_of($pools, $_POST['path'] ?? '');
-if (!isset($pools[$pool])) {
-  if ($cmd != 'marks') fail("$pool is not a btrfs or zfs pool");
-  $marks = (object)child_kinds($_POST['path'] ?? '');
-  reply(['pool' => '', 'pools' => array_keys($pools), 'marks' => $marks, 'snapped' => [], 'snaps' => (object)[], 'ro' => []]);
-}
+if (!isset($pools[$pool])) fail("$pool is not a btrfs or zfs pool");
 ['fs' => $fs, 'z' => $z] = $pools[$pool];
 $top = "/mnt/$pool";
 
-$items = listing($top, $z, $fs, !in_array($cmd, ACTIONS['browse'], true));
-// Copies on other pools of what this one has. History (here) leaves them out.
-if ($fs == 'btrfs' && empty($_POST['here'])) {
-  foreach (away($items, $pools, $pool) as $r => $copies) $items[$r]['away'] = $copies;
-}
+// With copies on other pools of what this one has. History (here) leaves them out.
+$items = listing($pool, ...(empty($_POST['here']) ? ['away'] : []));
 
 // What most commands work on: rel (a subvolume or dataset), one of its
 // snapshots, and a new name.
@@ -61,7 +55,7 @@ $path = $rel === '' ? $top : "$top/$rel";  // btrfs path
 // An orphan (btrfs snapshots with no subvolume here) only has snapshots.
 $isItem = isset($items[$rel]) && empty($items[$rel]['orphan']);
 $isSnap = $snap !== '' && isset($items[$rel]['snaps'][$snap]);
-// A copy on another pool ("<snapshot>@<pool>", see away) to work from.
+// A copy on another pool ("<snapshot>@<pool>", see listing) to work from.
 $aw = $items[$rel]['away'][$snap] ?? null;
 
 require $file;

@@ -1,60 +1,23 @@
 <?php
-// The pool tables: one pool's subvolumes/datasets and snapshots.
-// Included by actions.php, which has checked the pool and listed it ($items).
+// The pool tables: one pool's subvolumes/datasets and snapshots. Included by
+// actions.php before any pool is picked: the engine says what is on it, and this
+// adds what it doesn't know, sanoid's policies and the remote servers.
+$pool = (string)($_POST['pool'] ?? '');
+$table = engine_or_fail(['table', $pool, ...(empty($_POST['folders']) ? [] : ['folders'])], false);
+if (by_sanoid($pool, $pools)) add_sanoid($table->items, $pools[$pool]['z']);
+// Where Replicate can send to on remote servers.
+$table->remotes = (object)remote_targets($table->fs);
+reply($table);
 
-// Leave out what the settings hide; their snapshots go with them.
-$set = settings() + ['docker' => docker_dir($pool)];
-$count = count($items);
-$items = array_filter($items, fn($r) => !hidden((string)$r, $set), ARRAY_FILTER_USE_KEY);
-$hiddenCount = $count - count($items);
-shares($items, $pools, $pool, $fs, $top);
-policies($items, $pools, $pool);
-
-reply([
-  'fs' => $fs,
-  'items' => $items,
-  'hidden' => $hiddenCount,
-  'folders' => (object)(empty($_POST['folders']) ? [] : plain_folders($items, $set)),
-  // btrfs .snapshots is a subvolume too; shown, but only to browse.
-  'store' => $fs == 'btrfs' && is_dir("$top/.snapshots") ? "$top/.snapshots" : null,
-  'quota' => $fs == 'btrfs' ? quota_state($top) : null,
-  'destructive' => $set['destructive'],
-  // Where Replicate can send to: pools here, and on remote servers.
-  'targets' => local_targets($pools, $pool),
-  'remotes' => (object)remote_targets($fs),
-]);
-
-// policies gives each item a snapshot schedule covers its policy: the name, the
-// counts it keeps, and off when that schedule is off. Received copies, what a
-// rollback set aside and .snapshots are never covered. On a pool left to sanoid
-// it is what sanoid.conf says; one that can't be read shows on the Schedules tab.
-function policies(&$items, $pools, $pool) {
-  $z = $pools[$pool]['z'];
-  $policies = [];
-  if ($sanoid = by_sanoid($pool, $pools)) {
-    try { $policies = sanoid_policies(array_map(fn($rel) => zname($z, (string)$rel), array_keys($items))); }
-    catch (RuntimeException $e) { return; }
-  } else $policies = policies_of($pool, array_keys($items));
-  foreach ($items as $rel => &$it) {
-    if ($rel === '.snapshots' || !empty($it['recv']) || isset($it['prev'])) continue;
-    $policy = $policies[$sanoid ? zname($z, (string)$rel) : $rel] ?? null;
-    if ($policy) $it['policy'] = $policy;
-  }
-}
-
-// plain_folders (Show folders): rel => the plain folders right inside it, to
-// convert.
-function plain_folders($items, $set) {
-  $folders = [];
+// add_sanoid gives each item sanoid takes snapshots of its policy, by sanoid.conf.
+// One that can't be read shows on the Schedules tab.
+function add_sanoid($items, $z) {
+  $names = [];
+  foreach ($items as $rel => $_) $names[] = zname($z, (string)$rel);
+  try { $policies = sanoid_policies($names); }
+  catch (RuntimeException $e) { return; }
   foreach ($items as $rel => $it) {
-    if (!$it['mnt'] || !empty($it['recv']) || $rel === '.snapshots') continue;
-    $kinds = child_kinds($it['mnt']);
-    foreach (scandir($it['mnt']) ?: [] as $e) {
-      $dir = "$it[mnt]/$e";
-      $k = $rel === '' ? $e : "$rel/$e";
-      if ($e[0] == '.' || isset($items[$k]) || hidden($k, $set) || is_link($dir) || !is_dir($dir) || isset($kinds[$dir])) continue;
-      $folders[$rel][] = $e;
-    }
+    $policy = $policies[zname($z, (string)$rel)] ?? null;
+    if ($policy && empty($it->recv) && !isset($it->prev)) $it->policy = $policy;
   }
-  return $folders;
 }

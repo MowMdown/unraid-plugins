@@ -13,7 +13,7 @@ if ($name === '' || strpos($name, '/') !== false || $name[0] == '.') fail('Bad f
 $parent = $items[$rel]['mnt'];
 $folder = "$parent/$name";
 $child = $rel === '' ? $name : "$rel/$name";
-if (is_link($folder) || !is_dir($folder) || isset($items[$child]) || isset(child_kinds($parent)[$folder])) fail("$folder is not a plain folder");
+if (is_link($folder) || !is_dir($folder) || isset($items[$child]) || isset(engine(['kinds', $parent])[$folder])) fail("$folder is not a plain folder");
 if ($fs == 'zfs' && !preg_match('/^[A-Za-z0-9_.: -]+$/', $name)) fail('zfs names take only letters, digits and _ . : - or space: rename the folder first');
 if ($inside = nested($folder, $fs, $fs == 'zfs' ? $ds : null))
   fail("$folder holds other mounts, subvolumes or datasets (".implode(', ', array_slice($inside, 0, 5))."): move them out first.");

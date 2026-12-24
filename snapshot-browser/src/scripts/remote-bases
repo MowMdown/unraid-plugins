@@ -8,13 +8,12 @@ require_once __DIR__.'/../include/lib.php';
 $pool = $argv[1] ?? '';
 $pools = pools();
 if (!isset($pools[$pool])) { fwrite(STDERR, "$pool not mounted\n"); exit(1); }
-['fs' => $fs, 'z' => $z] = $pools[$pool];
 $bases = [];
 try {
   // Nothing to list when nothing was sent anywhere.
   $sent = remote_copies('prune');
-  $items = $sent['copies'] ? listing("/mnt/$pool", $z, $fs, false) : [];
-  remote_shares($items, $pool, $fs, "/mnt/$pool", $sent);
+  $items = $sent['copies'] ? listing($pool) : [];
+  remote_shares($items, $pool, $pools[$pool]['fs'], $sent);
 } catch (Throwable $e) { fwrite(STDERR, $e->getMessage()."\n"); exit(1); }
 foreach ($items as $rel => $it)
   foreach ($it['snaps'] as $snap => $sn) if (!empty($sn['remote'])) $bases[$rel][] = (string)$snap;

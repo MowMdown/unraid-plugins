@@ -11,12 +11,8 @@ if ($cmd == 'schedules') {
     $rels = [];
     // A pool that cannot be listed is marked bad, with nothing to schedule,
     // so the others can still be edited.
-    $its = try_listing("/mnt/$id", $p['z'], $p['fs'], false);
-    foreach ($its ?? [] as $k => $it) {
-      $k = (string)$k;
-      if ($k === '.snapshots' || !empty($it['recv']) || isset($it['prev']) || hidden($k, $set)) continue;
-      $rels[] = $k;
-    }
+    $its = try_listing($id);
+    foreach ($its ?? [] as $k => $it) if (empty($it['leftout'])) $rels[] = (string)$k;
     sort($rels, SORT_NATURAL | SORT_FLAG_CASE);
     $can[$id] = ['fs' => $p['fs'], 'rels' => $rels, 'bad' => $its === null];
   }

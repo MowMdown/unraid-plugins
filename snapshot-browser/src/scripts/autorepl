@@ -68,17 +68,17 @@ function run_repl($r, $key, $label) {
   $pools = pools();
   ['pool' => $pool, 'rel' => $rel] = $r;
   if (!isset($pools[$pool])) throw new RuntimeException("$pool not mounted");
-  ['fs' => $fs, 'z' => $z] = $pools[$pool];
+  $fs = $pools[$pool]['fs'];
   $to = target($r['target'], $pools, $fs);
   // Only the disks here can be seen, not a remote server's.
   if ($r['quiet'] && left_asleep("repl:$key", $label, $to['server'] ? [$pool] : [$pool, $to['pool']])) return null;
-  $items = listing("/mnt/$pool", $z, $fs, false);
+  $items = listing($pool, ...($to['server'] ? [] : ['shared']));
   if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
   // Each one inside it is sent on its own.
-  $rels = array_merge([$rel], $r['recursive'] ? nested_in($items, $rel, settings()) : []);
+  $rels = array_merge([$rel], $r['recursive'] ? nested_in($items, $rel) : []);
   // Before what is due: sanoid must not prune the base between two sends.
   hold_bases($items, $rels, $to, $pools, $pool, $label);
-  if ($only === null && !due($r, $key, $to, $items, $pools)) return null;
+  if ($only === null && !due($r, $key, $to, $items)) return null;
 
   $policy = $schedules['policies'][$r['dst']] ?? null;
   $pruneThere = $r['dst'] === 'mirror' || $policy;
@@ -95,7 +95,7 @@ function run_repl($r, $key, $label) {
         if ($one === $rel && $snaps) {
           $last = end($snaps);
           // One taken since the listing above is only in a new one.
-          $sn = $items[$rel]['snaps'][$last] ?? list_pool($pools, $pool)[$rel]['snaps'][$last] ?? [];
+          $sn = $items[$rel]['snaps'][$last] ?? listing($pool)[$rel]['snaps'][$last] ?? [];
           $upto = autosnap_times([$last => $sn])[0][$last] ?? null;
           if ($upto) $GLOBALS['state'][$key]['upto'] = $upto;
         }
@@ -120,8 +120,7 @@ function run_repl($r, $key, $label) {
 function hold_bases($items, $rels, $to, $pools, $pool, $label) {
   global $dry;
   if ($dry || $to['server'] || !by_sanoid($pool, $pools)) return;
-  $items ??= list_pool($pools, $pool);
-  shares($items, $pools, $pool, 'zfs', "/mnt/$pool");
+  $items ??= listing($pool, 'shared');
   foreach ($rels as $rel) {
     try { hold_base($items, $pools, $pool, $rel, $to['pool']); }
     catch (RuntimeException $e) { say("$label: cannot hold the base of ".label($pool, $rel).': '.$e->getMessage()); }
@@ -143,17 +142,15 @@ function target($target, $pools, $fs) {
 }
 
 // due: the newest snapshot both ends have is from before this period.
-function due($r, $key, $to, $items, $pools) {
+function due($r, $key, $to, $items) {
   global $state, $now;
   $snaps = $items[$r['rel']]['snaps'];
   [$times, $since] = autosnap_times($snaps, $r['every'], $now);
   if ($to['server']) {
     // Not asked again once a run sent it one this period.
     if (($state[$key]['upto'] ?? 0) >= $since) return false;
-    $both = array_keys(shared_with($to, $r['rel'], $snaps, $r['pool'], $pools)[0]);
+    $both = array_keys(shared_with($to, $r['rel'], $snaps)[0]);
   } else {
-    shares($items, $pools, $r['pool'], $pools[$r['pool']]['fs'], "/mnt/{$r['pool']}");
-    $snaps = $items[$r['rel']]['snaps'];
     $both = array_keys(array_filter($snaps, fn($sn) => in_array($to['pool'], $sn['peers'] ?? [], true)));
   }
   foreach ($both as $n) if (($times[$n] ?? $snaps[$n]['created']) >= $since) return false;
@@ -162,13 +159,11 @@ function due($r, $key, $to, $items, $pools) {
 // shared_with asks a remote server for its copies of $rel: [those that
 // $snaps has too (name here => name there), all of their names there, oldest
 // first].
-function shared_with($to, $rel, $snaps, $pool, $pools) {
+function shared_with($to, $rel, $snaps) {
   [$there, $err] = remote_ask($to['server'], ['list', $to['pool'], $rel]);
   if ($there === null) throw new RuntimeException($err);
   if (!isset($there['ids'])) throw new RuntimeException("{$to['server']['name']} runs a different version of the plugin; update both");
-  $fs = $pools[$pool]['fs'];
-  $ids = snap_ids($snaps, $fs, "/mnt/$pool", $fs == 'btrfs' ? btrfs_ids("/mnt/$pool") : []);
-  return [shared_snaps($ids, $there['ids']), array_map('strval', $there['snaps'])];
+  return [shared_snaps($snaps, $there['ids']), array_map('strval', $there['snaps'])];
 }
 
 // send runs the replication of $rel; returns the snapshots the target
@@ -198,7 +193,7 @@ function prune_source($r, $rel, $pools, $label) {
     // Sanoid prunes all that are named as its own, a replication's too.
     return autosnap_expired([], $mine, $kept, ['period' => $r['every'], 'short' => $sanoid]);
   };
-  return prune(list_pool($pools, $r['pool']), [$rel], $pools, $r['pool'], $expired, $label);
+  return prune([$rel], $pools, $r['pool'], $expired, $label);
 }
 // On another pool here. With mirror nothing goes unless a copy is seen as
 // shared with the source, which could not be read otherwise.
@@ -209,14 +204,14 @@ function prune_target($r, $rel, $policy, $pools, $label) {
     $still = array_filter($snaps, fn($sn) => in_array($r['pool'], $sn['peers'] ?? [], true));
     return $still ? array_keys(array_diff_key(autosnap_times($copies)[0], $still, $kept)) : [];
   };
-  return prune(list_pool($pools, $r['target']), [$rel], $pools, $r['target'], $expired, $label);
+  return prune([$rel], $pools, $r['target'], $expired, $label);
 }
 // On a remote server, the same by what it answers. The newest copy there is
 // the base, which remote-serve refuses to delete too.
 function prune_remote($r, $rel, $to, $policy, $pools, $label) {
   global $dry;
-  $snaps = list_pool($pools, $r['pool'])[$rel]['snaps'] ?? [];
-  [$both, $names] = shared_with($to, $rel, $snaps, $r['pool'], $pools);
+  $snaps = listing($r['pool'])[$rel]['snaps'] ?? [];
+  [$both, $names] = shared_with($to, $rel, $snaps);
   $still = array_flip($both);
   $kept = $names ? [end($names) => 1] : [];
   $copies = array_fill_keys($names, []);
@@ -234,4 +229,3 @@ function prune_remote($r, $rel, $to, $policy, $pools, $label) {
   }
   return $pruned;
 }
-function list_pool($pools, $pool) { return listing("/mnt/$pool", $pools[$pool]['z'], $pools[$pool]['fs'], false); }

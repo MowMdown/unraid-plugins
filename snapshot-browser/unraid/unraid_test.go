@@ -22,3 +22,12 @@ func TestDisks(t *testing.T) {
 		t.Error("sdx sleeps, sdy does not")
 	}
 }
+
+func TestDockerFolder(t *testing.T) {
+	for setting, want := range map[string]string{"/mnt/user/system/docker/": "system/docker", "/mnt/cache/docker": "docker",
+		"/mnt/other/docker": "", "/mnt/user/system/docker/docker.img": "", "": ""} {
+		if got := dockerFolder("DOCKER_ENABLED=\"yes\"\nDOCKER_IMAGE_FILE=\""+setting+"\"\n", "cache"); got != want {
+			t.Errorf("%s is %q, want %q", setting, got, want)
+		}
+	}
+}

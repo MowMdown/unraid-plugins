@@ -17,7 +17,7 @@ if (!$a || !$b) fail('Not mounted, so its files cannot be compared');
 // Snapshots do not change: a pair is worked out once and kept in RAM.
 $dir = '/var/run/snapshot-browser-diff';
 $frozen = $to !== '' && $sn[$from]['ro'] && $sn[$to]['ro'];
-$ids = array_map(fn($s) => [$sn[$s]['created'] ?? '', $sn[$s]['guid'] ?? ''], [$from, $to]);
+$ids = array_map(fn($s) => [$sn[$s]['created'] ?? '', $sn[$s]['ids'] ?? ''], [$from, $to]);
 $cache = "$dir/".md5(json_encode([$a, $b, $ids])).'.json';
 if ($frozen && ($json = @file_get_contents($cache))) {
   echo $json;

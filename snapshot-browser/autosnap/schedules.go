@@ -79,18 +79,7 @@ func (p Policies) get(name string) (Keep, bool) {
 
 // MarshalJSON writes them as an object, in their order.
 func (p Policies) MarshalJSON() ([]byte, error) {
-	var b bytes.Buffer
-	b.WriteByte('{')
-	for i, one := range p {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		name, _ := json.Marshal(one.Name)
-		keep, _ := json.Marshal(one.Keep)
-		fmt.Fprintf(&b, "%s:%s", name, keep)
-	}
-	b.WriteByte('}')
-	return b.Bytes(), nil
+	return inOrder(p, func(one Policy) (string, any) { return one.Name, one.Keep })
 }
 
 // ---- Loosely typed JSON ----
@@ -139,6 +128,29 @@ func keepOf(v any) Keep {
 		*keep.count(p) = int(max(0, min(10000, n)))
 	}
 	return keep
+}
+
+// inOrder writes a list as a JSON object, in its order (a map would lose it).
+func inOrder[T any](list []T, entry func(T) (key string, value any)) ([]byte, error) {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	b.WriteByte('{')
+	for i, one := range list {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		key, value := entry(one)
+		if err := e.Encode(key); err != nil {
+			return nil, err
+		}
+		b.WriteByte(':')
+		if err := e.Encode(value); err != nil {
+			return nil, err
+		}
+	}
+	b.WriteByte('}')
+	return b.Bytes(), nil
 }
 
 // objects gives the objects in a list. PHP writes a list with gaps, and some

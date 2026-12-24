@@ -53,7 +53,7 @@ function release_sent($ds, $server = null) {
 }
 // hold_base keeps what a replication to $target, another pool here, builds on
 // from sanoid, which doesn't know of it: holds the newest snapshot of $rel both
-// have, then lets go of the one before. $items: a listing after shares().
+// have, then lets go of the one before. $items: a listing with 'shared'.
 function hold_base($items, $pools, $pool, $rel, $target) {
   if (!by_sanoid($pool, $pools)) return;
   $tag = "snapshot-browser:./$target";

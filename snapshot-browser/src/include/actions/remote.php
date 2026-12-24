@@ -66,7 +66,7 @@ case 'restoreremote':
   if (file_exists(STOPPING)) fail('The array is stopping');
   ['fs' => $fs, 'z' => $z] = $pools[$tpool];
   $top = "/mnt/$tpool";
-  $items = listing($top, $z, $fs, false);
+  $items = listing($tpool);
   $copy = substr(next_to("$top/$name", $top, true), strlen("$top/"));
   can_restore($act, $items, $fs, $z, $tpool, $name, $copy);
   if (!TASK) task(['cmd' => $cmd, 'server' => $server, 'rpool' => $rpool, 'name' => $name, 'snap' => $snap, 'target' => $tpool, 'action' => $act]);
@@ -97,8 +97,8 @@ function all_bases($pools, $refresh) {
   foreach ($pools as $id => $p) {
     // Only pools with copies on a server need to be listed.
     $has = array_filter(array_keys($r['copies']), fn($source) => strpos((string)$source, "$id/") === 0);
-    $items = $has ? try_listing("/mnt/$id", $p['z'], $p['fs'], false) ?? [] : [];
-    $unknown += remote_shares($items, $id, $p['fs'], "/mnt/$id", $r);
+    $items = $has ? try_listing($id) ?? [] : [];
+    $unknown += remote_shares($items, $id, $p['fs'], $r);
     foreach ($items as $rel => $it)
       foreach ($it['snaps'] as $s => $sn) if (isset($sn['remote'])) $bases[$id][$rel][$s] = $sn['remote'];
   }
@@ -116,15 +116,14 @@ function here_of($there, $pools) {
   $names = $bases = $live = [];
   foreach ($there as $t) $names += $t['copies'] ?? [];
   $names = array_map('strval', array_keys($names));
-  foreach ($pools as $id => ['fs' => $fs, 'z' => $z]) {
+  foreach ($pools as $id => ['fs' => $fs]) {
     if (!$names || !in_array($fs, array_column($there, 'fs'), true)) continue;
-    $items = try_listing("/mnt/$id", $z, $fs, false);
+    $items = try_listing($id);
     if ($items === null) continue;
-    $uuids = $fs == 'btrfs' ? btrfs_ids("/mnt/$id") : [];
     foreach ($there as $rpool => $t) foreach ($t['copies'] ?? [] as $c) {
       if ($t['fs'] !== $fs || strpos($c['from'], "$id/") !== 0) continue;
       $snaps = $items[substr($c['from'], strlen($id) + 1)]['snaps'] ?? [];
-      $both = shared_snaps(snap_ids($snaps, $fs, "/mnt/$id", $uuids), (array)($c['ids'] ?? []));
+      $both = shared_snaps($snaps, (array)($c['ids'] ?? []));
       if ($both) $bases[$c['from']][$rpool] = end($both);
     }
     $live[$id] = array_values(array_filter($names, fn($n) => is_live($items, $n)));

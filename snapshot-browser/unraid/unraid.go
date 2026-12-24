@@ -33,6 +33,8 @@ const (
 
 	stopping = "/var/run/snapshot-browser.stopping"
 	disksINI = "/var/local/emhttp/disks.ini"
+
+	dockerCFG = "/boot/config/docker.cfg" // Settings > Docker
 )
 
 // Stopping says whether the array is stopping: event/stopping makes that file,
@@ -59,6 +61,43 @@ func PoolID(mountpoint string) (id string, ok bool) {
 
 // Mountpoint is where the pool with that name is mounted.
 func Mountpoint(id string) string { return "/mnt/" + id }
+
+// OnPool says whether a path is on a pool or a disk, not on a user share.
+func OnPool(path string) bool {
+	return strings.HasPrefix(path, "/mnt/") && !userRe.MatchString(path)
+}
+
+var (
+	userRe   = regexp.MustCompile(`^/mnt/user0?(/|$)`)
+	dockerRe = regexp.MustCompile(`(?m)^\s*DOCKER_IMAGE_FILE\s*=\s*"?([^"\r\n]*)`)
+	shareRe  = regexp.MustCompile(`^/mnt/(?:user0?|rootshare)/(.+)$`)
+)
+
+// DockerFolder is where Docker keeps its images on a pool, when it is set to use
+// a folder: everything in it is image layers. A path in a user share counts for
+// any pool, since the share may be on any of them. "" when there is none.
+func DockerFolder(id string) string {
+	raw, _ := os.ReadFile(dockerCFG)
+	return dockerFolder(string(raw), id)
+}
+
+func dockerFolder(cfg, id string) string {
+	m := dockerRe.FindStringSubmatch(cfg)
+	if m == nil {
+		return ""
+	}
+	dir := strings.TrimRight(strings.TrimSpace(m[1]), "/")
+	if strings.HasSuffix(dir, ".img") {
+		return ""
+	}
+	if m := shareRe.FindStringSubmatch(dir); m != nil {
+		return m[1]
+	}
+	if rel, ok := strings.CutPrefix(dir, Mountpoint(id)+"/"); ok {
+		return rel
+	}
+	return ""
+}
 
 // ---- Disks ----
 

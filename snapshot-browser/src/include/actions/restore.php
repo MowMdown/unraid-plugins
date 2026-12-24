@@ -23,7 +23,7 @@ case 'restorevol':
   if ($aw && !TASK) task(['cmd' => 'restorevol', 'pool' => $pool, 'rel' => $rel, 'snap' => $snap]);
   $remote = server_of($items[$rel]['from'] ?? '') !== null;
   parents($top, $rel, $remote ? null : "$top/.snapshots");
-  if ($aw) $snap = pull($items, $pools, $pool, $fs, $top, $rel, $aw);
+  if ($aw) $snap = pull($pool, $top, $rel, $aw);
   if ($e = snap_into("$top/.snapshots/$rel/$snap", $path)) fail($e);
   reply(['msg' => "Created $path from $snap".($aw ? " (copied back from {$aw['pool']})" : '')]);
 }

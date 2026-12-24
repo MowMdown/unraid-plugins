@@ -58,26 +58,13 @@ func stampTime(s string) (int64, bool) {
 	return t.Unix(), err == nil
 }
 
-// Snap is a snapshot as the engine sees it.
-type Snap struct {
-	Name string `json:"name"`
-	// Taken is when it was taken, as the filesystem recorded it (0: not known).
-	// It is used for names like sanoid's: sanoid may run in UTC, and names its
-	// snapshots in it.
-	Taken int64 `json:"taken"`
-
-	guid string // zfs
-	recv bool   // received by a replication
-	held bool   // not to be deleted
-	base bool   // the newest one shared with another pool: the next send builds on it
-}
-
 // autosnap gives the period of an autosnap and when it was taken. ok is false
 // for any other snapshot.
 //
 // On btrfs they are named autosnap_YYYYMMDD-HHMMSS_h, and on zfs as sanoid
 // does, autosnap_YYYY-MM-DD_HH:MM:SS_hourly, so either can go on from the
-// other's. Legacy: older versions used the short names on zfs too. They count
+// other's. For those the time zfs recorded is used, when it is known: sanoid may
+// run in UTC, and names its snapshots in it. Legacy: older versions used the short names on zfs too. They count
 // the same until they are gone.
 func (s Snap) autosnap() (period string, taken int64, ok bool) {
 	m := autosnapRe.FindStringSubmatch(s.Name)
@@ -180,7 +167,7 @@ func expired(keep Keep, snaps []Snap, inOrder bool) []string {
 	}
 	by := map[string][]aged{}
 	for i, s := range snaps {
-		if p, t, ok := s.autosnap(); ok && !s.recv {
+		if p, t, ok := s.autosnap(); ok && !s.Recv {
 			if inOrder {
 				t = int64(i)
 			}
@@ -192,7 +179,7 @@ func expired(keep Keep, snaps []Snap, inOrder bool) []string {
 		of := by[p]
 		sort.SliceStable(of, func(i, j int) bool { return of[i].taken > of[j].taken })
 		for i, s := range of {
-			if i >= *keep.count(p) && !s.held && !s.base {
+			if i >= *keep.count(p) && !s.held && len(s.Base) == 0 {
 				gone = append(gone, s)
 			}
 		}

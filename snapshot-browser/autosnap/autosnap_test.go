@@ -97,10 +97,10 @@ func TestExpired(t *testing.T) {
 	same(t, "oldest first, the rest left alone", expired(Keep{Hourly: 2, Daily: 1}, h, false),
 		[]string{"autosnap_20261224-010000_h", "autosnap_20261224-020000_h"})
 	same(t, "a count of 0", expired(Keep{Hourly: 9}, h, false), []string{"autosnap_20200101-000000_d"})
-	h[0].base, h[3].held = true, true
+	h[0].Base, h[3].held = []string{"cold"}, true
 	same(t, "bases and held ones stay, and count", expired(Keep{Hourly: 1, Daily: 1}, h, false),
 		[]string{"autosnap_20261224-020000_h", "autosnap_20261224-030000_h"})
-	h[1].recv = true
+	h[1].Recv = true
 	same(t, "received ones stay", expired(Keep{Hourly: 1, Daily: 1}, h, false), []string{"autosnap_20261224-030000_h"})
 	same(t, "in the order given", expired(Keep{Hourly: 1},
 		named("autosnap_20261224-030000_h", "autosnap_20261224-010000_h"), true), []string{"autosnap_20261224-030000_h"})
@@ -117,7 +117,7 @@ func TestJobFor(t *testing.T) {
 }
 
 func TestCovered(t *testing.T) {
-	items := Items{{Rel: ""}, {Rel: "a"}, {Rel: "a/b"}, {Rel: "a/copy", Recv: true}, {Rel: "a/old", Prev: true},
+	items := Items{{Rel: ""}, {Rel: "a"}, {Rel: "a/b"}, {Rel: "a/copy", Recv: true}, {Rel: "a/old", Prev: "a"},
 		{Rel: "a/" + strings.Repeat("0f", 32)}, {Rel: "a/tmp/x"}, {Rel: "a/own"}, {Rel: "b"}}
 	jobs := []Job{{Pool: "p", Rel: "a", Recursive: true}, {Pool: "p", Rel: "a/own", Enabled: false}}
 	set := parseSettings([]byte(`{"hide":["*/tmp/*"]}`))
@@ -206,51 +206,96 @@ tank/app /mnt/tank/app zfs rw 0 0
 	same(t, "pools", got, []Pool{{"tank", "zfs", "tank", "tank"}, {"disks/usb one", "btrfs", "", "/dev/sdb1"}, {"pool", "btrfs", "", "/dev/sdd1"}})
 }
 
+const (
+	zfsDatasets = "tank\t9\t90\t/mnt/tank\toff\tyes\t-\t-\t-\n" +
+		"tank/app\t5\t90\t/mnt/tank/app\toff\tyes\t-\t-\t-\n" +
+		"tank/copy\t5\t90\t/mnt/tank/copy\ton\tno\t-\t-\t-\n" +
+		"tank/tagged\t5\t90\tnone\toff\tyes\tcold/x\t-\t-\n" +
+		"tank/app_rollback\t5\t90\t/mnt/tank/app_rollback\toff\tno\t-\tapp\t-\n" +
+		"tank/got\t5\t90\t/mnt/tank/got\toff\tyes\t-\t-\tapp\n"
+	zfsSnaps = "tank/app@one\t1\t100\t11\t0\ntank/app@two\t2\t200\t22\t1\ntank/copy@one\t1\t100\t33\t0\n"
+)
+
 func TestParseZFS(t *testing.T) {
-	items := parseZFS("tank", "tank\toff\tyes\t-\t-\t-\ntank/app\toff\tyes\t-\t-\t-\ntank/copy\ton\tno\t-\t-\t-\n"+
-		"tank/tagged\toff\tyes\tcold/x\t-\t-\ntank/app_rollback\toff\tno\t-\tapp\t-\ntank/got\toff\tyes\t-\t-\tapp\n",
-		"tank/app@one\t100\t11\t0\ntank/app@two\t200\t22\t1\ntank/copy@one\t100\t33\t0\n")
+	items := parseZFS("tank", zfsDatasets, zfsSnaps)
 	var recv, prev []string
 	for _, it := range items {
 		if it.Recv {
 			recv = append(recv, it.Rel)
 		}
-		if it.Prev {
+		if it.Prev != "" {
 			prev = append(prev, it.Rel)
 		}
 	}
 	same(t, "received", recv, []string{"copy", "tagged", "got"})
 	same(t, "set aside", prev, []string{"app_rollback"})
-	same(t, "snapshots", items.get("app").Snaps, []Snap{{Name: "one", Taken: 100, guid: "11"}, {Name: "two", Taken: 200, guid: "22", held: true}})
+	app, small := items.get("app"), int64(2)
+	same(t, "a snapshot", app.Snaps[1], Snap{Name: "two", Path: "/mnt/tank/app/.zfs/snapshot/two", RO: true, Used: &small,
+		Created: 200, Taken: 200, IDs: []string{"22"}, held: true})
+	copied := items.get("copy")
+	if copied.Mnt != "" || copied.place != "/mnt/tank/copy" || copied.Snaps[0].Path != "" || items.get("tagged").Mnt != "" {
+		t.Error("one that isn't mounted has a path")
+	}
+
+	// All of tank/app is on the pool cold as well, but not what a dry run adds.
+	app.Snaps = append(app.Snaps, Snap{Name: "dry"})
+	markOn(items, "cold", func(rel string, s Snap) (string, bool) { return "there", rel == "app" })
+	same(t, "bases", []int{len(app.Snaps[0].Base), len(app.Snaps[1].Base), len(app.Snaps[2].Base)}, []int{0, 1, 0})
+	same(t, "peers", app.Snaps[0].Peers, []string{"cold"})
 }
 
-const btrfsHere = `ID 256 gen 9 top level 5 received_uuid -                                    uuid aaaa path .snapshots
-ID 257 gen 9 top level 5 received_uuid -                                    uuid bbbb path my app
-ID 258 gen 9 top level 256 received_uuid -                                    uuid s1 path .snapshots/my app/autosnap_20261224-010000_h
-ID 259 gen 9 top level 256 received_uuid -                                    uuid s2 path .snapshots/my app/autosnap_20261224-020000_h
-ID 260 gen 9 top level 256 received_uuid far1                                 uuid s3 path .snapshots/gone/autosnap_20261224-020000_h
-ID 261 gen 9 top level 256 received_uuid -                                    uuid s4 path .snapshots/my app/half
-ID 262 gen 9 top level 256 received_uuid -                                    uuid s5 path .snapshots/.root/hold_x
+const btrfsHere = `ID 256 gen 9 top level 5 parent_uuid - received_uuid -                                    uuid aaaa path .snapshots
+ID 257 gen 9 top level 5 parent_uuid s1 received_uuid -                                    uuid bbbb path my app
+ID 258 gen 9 top level 256 parent_uuid old received_uuid -                                    uuid s1 path .snapshots/my app/autosnap_20261224-010000_h
+ID 259 gen 9 top level 256 parent_uuid old received_uuid -                                    uuid s2 path .snapshots/my app/autosnap_20261224-020000_h
+ID 263 gen 9 top level 256 parent_uuid bbbb received_uuid -                                    uuid s6 path .snapshots/my app/autosnap_20261224-030000_h
+ID 260 gen 9 top level 256 parent_uuid - received_uuid far1                                 uuid s3 path .snapshots/gone/autosnap_20261224-020000_h
+ID 261 gen 9 top level 256 parent_uuid - received_uuid -                                    uuid s4 path .snapshots/my app/half
+ID 262 gen 9 top level 256 parent_uuid - received_uuid -                                    uuid s5 path .snapshots/.root/hold_x
 `
 
 func TestBtrfs(t *testing.T) {
-	here := parseSubvols(btrfsHere)
-	items := arrangeBtrfs(here, func(path string) int64 { return int64(len(path)) },
-		func(dir, name string) bool { return name == "half" })
+	b := btrfsPool{top: "/mnt/p", all: parseSubvols(btrfsHere), ro: map[string]bool{".snapshots/my app/autosnap_20261224-010000_h": true},
+		receiving: func(sv subvol) bool { return strings.HasSuffix(sv.path, "/half") },
+		from:      func(rel string) string { return "box:cold/" + rel }}
+	items := b.items()
 	rels := []string{}
 	for _, it := range items {
 		rels = append(rels, it.Rel)
 	}
 	same(t, "items", rels, []string{"", "my app", "gone"})
-	same(t, "snapshots", len(items.get("my app").Snaps), 2)
-	if !items.get("").Snaps[0].held || !items.get("gone").Recv || !items.get("gone").Snaps[0].recv {
-		t.Error("held or received is not seen")
+	root, app, gone := items[0], items[1], items[2]
+	same(t, "still receiving", root.Receiving, 1)
+	same(t, "held", root.Snaps[0].Holds, []string{manualHold})
+	same(t, "fast forward", []bool{app.Snaps[0].Ahead, app.Snaps[1].Ahead, app.Snaps[2].Ahead}, []bool{false, true, false})
+	if !app.Snaps[0].RO || app.Snaps[1].RO || app.Recv || !gone.Recv || !gone.Orphan || !gone.Snaps[0].Recv || gone.From != "box:cold/gone" {
+		t.Error("read-only or received is wrong")
 	}
+
+	setSizes(items, 700, 300, "qgroupid  rfer excl max_rfer max_excl\n-------- ---- ---- -------- --------\n0/257 100 40 150 none\n0/258 90 8 none none\n")
+	same(t, "sizes", []int64{*root.Used, *root.Free, *app.Used, *app.Free, *app.Snaps[0].Used}, []int64{700, 300, 100, 50, 8})
+	same(t, "not counted", app.Snaps[1].Used, (*int64)(nil))
+
 	// The other pool has a copy of the first, under another name, and the
 	// source of the one received here.
-	shared := sharedBtrfs(here, []subvol{{path: ".snapshots/my app/renamed", uuid: "t1", received: "s1"},
-		{path: ".snapshots/other/x", uuid: "t2", received: "s2"}, {path: ".snapshots/gone/y", uuid: "far1", received: "-"}})
-	same(t, "a copy there", shared("my app", items.get("my app").Snaps[0]), true)
-	same(t, "a copy of another subvolume", shared("my app", items.get("my app").Snaps[1]), false)
-	same(t, "from there", shared("gone", items.get("gone").Snaps[0]), true)
+	there := btrfsFinder([]subvol{{path: ".snapshots/my app/renamed", uuid: "t1", received: "s1"},
+		{path: ".snapshots/other/x", uuid: "t2", received: "s2"}, {path: ".snapshots/gone/y", uuid: "far1"}})
+	for _, c := range []struct {
+		it   *Item
+		i    int
+		name string
+	}{{app, 0, "renamed"}, {app, 1, ""}, {gone, 0, "y"}} {
+		if name, ok := there(c.it.Rel, c.it.Snaps[c.i]); name != c.name || ok != (c.name != "") {
+			t.Errorf("%s there: %q, want %q", c.it.Snaps[c.i].Name, name, c.name)
+		}
+	}
+}
+
+// The pages get lists in their order, and null for what isn't there.
+func TestItemsJSON(t *testing.T) {
+	got, err := json.Marshal(Items{{Rel: "b", Snaps: Snaps{{Name: "2"}, {Name: "1"}}}, {Rel: "a"}})
+	same(t, "error", err, nil)
+	snap := `{"path":null,"ro":false,"used":null,"created":0,"taken":0,"recv":false}`
+	same(t, "JSON", string(got), `{"b":{"mnt":null,"ro":false,"snaps":{"2":`+snap+`,"1":`+snap+`},"used":null,"free":null},`+
+		`"a":{"mnt":null,"ro":false,"snaps":{},"used":null,"free":null}}`)
 }

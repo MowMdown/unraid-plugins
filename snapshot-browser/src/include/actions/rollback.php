@@ -23,7 +23,7 @@ case 'rollback':
     if ($aw) {
       // To a copy on another pool: it is received here first.
       if (!TASK) task(['cmd' => 'rollback', 'pool' => $pool, 'rel' => $rel, 'snap' => $snap]);
-      $snap = pull($items, $pools, $pool, $fs, $top, $rel, $aw);
+      $snap = pull($pool, $top, $rel, $aw);
       $from = snapdir($top, $rel)."/$snap";
     } else $from = $it['snaps'][$snap]['path'];
     // A rollback saves what is there now, to fast forward back to. A fast

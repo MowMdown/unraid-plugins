@@ -8,7 +8,7 @@ const SCRIPTS = '/usr/local/emhttp/plugins/snapshot-browser/scripts';
 const STOPPING = '/var/run/snapshot-browser.stopping';
 
 require_once __DIR__.'/listing.php';    // what is on a pool
-require_once __DIR__.'/copies.php';     // snapshots that pools share
+require_once __DIR__.'/copies.php';     // copies on other pools
 require_once __DIR__.'/renames.php';    // older names of a file
 require_once __DIR__.'/place.php';      // putting a subvolume or dataset in place
 require_once __DIR__.'/sanoid.php';     // pools whose snapshots sanoid takes
@@ -33,9 +33,8 @@ function task($args) {
 function out($s) { publish('plugins', htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), 1, false); }
 
 function reply($data) {
-  // From the command line (scripts/autorepl), or while try_listing runs, an
-  // error is an exception.
-  if (defined('SNAPSHOT_BROWSER_CLI') || !empty($GLOBALS['sb_throw'])) {
+  // From the command line (scripts/autorepl) an error is an exception.
+  if (defined('SNAPSHOT_BROWSER_CLI')) {
     if (isset($data['error'])) throw new RuntimeException($data['error']);
     return;
   }
@@ -109,34 +108,9 @@ function lines($out) { return array_values(array_filter(explode("\n", $out), 'st
 // ---- Pools and names ----
 
 // pools returns mounted btrfs/zfs filesystems as id => [fs, z: the zfs root
-// dataset], found from /proc/mounts, not Unraid's pool list, so pools, array
-// disks and Unassigned Devices drives all count. The id is the mountpoint
-// under /mnt ("cache", "disk2", "disks/recon"). btrfs counts only where its
-// top level (subvolid=5) is mounted; zfs only a pool's root dataset.
-function pools() {
-  $res = [];
-  foreach (@file('/proc/mounts') ?: [] as $l) {
-    [$src, $mnt, $type, $opts] = explode(' ', $l) + ['', '', '', ''];
-    $mnt = preg_replace_callback('/\\\\([0-7]{3})/', fn($m) => chr(octdec($m[1])), $mnt);
-    // Only /mnt/<pool or disk> and /mnt/disks|remotes/<drive>: deeper
-    // mounts are bind mounts of a folder (Docker's btrfs driver makes one
-    // of its folder in system/docker), not a filesystem of their own.
-    if (!preg_match('#^/mnt/([^/]+|(?:disks|remotes)/[^/]+)$#', $mnt, $m) || isset($res[$m[1]])) continue;
-    if ($type == 'zfs' && strpos($src, '/') === false) $res[$m[1]] = ['fs' => 'zfs', 'z' => $src];
-    elseif ($type == 'btrfs' && preg_match('/(^|,)subvolid=5(,|$)/', $opts))
-      $res[$m[1]] = ['fs' => 'btrfs', 'z' => null, 'src' => $src];
-  }
-  // One filesystem mounted twice (same device, same zfs pool) shows once,
-  // under its pool's own name rather than a drive path.
-  $seen = [];
-  foreach ($res as $id => $p) {
-    $key = $p['fs'].':'.($p['z'] ?? $p['src']);
-    if (isset($seen[$key]) && strpos($id, '/') !== false) { unset($res[$id]); continue; }
-    if (isset($seen[$key])) unset($res[$seen[$key]]);
-    $seen[$key] = $id;
-  }
-  return $res;
-}
+// dataset]: pools, array disks and Unassigned Devices drives all count. The id is
+// the mountpoint under /mnt ("cache", "disk2", "disks/recon").
+function pools() { return engine_or_fail(['pools']); }
 
 // pool_of finds the filesystem id holding an absolute path (deepest mount wins).
 function pool_of($pools, $path) {
@@ -164,21 +138,9 @@ function valid_rel($rel) {
 function valid_pool($id) { return (bool)preg_match('#^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$#', $id); }
 function valid_snap($s) { return (bool)preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.:+-]*$/', $s); }
 
-// stamp_time reads the time in a snapshot name: YYYYMMDD-HHMMSS (what
-// this plugin writes), or sanoid's YYYY-MM-DD_HH:MM:SS (dashes too). null if it is neither.
+// STAMP matches the time in a snapshot name: YYYYMMDD-HHMMSS (what this plugin
+// writes), or sanoid's YYYY-MM-DD_HH:MM:SS (dashes too).
 const STAMP = '(\d{8}-\d{6}|\d{4}-\d\d-\d\d_\d\d[-:]\d\d[-:]\d\d)';
-
-function stamp_time($s) {
-  $d = preg_replace('/\D/', '', $s);
-  $t = strtotime(substr($d, 0, 8).' '.substr($d, 8, 2).':'.substr($d, 10, 2).':'.substr($d, 12, 2));
-  return $t === false ? null : $t;
-}
-
-// named_time is when a snapshot was taken by its name, for the names this
-// plugin gives (autosnap_, manual_, rollback_), held or not; null for others.
-function named_time($name) {
-  return preg_match('/^(autosnap|manual|rollback)_'.STAMP.'(_[a-z]+)?$/', own_name($name), $m) ? stamp_time($m[2]) : null;
-}
 
 // stamp is the time part of the names this plugin writes now.
 function stamp() { return date('Ymd-His'); }
@@ -204,30 +166,6 @@ function settings() {
 }
 
 function save_settings($set) { return save_json(SETTINGS, $set); }
-
-// docker_dir is Docker's folder (directory mode) relative to pool $pool,
-// from Unraid's Docker settings: everything under it is image layers
-// (docker/btrfs/subvolumes/*, zfs datasets, ...). A /mnt/user/<share>
-// path counts for any pool, since the share may live on any of them.
-function docker_dir($pool) {
-  $cfg = @parse_ini_file('/boot/config/docker.cfg');
-  $d = rtrim($cfg['DOCKER_IMAGE_FILE'] ?? '', '/');
-  if ($d === '' || preg_match('/\.img$/', $d)) return null;
-  if (preg_match('#^/mnt/(user0?|rootshare)/(.+)$#', $d, $m)) return $m[2];
-  return strpos($d, "/mnt/$pool/") === 0 ? substr($d, strlen("/mnt/$pool/")) : null;
-}
-
-// hidden says whether a pool table leaves out rel: * in a pattern matches
-// anything, / included, and a pattern matches the whole name.
-function hidden($rel, $set) {
-  if ($rel === '' || $rel === '.snapshots') return false;
-  if ($set['hide_docker']) {
-    if (!empty($set['docker']) && strpos($rel, $set['docker'].'/') === 0) return true;
-    if (preg_match('/(^|\/)[0-9a-f]{64}(-init)?$/', $rel)) return true;
-  }
-  foreach ($set['hide'] as $p) if (fnmatch($p, $rel)) return true;
-  return false;
-}
 
 // save_json writes $data to $file in one step; false when it can't.
 function save_json($file, $data) {

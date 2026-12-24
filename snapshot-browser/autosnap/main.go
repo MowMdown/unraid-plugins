@@ -1,6 +1,7 @@
-// autosnap is the policy engine of snapshot-browser: it takes the scheduled
-// autosnap_ snapshots that are due and prunes the ones past the counts of their
-// policy. Cron runs it every 15 minutes, as it would sanoid:
+// autosnap is the engine of snapshot-browser: it takes the scheduled autosnap_
+// snapshots that are due and prunes the ones past the counts of their policy, and
+// it says what is on the pools. Cron runs it every 15 minutes, as it would
+// sanoid:
 //
 //	autosnap [-n|--dry-run] [--job pool/name] [--quiet]
 //
@@ -16,6 +17,17 @@
 //	autosnap name <zfs|btrfs> <period>  the name for an autosnap taken now (plain text)
 //	autosnap asleep <key> <pool>...   the pools' sleeping disks, and whether that
 //	                                  was asked before with this key
+//
+// What is on the pools (pages.go):
+//
+//	autosnap pools                    the pools here: name => {fs, z: its root dataset}
+//	autosnap items <pool> [shared] [away]  its subvolumes or datasets, with their
+//	                                  snapshots, for the buttons and replication.
+//	                                  shared: which ones other pools have too. away:
+//	                                  copies on other pools
+//	autosnap table <pool> [folders]   what a pool's table shows; folders: plain ones too
+//	autosnap marks <folder> [pool]    what the file browser shows in a folder
+//	autosnap kinds <folder>           the subvolumes or datasets right in a folder
 package main
 
 import (
@@ -37,6 +49,11 @@ var commands = map[string]func(args []string) (any, error){
 	"times":     times,
 	"expired":   expiredOf,
 	"asleep":    asleep,
+	"pools":     listPools,
+	"items":     listItems,
+	"table":     table,
+	"marks":     marks,
+	"kinds":     kindsIn,
 }
 
 func main() {
@@ -111,8 +128,22 @@ func save([]string) (any, error) {
 	return allSchedules()
 }
 
-// policies: rel => the policy of the schedule that covers it, off when that
-// schedule is. One no schedule covers is left out.
+// policy is what a page shows of the one an item goes by. Off when its schedule is.
+type policy struct {
+	Name string `json:"name"`
+	Keep Keep   `json:"keep"`
+	Off  bool   `json:"off"`
+}
+
+func policyFor(jobs []Job, pool, rel string) *policy {
+	if j := jobFor(jobs, pool, rel); j != nil {
+		return &policy{j.Policy, j.Keep, !j.Enabled}
+	}
+	return nil
+}
+
+// policies: rel => the policy of the schedule that covers it. One no schedule
+// covers is left out.
 func policies(args []string) (any, error) {
 	var rels []string
 	if len(args) != 1 {
@@ -121,23 +152,25 @@ func policies(args []string) (any, error) {
 	if err := input(&rels); err != nil {
 		return nil, err
 	}
-	type policy struct {
-		Name string `json:"name"`
-		Keep Keep   `json:"keep"`
-		Off  bool   `json:"off"`
-	}
 	s, _ := loadSchedules()
-	of := map[string]policy{}
+	of := map[string]*policy{}
 	for _, rel := range rels {
-		if j := jobFor(s.Jobs, args[0], rel); j != nil {
-			of[rel] = policy{j.Policy, j.Keep, !j.Enabled}
+		if p := policyFor(s.Jobs, args[0], rel); p != nil {
+			of[rel] = p
 		}
 	}
 	return of, nil
 }
 
+// given is a snapshot as times and expired get it.
+type given struct {
+	Name  string `json:"name"`
+	Taken int64  `json:"taken"`
+	Kept  bool   `json:"kept"` // a base or held: never expired
+}
+
 func times(args []string) (any, error) {
-	var snaps []Snap
+	var snaps []given
 	if len(args) != 2 || !slices.Contains(periods, args[0]) {
 		return nil, errors.New("usage: autosnap times <period> <now>")
 	}
@@ -150,7 +183,7 @@ func times(args []string) (any, error) {
 	}
 	taken := map[string]int64{}
 	for _, s := range snaps {
-		if _, t, ok := s.autosnap(); ok {
+		if _, t, ok := (Snap{Name: s.Name, Taken: s.Taken}).autosnap(); ok {
 			taken[s.Name] = t
 		}
 	}
@@ -160,14 +193,11 @@ func times(args []string) (any, error) {
 // expireRequest: which of Snaps are past the counts in Keep. Replication asks
 // this for its copies.
 type expireRequest struct {
-	Keep  Keep `json:"keep"`
-	Snaps []struct {
-		Snap
-		Kept bool `json:"kept"` // a base or held: never listed
-	} `json:"snaps"`
-	Period  string `json:"period"`   // only those of this period
-	Short   bool   `json:"short"`    // only those with a short name, which sanoid never prunes
-	InOrder bool   `json:"in_order"` // Snaps are oldest first, with no times
+	Keep    Keep    `json:"keep"`
+	Snaps   []given `json:"snaps"`
+	Period  string  `json:"period"`   // only those of this period
+	Short   bool    `json:"short"`    // only those with a short name, which sanoid never prunes
+	InOrder bool    `json:"in_order"` // Snaps are oldest first, with no times
 }
 
 func expiredOf([]string) (any, error) {
@@ -176,11 +206,11 @@ func expiredOf([]string) (any, error) {
 		return nil, err
 	}
 	snaps := []Snap{}
-	for _, s := range q.Snaps {
-		s.held = s.Kept
+	for _, one := range q.Snaps {
+		s := Snap{Name: one.Name, Taken: one.Taken, held: one.Kept}
 		period, _, _ := s.autosnap()
 		if (q.Period == "" || q.Period == period) && (!q.Short || shortRe.MatchString(s.Name)) {
-			snaps = append(snaps, s.Snap)
+			snaps = append(snaps, s)
 		}
 	}
 	return expired(q.Keep, snaps, q.InOrder), nil
