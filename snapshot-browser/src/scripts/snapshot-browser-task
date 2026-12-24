@@ -3,7 +3,8 @@
 // snapshot-browser-task <request> nchan
 // Runs a task of the engine (a restore, a replication...) that a page started with
 // Unraid's openPlugin(), and shows what it says in the task window.
-require_once '/usr/local/emhttp/webGui/include/publish.php';
+$docroot = '/usr/local/emhttp'; // publish.php needs it
+require_once "$docroot/webGui/include/publish.php";
 // The window inserts what it gets as HTML, and file names end up in it.
 function show($text) { publish('plugins', htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), 1, false); }
 
@@ -15,15 +16,19 @@ if ($run) {
     foreach ([SIGTERM, SIGINT, SIGHUP] as $signal) pcntl_signal($signal, fn() => proc_terminate($run));
   }
   $line = '';
+  $over = false; // the last line shown is progress
   while (!feof($pipes[1])) {
     // Not straight to fread: that would hold the signal up until there is output.
     $ready = [$pipes[1]];
     $none = null;
     if (!@stream_select($ready, $none, $none, 1)) continue;
     $line .= fread($pipes[1], 8192);
-    // Progress ends in \r, and writes over the line before.
+    // Progress ends in \r. The window puts a text ending in \r over its last line, whatever
+    // that is, so only what follows progress is sent that way.
     while (preg_match('/^[^\r\n]*(\r\n|\r|\n)/', $line, $m)) {
-      if (trim($m[0]) !== '') show($m[0]);
+      if (trim($m[0]) !== '') show(rtrim($m[0], "\r\n").($over ? "\r" : "\n"));
+      if ($m[1] !== "\r") $over = false;
+      elseif (trim($m[0]) !== '') $over = true;
       $line = substr($line, strlen($m[0]));
     }
   }

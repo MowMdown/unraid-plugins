@@ -155,10 +155,11 @@
       this.render();
     }
 
-    // expand opens these rows, and on btrfs the folders of their snapshots.
+    // expand opens these rows, and on btrfs the folders of their snapshots: with
+    // Relative on, only the pool's own are under .snapshots.
     expand(rels) {
       rels.forEach((rel) => this.open.add(rel).add(`snaps:${rel}`));
-      if (!this.zfs) this.open.add('.snapshots');
+      if (!this.zfs && (!this.relative || rels.includes(''))) this.open.add('.snapshots');
     }
 
     // ---- Selection ----

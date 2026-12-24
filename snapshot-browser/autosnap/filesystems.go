@@ -241,10 +241,12 @@ func (p Pool) listBtrfs() (Items, error) {
 	return b.items(), nil
 }
 
+const fromNote = ".snapshot-browser-from"
+
 // from: where the copies in .snapshots/<rel> came from ("" when that was never
 // noted), as zfs keeps in snapshot-browser:from.
 func (p Pool) from(rel string) string {
-	raw, _ := os.ReadFile(p.top() + "/" + store + "/" + rel + "/.snapshot-browser-from")
+	raw, _ := os.ReadFile(p.top() + "/" + store + "/" + rel + "/" + fromNote)
 	return strings.TrimSpace(string(raw))
 }
 

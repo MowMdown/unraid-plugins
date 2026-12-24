@@ -1451,8 +1451,13 @@ func (s *server) inUse() bool {
 	if s.FS == "zfs" {
 		return isDataset(s.ds())
 	}
-	if exists(s.top() + "/" + s.peer + "/" + s.rel) {
-		return true
+	return exists(s.top()+"/"+s.peer+"/"+s.rel) || s.holdsCopies()
+}
+
+// holdsCopies: one cut off doesn't count.
+func (s *server) holdsCopies() bool {
+	if s.FS == "zfs" {
+		return isDataset(s.ds())
 	}
 	entries, _ := os.ReadDir(s.dir())
 	return slices.ContainsFunc(entries, func(e os.DirEntry) bool {
@@ -1566,6 +1571,9 @@ func (s *server) receive(kind, parent, from, aside string) error {
 	// Only into a rel that holds this very source's copies, or nothing yet: never among another's, or
 	// next to a share of this server's own.
 	tag := s.from(s.rel)
+	if tag != from && !s.holdsCopies() {
+		tag = "" // its last copy is gone
+	}
 	if tag != "" && tag != "-" && tag != from {
 		return fmt.Errorf("%s on %s here holds copies of something else; send it to another pool there, or remove them on this server", s.rel, s.ID)
 	}
@@ -1720,7 +1728,7 @@ func (s *server) pend(sum, from string) error {
 	if s.FS == "btrfs" {
 		err := os.WriteFile(s.mark(), []byte(sum), 0o644)
 		if err == nil {
-			err = os.WriteFile(s.dir()+"/.snapshot-browser-from", []byte(from+"\n"), 0o644)
+			err = os.WriteFile(s.dir()+"/"+fromNote, []byte(from+"\n"), 0o644)
 		}
 		if err == nil {
 			// On disk before the sender hears it arrived, see keep.

@@ -428,9 +428,14 @@ func snapInto(from, to string) error {
 	return fmt.Errorf("Cannot move it into place at %s", to)
 }
 
-// tidy drops the empty folder .snapshots/<rel>, and empty ones above it.
+// tidy drops the empty folder .snapshots/<rel>, and empty ones above it. The note of where its
+// copies came from goes with the last, unless one made from them is still there.
 func tidy(top, rel string) {
-	for dir := top + "/" + store + "/" + rel; dir != top+"/"+store; dir = filepath.Dir(dir) {
+	dir := top + "/" + store + "/" + rel
+	if left, _ := os.ReadDir(dir); len(left) == 1 && left[0].Name() == fromNote && !exists(top+"/"+rel) {
+		_ = os.Remove(dir + "/" + fromNote)
+	}
+	for ; dir != top+"/"+store; dir = filepath.Dir(dir) {
 		if syscall.Rmdir(dir) != nil {
 			return
 		}
