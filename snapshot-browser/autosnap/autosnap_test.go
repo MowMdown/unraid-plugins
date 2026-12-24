@@ -532,3 +532,11 @@ func TestNatural(t *testing.T) {
 	}
 	same(t, "case aside", natural("Disk1", "disk01"), 0)
 }
+
+func TestSize(t *testing.T) {
+	for n, want := range map[int64]string{0: "0B", 131: "131B", 1000: "1.0KB", 1540: "1.6KB", 69e6: "69MB", 540e6: "540MB", 2650e6: "2.7GB"} {
+		if got := size(n); got != want {
+			t.Errorf("size(%d) = %s, want %s", n, got, want)
+		}
+	}
+}

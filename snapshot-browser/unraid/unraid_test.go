@@ -1,6 +1,13 @@
 package unraid
 
-import "testing"
+import (
+	"bufio"
+	"io"
+	"net"
+	"net/http"
+	"path/filepath"
+	"testing"
+)
 
 func TestPoolID(t *testing.T) {
 	for path, want := range map[string]string{"/mnt/cache": "cache", "/mnt/disks/usb one": "disks/usb one", "/mnt/disk1": "disk1",
@@ -29,5 +36,37 @@ func TestDockerFolder(t *testing.T) {
 		if got := dockerFolder("DOCKER_ENABLED=\"yes\"\nDOCKER_IMAGE_FILE=\""+setting+"\"\n", "cache"); got != want {
 			t.Errorf("%s is %q, want %q", setting, got, want)
 		}
+	}
+}
+
+func TestPublish(t *testing.T) {
+	webSocket = filepath.Join(t.TempDir(), "s")
+	web, err := net.Listen("unix", webSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer web.Close()
+	got := make(chan string, 1)
+	go func() {
+		c, err := web.Accept()
+		if err != nil {
+			got <- err.Error()
+			return
+		}
+		defer c.Close()
+		r, err := http.ReadRequest(bufio.NewReader(c))
+		if err != nil {
+			got <- err.Error()
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		_, _ = c.Write([]byte("HTTP/1.0 202 Accepted\r\n\r\n"))
+		got <- r.Method + " " + r.URL.String() + " " + string(body)
+	}()
+	if err := Publish("x", `{"a":1}`); err != nil {
+		t.Fatal(err)
+	}
+	if s := <-got; s != `POST /pub/x?buffer_length=1 {"a":1}` {
+		t.Error(s)
 	}
 }

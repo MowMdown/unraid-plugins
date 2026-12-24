@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -1614,7 +1615,9 @@ func (s *server) receive(kind, parent, from, aside string) error {
 	if err != nil {
 		return err
 	}
-	got, err := takeIn(argv)
+	count, done := s.showMoving(false)
+	got, err := takeIn(argv, count)
+	done(err)
 	if err != nil {
 		s.drop(s.snap)
 		if unraid.Stopping() {
@@ -1684,9 +1687,62 @@ func (s *server) btrfsReceive() ([]string, error) {
 	return []string{"btrfs", "receive", "-q", s.dir()}, os.WriteFile(s.mark(), nil, 0o644)
 }
 
+// moving is what javascript/footer.js shows of a copy that is coming in, or going back. At is the
+// time here, as a page also gets the last message sent before it was opened.
+type moving struct {
+	ID    int    `json:"id"`
+	At    int64  `json:"at"`
+	Peer  string `json:"peer"`
+	Back  bool   `json:"back"` // to the peer
+	Name  string `json:"name"`
+	Size  string `json:"size"`
+	Speed string `json:"speed"`          // a second
+	Done  string `json:"done,omitempty"` // ok or failed
+}
+
+type counter struct{ atomic.Int64 }
+
+func (c *counter) Write(b []byte) (int, error) { c.Add(int64(len(b))); return len(b), nil }
+
+// showMoving tells the open pages every 2 seconds how much went to count, and at done how it
+// ended. The copy never waits for that.
+func (s *server) showMoving(back bool) (count *counter, done func(err error)) {
+	const every = 2 // seconds
+	count = &counter{}
+	show := func(speed int64, done string) {
+		raw, _ := json.Marshal(moving{os.Getpid(), time.Now().Unix(), s.peer, back, label(s.ID, s.rel), size(count.Load()), size(speed), done})
+		_ = unraid.Publish("snapshot-browser-moving", string(raw))
+	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		tick := time.NewTicker(every * time.Second)
+		defer tick.Stop()
+		for last := int64(0); ; {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				now := count.Load()
+				show((now-last)/every, "")
+				last = now
+			}
+		}
+	}()
+	return count, func(err error) {
+		close(stop)
+		<-stopped
+		if err != nil {
+			show(0, "failed")
+		} else {
+			show(0, "ok")
+		}
+	}
+}
+
 // takeIn feeds the stream on stdin to a command. The sender gone (sshd hangs up) or
 // the array stopping ends the command.
-func takeIn(argv []string) (arrived, error) {
+func takeIn(argv []string, count io.Writer) (arrived, error) {
 	cmd := long(argv...)
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -1703,7 +1759,7 @@ func takeIn(argv []string) (arrived, error) {
 	copied := make(chan result, 1)
 	go func() {
 		sum := sha256.New()
-		n, err := io.CopyBuffer(io.MultiWriter(in, sum), os.Stdin, make([]byte, 1<<20))
+		n, err := io.CopyBuffer(io.MultiWriter(in, sum, count), os.Stdin, make([]byte, 1<<20))
 		_ = in.Close()
 		copied <- result{arrived{n, hex.EncodeToString(sum.Sum(nil))}, err}
 	}()
@@ -1851,9 +1907,12 @@ func (s *server) sendBack(parent string) error {
 	} else if parent != "" {
 		argv = append(argv, "-i", "@"+parent)
 	}
+	count, done := s.showMoving(true)
 	cmd := long(append(argv, at+s.snap)...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd.Run()
+	cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, count), os.Stderr
+	err = cmd.Run()
+	done(err)
+	return err
 }
 
 // prune is by the sender's schedule. Never the newest copy, which the next send

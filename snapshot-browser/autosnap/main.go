@@ -396,7 +396,7 @@ func setDestructive(q *request) (any, error) {
 	return object{"ok": true, "destructive": set.Destructive}, set.save()
 }
 
-// setOnMain: the line under each pool on Unraid's Main page (MainPools.page).
+// setOnMain: the line under each pool on Unraid's Main page (SnapshotManagerAdditions.page).
 func setOnMain(q *request) (any, error) {
 	set := loadSettings()
 	set.Main = q.on("on")

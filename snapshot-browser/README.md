@@ -297,8 +297,8 @@ Where things are, in `src/`:
 
 | | |
 | --- | --- |
-| `*.page` | the tabs, as Unraid finds them: markup and help text only (`BrowseMarks` and `MainPools` add to Unraid's file browser and Main page) |
-| `javascript/`, `styles/` | one file for each page; `common.js` and `dialogs.js` are shared |
+| `*.page` | the tabs, as Unraid finds them: markup and help text only (`SnapshotManagerAdditions` adds to Unraid's footer, file browser and Main page) |
+| `javascript/`, `styles/` | one file for each page; `common.js` and `dialogs.js` are shared, and `footer.js` shows on every page of Unraid what a remote server is sending here or getting back |
 | `include/` | the pool tables, loading the scripts and styles, and `actions.php`, which passes what a page posts on to the engine and gives it the answer |
 | `scripts/autosnap` | the engine, built from `autosnap/` (below) |
 | `scripts/snapshot-browser-task` | shows what the engine says in one of Unraid's task windows |

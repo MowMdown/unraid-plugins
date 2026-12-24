@@ -727,19 +727,19 @@ func like(dir, other string) error {
 	return errors.Join(os.Chown(dir, int(st.Uid), int(st.Gid)), syscall.Chmod(dir, st.Mode&0o7777))
 }
 
-// size writes a number of bytes as numfmt --to=iec does: 1.5G.
+// size writes a number of bytes in units of 1000, as the pages do: 1.5GB.
 func size(n int64) string {
-	if n < 1024 {
-		return fmt.Sprintf("%d", n)
+	if n < 1000 {
+		return fmt.Sprintf("%dB", n)
 	}
-	f, unit := float64(n)/1024, 0
-	for ; f >= 1024 && unit < 5; unit++ {
-		f /= 1024
+	f, unit := float64(n)/1000, 0
+	for ; f >= 1000 && unit < 5; unit++ {
+		f /= 1000
 	}
 	if f < 10 {
-		return fmt.Sprintf("%.1f%c", math.Ceil(f*10)/10, "KMGTPE"[unit])
+		return fmt.Sprintf("%.1f%cB", math.Ceil(f*10)/10, "KMGTPE"[unit])
 	}
-	return fmt.Sprintf("%.0f%c", math.Ceil(f), "KMGTPE"[unit])
+	return fmt.Sprintf("%.0f%cB", math.Ceil(f), "KMGTPE"[unit])
 }
 
 // counted(2, "snapshot") is "2 snapshots".

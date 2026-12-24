@@ -3,10 +3,13 @@
 package unraid
 
 import (
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Plugin is the name the plugin is installed under; next/build.sh sets another.
@@ -58,6 +61,24 @@ func AuthorizedKeys() string {
 		return file
 	}
 	return "/root/.ssh/authorized_keys"
+}
+
+var webSocket = "/var/run/nginx.socket"
+
+// Publish sends a message to the open pages that listen to /sub/<channel>. The last one is kept
+// for a page opened later.
+func Publish(channel, message string) error {
+	web, err := net.DialTimeout("unix", webSocket, time.Second)
+	if err != nil {
+		return err
+	}
+	defer web.Close()
+	_ = web.SetDeadline(time.Now().Add(time.Second))
+	_, err = fmt.Fprintf(web, "POST /pub/%s?buffer_length=1 HTTP/1.0\r\nHost: localhost\r\nContent-Length: %d\r\n\r\n%s", channel, len(message), message)
+	if err == nil {
+		_, err = web.Read(make([]byte, 512)) // it is in once there is an answer
+	}
+	return err
 }
 
 // LikeShare gives a folder the owner and mode of a share's, so that SMB users can
