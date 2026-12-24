@@ -98,6 +98,12 @@ func TestExpired(t *testing.T) {
 	same(t, "oldest first, the rest left alone", expired(Keep{Hourly: 2, Daily: 1}, h, false),
 		[]string{"autosnap_20261224-010000_h", "autosnap_20261224-020000_h"})
 	same(t, "a count of 0", expired(Keep{Hourly: 9}, h, false), []string{"autosnap_20200101-000000_d"})
+	same(t, "the newest stay, of any period, and count", expired(Keep{Hourly: 1, Newest: 3}, h, false),
+		[]string{"autosnap_20200101-000000_d", "autosnap_20261224-010000_h"})
+	same(t, "a minimum, not extra", expired(Keep{Hourly: 3, Daily: 1, Newest: 2}, h, false), []string{"autosnap_20261224-010000_h"})
+	same(t, "more than there are", expired(Keep{Newest: 99}, h, false), []string{})
+	same(t, "the newest in the order given", expired(Keep{Newest: 1},
+		named("autosnap_20261224-030000_h", "autosnap_20261224-010000_h"), true), []string{"autosnap_20261224-030000_h"})
 	h[0].Base, h[3].held = []string{"cold"}, true
 	same(t, "bases and held ones stay, and count", expired(Keep{Hourly: 1, Daily: 1}, h, false),
 		[]string{"autosnap_20261224-020000_h", "autosnap_20261224-030000_h"})
@@ -151,14 +157,14 @@ func TestSchedulesFile(t *testing.T) {
 		}
 		return s.save()
 	}
-	if err := send(`{"policies":{"z":{"hourly":3},"a":{"daily":9}},
+	if err := send(`{"policies":{"z":{"hourly":3,"newest":5},"a":{"daily":9}},
 		"jobs":[{"pool":"cache","rel":"/app/","enabled":true,"policy":"z"},{"pool":"cache","rel":"","policy":"custom","keep":{"daily":2}}],
 		"repls":[{"pool":"cache","rel":"app","target":"remote:nas:tank","every":"daily","dst":"a"}]}`); err != nil {
 		t.Fatal(err)
 	}
 	s = loadSchedules()
-	same(t, "policies, in their order", s.Policies, Policies{{"z", Keep{Hourly: 3}}, {"a", Keep{Daily: 9}}})
-	same(t, "jobs", s.Jobs, []Job{{Pool: "cache", Rel: "app", Enabled: true, Policy: "z", Keep: Keep{Hourly: 3}},
+	same(t, "policies, in their order", s.Policies, Policies{{"z", Keep{Hourly: 3, Newest: 5}}, {"a", Keep{Daily: 9}}})
+	same(t, "jobs", s.Jobs, []Job{{Pool: "cache", Rel: "app", Enabled: true, Policy: "z", Keep: Keep{Hourly: 3, Newest: 5}},
 		{Pool: "cache", Policy: "custom", Own: Keep{Daily: 2}, Keep: Keep{Daily: 2}}})
 	same(t, "replications", s.Repls, []Repl{{Pool: "cache", Rel: "app", Target: "remote:nas:tank", Every: "daily", Dst: "a"}})
 

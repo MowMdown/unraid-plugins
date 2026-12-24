@@ -34,6 +34,7 @@ type Keep struct {
 	Weekly   int `json:"weekly"`
 	Monthly  int `json:"monthly"`
 	Yearly   int `json:"yearly"`
+	Newest   int `json:"newest"` // never pruned, of any period
 }
 
 func (k *Keep) count(period string) *int {
@@ -147,27 +148,33 @@ func due(keep Keep, snaps []Snap, now time.Time) []string {
 }
 
 // expired lists the autosnaps past each period's count, oldest first. Received ones are skipped;
-// held ones and bases count but are never listed. inOrder: snaps are oldest first already.
+// held ones, bases and the newest it always keeps count but are never listed. inOrder: snaps are oldest first already.
 func expired(keep Keep, snaps []Snap, inOrder bool) []string {
 	type aged struct {
 		Snap
 		taken int64
 	}
-	by := map[string][]aged{}
+	by, all := map[string][]aged{}, []aged{}
 	for i, s := range snaps {
 		if p, t, ok := s.autosnap(); ok && !s.Recv {
 			if inOrder {
 				t = int64(i)
 			}
 			by[p] = append(by[p], aged{s, t})
+			all = append(all, aged{s, t})
 		}
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].taken > all[j].taken })
+	stays := map[string]bool{}
+	for _, s := range all[:min(len(all), max(0, keep.Newest))] {
+		stays[s.Name] = true
 	}
 	gone := []aged{}
 	for _, p := range periods {
 		of := by[p]
 		sort.SliceStable(of, func(i, j int) bool { return of[i].taken > of[j].taken })
 		for i, s := range of {
-			if i >= *keep.count(p) && !s.held && len(s.Base) == 0 {
+			if i >= *keep.count(p) && !stays[s.Name] && !s.held && len(s.Base) == 0 {
 				gone = append(gone, s)
 			}
 		}

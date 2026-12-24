@@ -4,6 +4,8 @@ $(() => {
   const { esc, icon, option, poolName, two, later, info, success, ask, post } = sb;
 
   const PERIODS = ['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'];
+  // What a policy counts: newest is how many are never pruned, of any period.
+  const COUNTS = [...PERIODS, 'newest'];
   const EVERY = { frequent: 'frequently', hourly: 'hourly', daily: 'daily', weekly: 'weekly', monthly: 'monthly', script: 'user script' };
   // A replication's interval is one of those (script: only by COMMAND), or a cron schedule.
   const everyText = (every) => EVERY[every] || `cron ${every}`;
@@ -33,7 +35,7 @@ $(() => {
   }
   const keepOf = (job, policies) => (job.policy == 'custom' ? job.own : policies[job.policy] || {});
   function keepText(keep) {
-    const kept = PERIODS.filter((p) => keep[p] > 0).map((p) => `${keep[p]} ${p}`);
+    const kept = COUNTS.filter((p) => keep[p] > 0).map((p) => `${keep[p]} ${p}`);
     return kept.join(', ') || 'nothing';
   }
   function ago(time) {
@@ -70,7 +72,7 @@ $(() => {
     ` <span class="sb-warn" title="${title}">${icon('exclamation-triangle')}${text && ` ${text}`}</span>`;
   // of: whose counts these are, a policy's name or a job's index.
   const countInputs = (keep, of) =>
-    PERIODS.map(
+    COUNTS.map(
       (p) => `<td><input class="n" type="number" min="0" max="10000" ${of} data-period="${p}" value="${keep[p]}"></td>`,
     ).join('');
 
@@ -85,7 +87,7 @@ $(() => {
   function jobRow(job, i) {
     const custom = job.policy == 'custom';
     const policies = Object.keys(edited.policies).map((name) => option(name, name, name == job.policy));
-    const own = `<table class="sbs-own"><tr>${PERIODS.map((p) => `<td>${p}</td>`).join('')}</tr>
+    const own = `<table class="sbs-own"><tr>${COUNTS.map((p) => `<td>${p == 'newest' ? 'keep newest' : p}</td>`).join('')}</tr>
       <tr>${countInputs(job.own, `data-job="${i}"`)}</tr></table>`;
     const recursive =
       'Also snapshots and prunes every child under it, except received copies, anything under Exclusions and what a ' +
@@ -287,7 +289,10 @@ $(() => {
     $cell.find('.sbs-when').html(cronNote(every));
     showChanges();
   });
-  // Counts: a policy's, or a custom schedule's own.
+  // Counts: a policy's, or a custom schedule's own. Only digits go in, typed or pasted.
+  $('#sbs-jobs,#sbs-policies').on('beforeinput', '[data-period]', (e) => {
+    if (/\D/.test(e.originalEvent.data || '')) e.preventDefault();
+  });
   $('#sbs-jobs,#sbs-policies').on('input change', '[data-period]', (e) => {
     const { policy, job, period } = e.target.dataset;
     const keep = policy === undefined ? edited.jobs[job].own : edited.policies[policy];
