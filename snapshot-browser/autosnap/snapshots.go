@@ -72,7 +72,7 @@ func stampTime(s string) (int64, bool) {
 // autosnap gives an autosnap's period and time, ok false for any other snapshot. Names are btrfs's
 // short ones or sanoid's; for sanoid's the time zfs recorded counts, as it may name in UTC.
 func (s Snap) autosnap() (period string, taken int64, ok bool) {
-	m := autosnapRe.FindStringSubmatch(s.Name)
+	m := autosnapRe.FindStringSubmatch(unbased(s.Name)) // a base counts as the autosnap it is
 	if m == nil {
 		return "", 0, false
 	}
@@ -263,7 +263,8 @@ type Policy struct {
 type Policies []Policy
 
 // Job is a snapshot schedule. It names a policy, or "custom" with counts of
-// its own (Own); Keep holds the counts that apply.
+// its own (Own); Keep holds the counts that apply. gone: there is no such policy, so nothing may
+// be taken or pruned.
 type Job struct {
 	Pool      string `json:"pool"`
 	Rel       string `json:"rel"`
@@ -273,6 +274,8 @@ type Job struct {
 	Own       Keep   `json:"own"`
 	Keep      Keep   `json:"keep"`
 	Quiet     bool   `json:"quiet"`
+
+	gone bool
 }
 
 // Repl is a replication schedule. The target is another pool here or remote:<server>:<its pool>.
@@ -369,7 +372,9 @@ func (s *Schedules) fill() {
 		if j.Policy == "custom" {
 			j.Own = j.Keep
 		} else {
-			j.Keep, _ = s.Policies.get(j.Policy)
+			var there bool
+			j.Keep, there = s.Policies.get(j.Policy)
+			j.gone = !there
 		}
 	}
 	for i := range s.Repls {
@@ -390,13 +395,18 @@ var (
 	remoteRe     = regexp.MustCompile(`^remote:([A-Za-z0-9][A-Za-z0-9_-]{0,31}):([^:]+)$`)
 )
 
+var errBadName = errors.New("Only plain English letters, numbers, spaces and _ . : + - are allowed in names")
+
 func policyNameOK(name string) bool {
 	return policyNameRe.MatchString(name) && name != "custom" && name != "mirror"
 }
 
 // check says what is wrong with a schedule, if anything.
 func (j Job) check(p Policies) error {
-	if !poolRe.MatchString(j.Pool) || j.Rel != "" && !relRe.MatchString(j.Rel) {
+	if j.Rel != "" && !relRe.MatchString(j.Rel) {
+		return fmt.Errorf("%s: %w", label(j.Pool, j.Rel), errBadName)
+	}
+	if !poolRe.MatchString(j.Pool) {
 		return fmt.Errorf("Bad schedule: %s", label(j.Pool, j.Rel))
 	}
 	if _, ok := p.get(j.Policy); !ok && j.Policy != "custom" {
@@ -411,7 +421,10 @@ func (r Repl) check(p Policies) error {
 	if m := remoteRe.FindStringSubmatch(r.Target); m != nil {
 		target = poolRe.MatchString(m[2])
 	}
-	if !poolRe.MatchString(r.Pool) || !relRe.MatchString(r.Rel) || !target {
+	if r.Rel != "" && !relRe.MatchString(r.Rel) {
+		return fmt.Errorf("%s: %w", name, errBadName)
+	}
+	if !poolRe.MatchString(r.Pool) || r.Rel == "" || !target {
 		return fmt.Errorf("Bad replication: %s", name)
 	}
 	if !slices.Contains(sendEvery, r.Every) && (!r.custom() || r.since(time.Now()) == 0) {
@@ -477,7 +490,7 @@ func schedulesTab(q *request) (any, error) {
 		items, err := p.list()
 		one := canSchedule{p.FS, []string{}, err != nil}
 		for _, it := range items {
-			if !it.leftOut(set) {
+			if !it.leftOut(set.on(p)) {
 				one.Rels = append(one.Rels, it.Rel)
 			}
 		}
@@ -596,9 +609,13 @@ type runner struct {
 	out     io.Writer // where the output goes
 	mark    string    // of a run that ends early: each command its own, or one that works clears another's
 
+	skipped bool // it did nothing, so it doesn't show that anything works again
+
 	now      time.Time
 	jobs     []Job
 	settings Settings
+	repls    []Repl
+	offers   map[string]offers // what each remote server said this run
 }
 
 func (r *runner) say(format string, args ...any) {
@@ -672,12 +689,13 @@ func (r *runner) snapshots() int {
 	}
 	done, ok := r.start("autosnap", "another autosnap run is still going; skipping")
 	if !ok {
+		r.skipped = true
 		return 0
 	}
 	defer done()
 	schedules := loadSchedules()
 	pools := mountedPools()
-	r.now, r.jobs, r.settings = time.Now(), schedules.Jobs, loadSettings()
+	r.now, r.jobs, r.repls, r.settings = time.Now(), schedules.Jobs, schedules.Repls, loadSettings()
 	found, failed := false, false
 	for _, j := range r.jobs {
 		name := label(j.Pool, j.Rel)
@@ -720,6 +738,9 @@ func (r *runner) snapshots() int {
 
 // job does one schedule.
 func (r *runner) job(j Job, p Pool, pools []Pool, name string) error {
+	if j.gone {
+		return fmt.Errorf("policy %s does not exist; nothing taken or pruned", j.Policy)
+	}
 	if j.Quiet && r.asleep("snap:"+name, name, p) {
 		return nil
 	}
@@ -731,15 +752,26 @@ func (r *runner) job(j Job, p Pool, pools []Pool, name string) error {
 	if it == nil || it.Recv {
 		return errors.New("no such " + p.kind())
 	}
-	rels := covered(items, j, r.jobs, r.settings)
+	rels := covered(items, j, r.jobs, r.settings.on(p))
 
 	// What is due on the one named is taken of all of them, under one name.
 	periods, missed := due(j.Keep, it.Snaps, r.now), 0
+	if clockWentBack(r.now) && (j.Keep.Frequent > 0 || j.Keep.Hourly > 0) {
+		periods = slices.DeleteFunc(periods, func(p string) bool { return p == "frequent" || p == "hourly" })
+		const skip = "Snapshot skipped due to daylight saving/standard time shift"
+		r.say("%s: %s", name, skip)
+		if !r.dry { // once for that hour
+			unraid.Heard(unraid.Message{Key: "clock:" + r.now.Format("2006010215"), What: "Snapshot Skipped", More: skip, End: unraid.CutOff})
+		}
+	}
 	for _, period := range periods {
 		snap := autosnapName(r.now, period, p.FS)
 		todo := slices.DeleteFunc(slices.Clone(rels), func(rel string) bool {
 			return slices.ContainsFunc(items.get(rel).Snaps, func(s Snap) bool { return s.Name == snap })
 		})
+		if len(todo) == 0 {
+			continue
+		}
 		if len(todo) > 1 {
 			r.say("%s: take %s (%d %ss)", name, snap, len(todo), p.kind())
 		} else {
@@ -765,12 +797,19 @@ func (r *runner) job(j Job, p Pool, pools []Pool, name string) error {
 		}
 	}
 
-	pruned, err := r.prune(p, pools, items, rels, name, func(snaps Snaps) []string { return expired(j.Keep, snaps, false) })
+	pruned, left, err := r.prune(p, nil, pools, items, rels, name, func(snaps Snaps) []string { return expired(j.Keep, snaps, false) })
 	if err != nil {
 		return err
 	}
+	wrong := []string{}
 	if missed > 0 {
-		return fmt.Errorf("%s could not be taken", counted(missed, "snapshot"))
+		wrong = append(wrong, counted(missed, "snapshot")+" could not be taken")
+	}
+	if left > 0 {
+		wrong = append(wrong, notPruned(left))
+	}
+	if len(wrong) > 0 {
+		return errors.New(strings.Join(wrong, "; "))
 	}
 	if !r.quiet || len(periods) > 0 || pruned > 0 {
 		r.say("%s: ok, %d taken, %d pruned", name, len(periods), pruned)
@@ -790,6 +829,9 @@ func (r *runner) take(p Pool, rels []string, snap, name string) (missed int, err
 			argv = append(argv, p.dataset(rel)+"@"+snap)
 		}
 		_, err := run(argv...)
+		if err != nil && strings.Contains(err.Error(), "out of space") {
+			err = errors.New("Pool is full, no snapshots taken. Free up space or delete snapshots")
+		}
 		return 0, err
 	}
 	for _, rel := range rels {
@@ -804,9 +846,16 @@ func (r *runner) take(p Pool, rels []string, snap, name string) (missed int, err
 	return missed, nil
 }
 
-// prune deletes the snapshots of each of rels that expired names, and returns how many went.
-// expired gets them marked: held ones and replication bases are not to be named.
-func (r *runner) prune(p Pool, pools []Pool, items Items, rels []string, name string, expired func(Snaps) []string) (int, error) {
+func notPruned(n int) string { return counted(n, "snapshot") + " could not be pruned" }
+
+// clockWentBack: this hour comes for the second time, as daylight saving time ended. The names
+// for it are taken.
+func clockWentBack(t time.Time) bool { return !t.IsDST() && t.Add(-time.Hour).IsDST() }
+
+// prune deletes the snapshots of each of rels that expired names. It returns how many went, and
+// how many could not be deleted. expired gets them marked: held ones and replication bases are not
+// to be named. source is the pool they are copies from, nil for a pool's own.
+func (r *runner) prune(p Pool, source *Pool, pools []Pool, items Items, rels []string, name string, expired func(Snaps) []string) (pruned, left int, err error) {
 	type one struct{ rel, snap string }
 	list := func() (gone []one) {
 		for _, rel := range rels {
@@ -818,16 +867,21 @@ func (r *runner) prune(p Pool, pools []Pool, items Items, rels []string, name st
 		}
 		return gone
 	}
-	if err := markShared(items, p, pools); err != nil {
-		return 0, fmt.Errorf("nothing pruned: %w", err)
+	if source != nil {
+		err = markShared(items, p, []Pool{*source})
+	} else {
+		for _, rel := range rels {
+			if it := items.get(rel); it != nil {
+				it.namedBases()
+			}
+		}
+		if len(list()) > 0 {
+			err = r.findBases(items, rels, p, pools)
+		}
 	}
-	if len(list()) == 0 {
-		return 0, nil
+	if err != nil {
+		return 0, 0, fmt.Errorf("nothing pruned: %w", err)
 	}
-	// Remote servers are only asked when there is something to delete. One that is off is no problem:
-	// zfs holds the last one sent there, and btrfs sends a full copy when the base is gone.
-	askCopies("prune").markBases(items, p)
-	pruned := 0
 	for _, gone := range list() {
 		of := label(p.ID, gone.rel)
 		if of == name {
@@ -837,16 +891,63 @@ func (r *runner) prune(p Pool, pools []Pool, items Items, rels []string, name st
 		}
 		if !r.dry {
 			if err := goOn(); err != nil {
-				return pruned, err
+				return pruned, left, err
 			}
 			if err := p.delete(gone.rel, gone.snap); err != nil {
 				r.say("%s: prune %s: %v", name, gone.snap, err)
+				left++
 				continue
 			}
 		}
 		pruned++
 	}
-	return pruned, nil
+	return pruned, left, nil
+}
+
+// namedBases marks the bases on btrfs that are named so, as markShared marks what it finds.
+func (it *Item) namedBases() {
+	for i := range it.Snaps {
+		if s := &it.Snaps[i]; !s.Recv {
+			s.Base = append(s.Base, baseFor(s.Name)...)
+		}
+	}
+}
+
+// findBases marks the bases of rels that nothing on them says are one yet: sent by an older
+// version, or the hold was released. All others are known by their name or hold, so no other pool
+// is read nor server asked.
+func (r *runner) findBases(items Items, rels []string, p Pool, pools []Pool) error {
+	p.readHolds(items)
+	ask, servers := []Pool{}, false
+	for _, s := range r.repls {
+		for _, rel := range rels {
+			it := items.get(rel)
+			if it == nil || !s.covers(p.ID, rel, s.Target) || slices.ContainsFunc(it.Snaps, func(one Snap) bool { return one.isBase(p.FS, s.Target) }) {
+				continue
+			}
+			if remoteRe.MatchString(s.Target) {
+				servers = true
+			} else if to, ok := findPool(pools, s.Target); ok && !slices.Contains(ask, to) {
+				ask = append(ask, to)
+			}
+		}
+	}
+	if servers {
+		askCopies("prune").markBases(items, p)
+	}
+	return markShared(items, p, ask)
+}
+
+// isBase: its name (btrfs) or a hold (zfs) says it is the base for a target.
+func (s Snap) isBase(fs, target string) bool {
+	if fs == "btrfs" {
+		return !s.Recv && slices.Contains(baseFor(s.Name), poolName(target))
+	}
+	tag := holdPrefix + "./" + target
+	if m := remoteRe.FindStringSubmatch(target); m != nil {
+		tag = holdPrefix + m[1] + "/" + m[2]
+	}
+	return slices.Contains(s.Holds, tag)
 }
 
 // asleep: a quiet schedule leaves its pools alone while any of their disks sleep, but not one run

@@ -200,7 +200,7 @@
         ? 'Sends this snapshot, and any autosnaps not sent yet, to:'
         : 'Takes a new snapshot and sends it to:';
       const after =
-        snap && !snap.startsWith('autosnap_')
+        snap && !/^(autosnap|base)_/.test(snap)
           ? 'Schedules never prune it there: it stays until you delete it.'
           : 'Future replications only send the incremental changes.';
       ask(

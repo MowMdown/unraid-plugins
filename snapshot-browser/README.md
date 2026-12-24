@@ -143,6 +143,11 @@ sanoid. That includes the last one sent by a scheduled replication, to a remote
 server or (`snapshot-browser:./<pool>`) another pool here, as the next send
 builds on it. Without sanoid it is held too, so it is still there after the
 other pool was away; deleting the replication schedule to that pool releases it.
+btrfs has no holds: there `autosnap_<time>_d` becomes `base_<time>_d_<pool>` once it
+was sent to that pool or a server's, and gets its name back when a newer one was. It is
+never pruned, and counts as the autosnap it is. One that is the base for two
+ends in `_<pool>+<pool>`; targets with pools of the same name keep the oldest and
+the newest of theirs. A copy keeps its `autosnap_` name.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, frequently (every 15 minutes), hourly, daily, weekly, monthly or
@@ -155,10 +160,9 @@ sent is skipped. The target's **Prune
 policy** keeps the copies the source still has (Mirror source) or its own
 counts per period; a snapshot schedule on the target never prunes received
 copies. The shared replication base is never deleted on either end, nor is a
-held snapshot. The source's snapshot schedule decides what the source keeps:
-with none, only the newest autosnap the target also has; one that is off
-deletes nothing. Removing the schedule of a source that is still replicated
-warns first. **Quiet** replications wait while either end's hard drives
+held snapshot. Only the source's snapshot schedule prunes the source:
+with none, or one that is off, its autosnaps stay. Removing the schedule of a source
+that is still replicated warns first. **Quiet** replications wait while either end's hard drives
 sleep, then send everything since the last one. Each section has its own
 Apply and Reset. Log (its own tab):
 `/var/log/snapshot-browser-autosnap.log`; config:
@@ -167,7 +171,7 @@ Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
 `scripts/autosnap sanoid [--dry-run]`,
 `scripts/autosnap replicate [--dry-run] [--job 'pool/name>target']`. With
 `--job` a replication waits for one that is still running, and exits with 0 only
-when everything was sent. One with send interval **user script** runs only that
+when everything was sent and pruned; a mistake in the call exits with 1. One with send interval **user script** runs only that
 way, from a script of your own; the terminal icon by it shows the command.
 
 ### Remote tab: remote servers
@@ -202,7 +206,7 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   server shows `→ server` on the newest snapshot sent. The tooltip gives the
   full `server:pool/rel`. The newest copy received from a server is its
   replication base on both ends. Incremental after the first; encrypted zfs
-  datasets are sent raw. A copy counts only once the size and sha256 the receiver got
+  datasets are sent raw, to a pool here too. A copy counts only once the size and sha256 the receiver got
   match what was sent; anything cut off is taken away. A copy only goes where
   that same source's copies are, or where nothing is yet: never next to a
   share of the receiving server's own (it would become that share's
@@ -220,8 +224,8 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - **Logins**: all requests to a server share one SSH login, which closes after
   10 minutes without any (or when the array stops). Pages go by the servers'
   last answer; **Refresh** asks them again, as does the first page opened after
-  a replication. Pruning always asks before it deletes, so an hourly snapshot
-  schedule shows up in their syslog without a replication schedule too.
+  a replication. Pruning only asks when nothing here says yet which
+  snapshot is the base.
 - **Syslog**: a server says what others ask of it, as
   `snapshot-browser: tower: refresh snapshots`. The `sshd-session` lines
   around it are sshd's own; with `LogLevel VERBOSE` it writes two per request.
@@ -238,16 +242,15 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   copies there are pruned through the same forced command, which deletes only
   copies that server sent and never its newest one. The
   receiving server's own schedules leave received copies alone.
-- **Replication base**: the newest snapshot both servers have, found each time
+- **Replication base**: the newest snapshot both servers have, found at each send
   by comparing the two servers' snapshots by zfs guid or btrfs uuid
-  (received_uuid on the copy), never by name. No record of it is kept, so
-  renaming or deleting snapshots outside the plugin can't put it out of step.
+  (received_uuid on the copy), never by name. The hold or name here that keeps it
+  from being pruned doesn't decide what is sent.
   Both servers need the same plugin version.
 - **A server that is off** never holds up pruning here. zfs: the last autosnap
   sent is held (`snapshot-browser:<server>/<pool>`, the lock by its name) until
   the next one is sent, so the base outlives any schedule; unticking the server
-  releases it, and so does the lock. On btrfs nothing is held for this, so a
-  long absence can outlast the base.
+  releases it, and so does the lock. btrfs: it keeps its `base_` name until then.
 - **When no base is left**, the next replication sends a full copy by itself.
   btrfs puts it with the other copies. zfs can't receive one on top of an
   existing copy, so the old copy is renamed aside on the other server
@@ -329,7 +332,7 @@ only `autosnap request`: a page's fields, form-encoded, on stdin, and JSON on st
 | `common.go` | what the others build on: the settings, what is on a pool, putting things in place, JSON, running commands, and array start and stop |
 | `snapshots.go` | the policies (what is due, what has expired), the Schedules tab and its file, the scheduled run, and take, rename, hold, release and delete |
 | `sanoid.go` | leaving a pool to sanoid |
-| `replicate.go` | one replication, the scheduled ones, and pruning both ends |
+| `replicate.go` | one replication, the scheduled ones, and pruning the target |
 | `remote.go` | remote servers: the list, ssh keys and logins, sending there and fetching back, and what one that logs in here may do |
 | `filesystems.go` | the pools, and what only btrfs or only zfs does |
 | `actions.go` | the buttons that create, rename and delete, Rollback, Convert, and what is in use |
@@ -380,7 +383,7 @@ recv      <pool> <rel> <snap> <fs> <parent|-> <from> [aside]  receive a send
                                               copy to take the old one's place
 commit    <pool> <rel> <snap> <size> <sha256> keep it, if it all arrived
 get       <pool> <rel> <snap> [<parent>]      send one back (stdout)
-delete    <pool> <rel> <snap>                 prune one, never the newest
+delete    <pool> <rel> <snap>                 prune one, never the newest or a held one
 inventory [refresh|prune|restore]             every copy this server sent here
 ```
 

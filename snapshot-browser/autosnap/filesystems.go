@@ -439,9 +439,35 @@ var (
 	heldStampRe = regexp.MustCompile(`^` + stampRe + `_[a-z]+$`)
 )
 
+// The base of a replication is kept as well, whether its target is there or not: on zfs by a hold
+// (holdPrefix), on btrfs by its name. autosnap_<time>_<period> becomes base_<time>_<period>_<pool>
+// once it was sent there (markBase), with a +<pool> for each other pool it is the base for. It
+// counts as the autosnap it is, but is never pruned.
+var baseRe = regexp.MustCompile(`^base_(\d{8}-\d{6}_[a-z]+)_(.+)$`)
+
+// baseFor lists the pools a btrfs snapshot's name says it is the base for, and unbased is its name
+// without that. baseName is the name of an autosnap that is the base for pools.
+func baseFor(name string) []string {
+	if m := baseRe.FindStringSubmatch(name); m != nil {
+		return strings.Split(m[2], "+")
+	}
+	return nil
+}
+
+func unbased(name string) string { return baseRe.ReplaceAllString(name, "autosnap_$1") }
+
+func baseName(name string, pools []string) string {
+	name = unbased(name)
+	if len(pools) == 0 {
+		return name
+	}
+	return "base_" + strings.TrimPrefix(name, "autosnap_") + "_" + strings.Join(pools, "+")
+}
+
 // heldName and ownName give a btrfs snapshot's name while held, and without the
-// hold (the same for one that isn't held).
+// hold or being a base (the same for any other).
 func heldName(name string) string {
+	name = unbased(name)
 	if own, ok := strings.CutPrefix(name, "autosnap_"); ok && heldStampRe.MatchString(own) {
 		name = own
 	}
@@ -449,6 +475,7 @@ func heldName(name string) string {
 }
 
 func ownName(name string) string {
+	name = unbased(name)
 	if !heldRe.MatchString(name) {
 		return name
 	}
@@ -472,12 +499,17 @@ func markOf(copy string) string {
 // receiving keeps cleanIncomplete away until the file it returns is closed.
 func receiving() (*os.File, error) { return lockFile("recv", syscall.LOCK_SH) }
 
-// keep makes a copy that arrived count. It goes to disk before the mark goes, or a power loss
+// keep makes a copy that arrived count, one sent as a base under its own name again. It goes to disk before the mark goes, or a power loss
 // could leave one that looks whole with empty files; then the mark's removal does.
 func keep(copy string) error {
 	dir := filepath.Dir(copy)
 	if err := syncBtrfs(dir); err != nil {
 		return err
+	}
+	if own := dir + "/" + unbased(filepath.Base(copy)); own != copy {
+		if err := os.Rename(copy, own); err != nil {
+			return err
+		}
 	}
 	if err := os.Remove(markOf(copy)); err != nil {
 		return err
@@ -494,8 +526,10 @@ func syncBtrfs(dir string) error {
 // nothing. The caller has receiving()'s lock.
 func receiveBtrfs(send []string, dir, name string) error {
 	copy := dir + "/" + name
-	if exists(copy) {
-		return fmt.Errorf("%s already exists", copy)
+	for _, there := range []string{copy, dir + "/" + unbased(name)} {
+		if exists(there) {
+			return fmt.Errorf("%s already exists", there)
+		}
 	}
 	if err := os.WriteFile(markOf(copy), nil, 0o644); err != nil {
 		return fmt.Errorf("cannot mark %s as receiving: %w", copy, err)

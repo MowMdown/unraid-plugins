@@ -33,7 +33,7 @@ func (q *request) newRel() (string, error) {
 		}
 	}
 	if !relRe.MatchString(name) {
-		return "", errors.New("Bad name")
+		return "", errBadName
 	}
 	return name, nil
 }
@@ -278,7 +278,7 @@ func createHere(q *request) (any, error) {
 	if q.pool.FS == "zfs" {
 		rel := strings.Trim(q.name, "/")
 		if !relRe.MatchString(rel) {
-			return nil, errors.New("Bad name")
+			return nil, errBadName
 		}
 		if err := q.taken(rel); err != nil {
 			return nil, err
@@ -351,8 +351,9 @@ func (q *request) pull() (string, error) {
 			gap, parent = d, there
 		}
 	}
-	if exists(dir + "/" + c.Name) {
-		return "", fmt.Errorf("This pool already has a different snapshot named %s", c.Name)
+	own := unbased(c.Name)
+	if exists(dir + "/" + own) {
+		return "", fmt.Errorf("This pool already has a different snapshot named %s", own)
 	}
 	send, how := []string{"btrfs", "send", "-q"}, "full copy"
 	if parent != "" {
@@ -368,8 +369,8 @@ func (q *request) pull() (string, error) {
 	if err := receiveBtrfs(append(send, string(c.Path)), dir, c.Name); err != nil {
 		return "", fmt.Errorf("Could not receive %s from %s: %w", c.Name, c.Pool, err)
 	}
-	q.say("Received %s/%s", dir, c.Name)
-	return c.Name, nil
+	q.say("Received %s/%s", dir, own)
+	return own, nil
 }
 
 // replicateNow sends one to another pool, or a pool on a remote server.
@@ -391,6 +392,9 @@ func replicateNow(q *request) (any, error) {
 	// is for this.
 	r := &replication{from: q.pool, rel: q.rel, every: "daily", want: q.Get("snap"), noHold: q.item.Recv && serverOf(q.item.From) != "", say: q.say}
 	schedules := loadSchedules()
+	if !q.item.Recv {
+		r.same = sameName(schedules.Repls, q.pool.ID, q.rel, q.Get("target"))
+	}
 	for _, s := range schedules.Repls {
 		if s.Pool == q.pool.ID && s.Rel == q.rel && s.Target == q.Get("target") {
 			r.every = s.period()
@@ -405,6 +409,19 @@ func replicateNow(q *request) (any, error) {
 	}
 	if _, err := r.run(); err != nil {
 		return nil, err
+	}
+	// The others hold or mark the base themselves.
+	if to, ok := r.to.(*here); ok && q.pool.FS == "zfs" && !q.item.Recv {
+		items, err := q.pool.list()
+		if err == nil {
+			err = markShared(items, q.pool, []Pool{to.Pool})
+		}
+		if err == nil {
+			err = q.pool.holdBase(items, q.rel, to.ID)
+		}
+		if err != nil {
+			q.say("Could not hold the base: %v", err)
+		}
 	}
 	what := q.rel
 	if r.want != "" {
@@ -747,8 +764,14 @@ func convert(q *request) (any, error) {
 			return nil, err
 		}
 		tmp, _ = zfsGet(made, "mountpoint")
-	} else if _, err := run("btrfs", "subvolume", "create", tmp); err != nil {
-		return nil, err
+	} else {
+		if _, err := run("btrfs", "subvolume", "create", tmp); err != nil {
+			return nil, err
+		}
+		// Copy-on-write off: only the same can share its data.
+		if said, _ := run("lsattr", "-d", folder); strings.Contains(strings.SplitN(said, " ", 2)[0], "C") {
+			_, _ = run("chattr", "+C", tmp)
+		}
 	}
 	q.say("Created %s %s", kind, made)
 	undo := func(why error) (any, error) {
@@ -756,7 +779,23 @@ func convert(q *request) (any, error) {
 		_, _ = run(remove...)
 		return nil, why
 	}
-	if err := q.copyInto(folder, tmp); err != nil {
+	reflink := "--reflink=auto"
+	if q.pool.FS == "btrfs" {
+		reflink = "--reflink=always"
+	}
+	err = q.copyInto(folder, tmp, reflink)
+	if err != nil && q.pool.FS == "btrfs" && told.Err() == nil {
+		// Files with copy-on-write on and off: a real copy of what can't be shared.
+		q.say("%v", err)
+		q.say("btrfs can't share all of its data, so it is copied")
+		if fits, err := q.fits(folder, freeSpace(q.pool.top())-1<<30); err != nil {
+			return undo(err)
+		} else if !fits {
+			return undo(errors.New("Not enough free space to convert, free up space first."))
+		}
+		err = q.copyInto(folder, tmp, "--reflink=auto")
+	}
+	if err != nil {
 		q.say("%v", err)
 		return undo(errors.New("Copy failed, nothing changed"))
 	}
@@ -811,22 +850,27 @@ func (q *request) roomFor(folder string) error {
 		q.say("Space: block cloning is on, no extra space needed")
 		return nil
 	}
+	fits, err := q.fits(folder, available(q.pool.dataset(q.rel)))
+	if err == nil && !fits {
+		err = errors.New("Not enough free space, nothing changed")
+	}
+	return err
+}
+
+// fits: a real copy of a folder takes no more than free.
+func (q *request) fits(folder string, free int64) (bool, error) {
 	q.say("Space: measuring %s...", folder)
 	out, err := output(long("du", "-sxB1", folder))
 	if told.Err() != nil {
-		return errStopping
+		return false, errStopping
 	}
 	needs, _, _ := strings.Cut(out, "\t")
 	n, e := strconv.ParseInt(needs, 10, 64)
 	if e != nil {
-		return fmt.Errorf("Cannot measure %s, nothing changed: %w", folder, errors.Join(err, e))
+		return false, fmt.Errorf("Cannot measure %s, nothing changed: %w", folder, errors.Join(err, e))
 	}
-	free := available(q.pool.dataset(q.rel))
 	q.say("Space: needs %.1f GB, %.1f GB free", float64(n)/1e9, float64(free)/1e9)
-	if n > free {
-		return errors.New("Not enough free space, nothing changed")
-	}
-	return nil
+	return n <= free, nil
 }
 
 // clonesBlocks: zfs block cloning works on this pool, so copies take no space.
@@ -839,14 +883,11 @@ func (p Pool) clonesBlocks() bool {
 
 // copyInto copies what is in a folder into another. It counts the lines of cp -v for a progress
 // bar: sending every name to the task window would stall the page.
-func (q *request) copyInto(folder, to string) error {
+func (q *request) copyInto(folder, to, reflink string) error {
 	q.say("Counting files in %s...", folder)
 	total := max(1, countFiles(folder))
 	q.say("Copying %d files and folders from %s/ to %s/", total, folder, to)
-	start, reflink := time.Now(), "--reflink=auto"
-	if q.pool.FS == "btrfs" {
-		reflink = "--reflink=always"
-	}
+	start := time.Now()
 	cmd := long("cp", "-av", reflink, folder+"/.", to+"/")
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.StdoutPipe()

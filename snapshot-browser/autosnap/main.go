@@ -41,17 +41,24 @@ func main() {
 
 func newRun(command string, args []string) *runner {
 	r := &runner{mark: "run:" + command, out: os.Stdout}
-	f := flag.NewFlagSet(strings.TrimSpace("autosnap "+command), flag.ExitOnError)
+	f := flag.NewFlagSet("autosnap", flag.ContinueOnError)
+	f.SetOutput(io.Discard)
 	f.BoolVar(&r.dry, "n", false, "the same as --dry-run")
 	f.BoolVar(&r.dry, "dry-run", false, "say what would be done, change nothing")
 	f.BoolVar(&r.quiet, "quiet", false, "no output but the log")
 	if command != "sanoid" {
 		f.StringVar(&r.only, "job", "", "one saved schedule now, even one that is off, by its `name`")
 	}
-	_ = f.Parse(args)
-	if f.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "unknown argument %s\n", f.Arg(0))
-		os.Exit(2)
+	// A mistake must not pass for a run of cron: a script goes by the exit code.
+	wrong := f.Parse(args) != nil || f.NArg() > 0
+	f.Visit(func(one *flag.Flag) { wrong = wrong || one.Name == "job" && r.only == "" })
+	if wrong {
+		name := "POOL/NAME"
+		if command == "replicate" {
+			name += ">TARGET"
+		}
+		fmt.Fprintf(os.Stderr, "Use --job '%s'\n", name)
+		os.Exit(1)
 	}
 	return r
 }
@@ -72,6 +79,9 @@ func (r *runner) run(do func(*runner) int) (code int) {
 		return 1
 	}
 	code = do(r)
+	if r.skipped {
+		return code
+	}
 	r.ended(r.mark, "", "", nil)
 	return code
 }
@@ -330,8 +340,12 @@ func taskName(arg string) (what, of string) {
 	if what == "" {
 		what = "Restore"
 	}
-	if of = v.Get("path"); v.Get("rel") != "" {
-		of = label(v.Get("pool"), v.Get("rel"))
+	rel := v.Get("rel")
+	if cmd := v.Get("cmd"); cmd == "convert" || cmd == "deletefolder" { // the folder in it
+		rel = strings.TrimPrefix(rel+"/"+v.Get("name"), "/")
+	}
+	if of = v.Get("path"); rel != "" {
+		of = label(v.Get("pool"), rel)
 	}
 	if to := v.Get("target"); v.Get("cmd") == "replicate" && to != "" {
 		if m := remoteRe.FindStringSubmatch(to); m != nil {
@@ -509,11 +523,8 @@ func table(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	set := loadSettings()
-	docker := unraid.DockerFolder(p.ID)
-	hidden := func(rel string) bool {
-		return set.hidden(rel) || set.HideDocker && docker != "" && strings.HasPrefix(rel, docker+"/")
-	}
+	set := loadSettings().on(p)
+	hidden := set.hidden
 	a := tableAnswer{FS: p.FS, Items: Items{}, Folders: map[string][]string{}, Destructive: set.Destructive, Targets: p.targets(q.pools), Remotes: loadRemotes().targets(p.FS)}
 	for _, it := range all {
 		if hidden(it.Rel) {

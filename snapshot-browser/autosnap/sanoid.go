@@ -601,6 +601,7 @@ func (r *runner) sanoid() int {
 	}
 	done, ok := r.start("autosanoid", "sanoid is still running; skipping")
 	if !ok {
+		r.skipped = true
 		return 0
 	}
 	defer done()

@@ -42,7 +42,14 @@ type Settings struct {
 	SanoidConf  string   `json:"sanoid_conf"`
 	SanoidCron  string   `json:"sanoid_cron"` // when sanoid runs, "" for not from here
 
-	hide []*regexp.Regexp
+	hide   []*regexp.Regexp
+	docker string // the folder Docker keeps its images in, on the pool this is for (on)
+}
+
+// on is these for one pool.
+func (s Settings) on(p Pool) Settings {
+	s.docker = unraid.DockerFolder(p.ID)
+	return s
 }
 
 var settingsFile = unraid.Config("settings.json")
@@ -129,7 +136,7 @@ func (s Settings) hidden(rel string) bool {
 	if rel == "" || rel == store {
 		return false
 	}
-	return s.HideDocker && layerRe.MatchString(rel) ||
+	return s.HideDocker && (layerRe.MatchString(rel) || s.docker != "" && strings.HasPrefix(rel, s.docker+"/")) ||
 		slices.ContainsFunc(s.hide, func(re *regexp.Regexp) bool { return re.MatchString(rel) })
 }
 

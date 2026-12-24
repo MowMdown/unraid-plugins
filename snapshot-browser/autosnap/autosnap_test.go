@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -165,7 +166,7 @@ func TestSchedulesFile(t *testing.T) {
 	for raw, want := range map[string]string{
 		`{"policies":{"custom":{}}}`:                        "Bad policy name: custom",
 		`{"jobs":[{"pool":"c","rel":"a","policy":"gone"}]}`: "c/a uses policy gone, which does not exist",
-		`{"jobs":[{"pool":"c","rel":"../a"}]}`:              "Bad schedule: c/../a",
+		`{"jobs":[{"pool":"c","rel":"../a"}]}`:              "c/../a: " + errBadName.Error(),
 		`{"jobs":[{"pool":"c","rel":"a","policy":"custom"},{"pool":"c","rel":"a/","policy":"custom"}]}`:                        "c/a has two schedules",
 		`{"repls":[{"pool":"c","rel":"a","target":"c"}]}`:                                                                      "Bad replication: c/a to c",
 		`{"repls":[{"pool":"c","rel":"a","target":"d"}]}`:                                                                      "Bad period for c/a to d: ",
@@ -330,14 +331,15 @@ func TestAuthorizedKeys(t *testing.T) {
 	accept := []AcceptFrom{{Name: "box", Key: aKey, From: "192.0.2.0/24,!192.0.2.9", Enabled: true}, {Name: "off", Key: aKey},
 		{Name: "bad", Key: aKey, From: `x" y`, Enabled: true}, {Name: `a" b`, Key: aKey, Enabled: true}}
 	now := withKeys(mine, accept)
-	block, _ := strings.CutPrefix(now, mine)
-	l := lines(block)
-	if len(l) != 3 || l[0] != authBegin || l[2] != authEnd || !strings.HasPrefix(l[1], `command="/usr/local/emhttp/plugins/snapshot-browser/scripts/autosnap serve box",restrict,from="192.0.2.0/24,!192.0.2.9" `+aKey) {
-		t.Errorf("block:\n%s", block)
+	line, _ := strings.CutPrefix(now, mine)
+	if strings.Count(line, "\n") != 1 || !strings.HasSuffix(line, " snapshot-browser@box\n") || !strings.HasPrefix(line, `command="/usr/local/emhttp/plugins/snapshot-browser/scripts/autosnap serve box",restrict,from="192.0.2.0/24,!192.0.2.9" `+aKey) {
+		t.Errorf("ours:\n%s", line)
 	}
-	same(t, "again", withKeys(now+"after\n", accept), mine+"after\n"+block)
+	same(t, "again", withKeys(now+"after\n", accept), mine+"after\n"+line)
 	same(t, "none any more", withKeys(now, nil), mine)
-	same(t, "nothing left", withKeys(block, nil), "")
+	same(t, "nothing left", withKeys(line, nil), "")
+	old := "# BEGIN snapshot-browser paired servers (managed by the plugin: Snapshot Browser > Remote)\r\ncommand=\"x\" " + aKey + " snapshot-browser:box\r\n# END snapshot-browser paired servers\r\n"
+	same(t, "of an older version, with Windows line endings", withKeys("ssh-rsa AAAA me\r\n"+old+"after\r\n", accept), "ssh-rsa AAAA me\nafter\n"+line)
 }
 
 func TestRemotesFile(t *testing.T) {
@@ -438,6 +440,58 @@ func TestMirrored(t *testing.T) {
 	same(t, "those the source lost, but the base", mirrored(copies, still("autosnap_20261224-040000_h")),
 		[]string{"autosnap_20261224-010000_h", "autosnap_20261224-020000_h"})
 	same(t, "a source with none of them", len(mirrored(copies, still())), 0)
+}
+
+func TestBaseNames(t *testing.T) {
+	const a, b, c, d = "20261224-010000_h", "20261224-020000_h", "20261224-030000_h", "20261224-040000_d"
+	one := "base_" + b + "_backup+my_pool"
+	same(t, "its pools", baseFor(one), []string{"backup", "my_pool"})
+	same(t, "its own name", ownName(one), "autosnap_"+b)
+	same(t, "held", heldName(one), "hold_"+b)
+	same(t, "not one", len(baseFor("base_mine")), 0)
+	period, _, _ := Snap{Name: one}.autosnap()
+	same(t, "counts as the autosnap it is", period, "hourly")
+	for name, pool := range map[string]string{"disks/usb": "usb", "remote:box:disks/usb": "usb", "remote:box:tank": "tank", "box/tank": "tank"} {
+		same(t, name, poolName(name), pool)
+	}
+	// to is what the folder holds after one is sent.
+	to := func(names []string, snap, before, pool string, targets int) []string {
+		names = slices.Clone(names)
+		for _, r := range newBase(names, snap, before, pool, targets) {
+			names[slices.Index(names, r[0])] = r[1]
+		}
+		return names
+	}
+	auto := func(at string) string { return "autosnap_" + at }
+	base := func(at, pools string) string { return "base_" + at + "_" + pools }
+	all := []string{auto(a), auto(b), auto(c), auto(d)}
+	x := to(all, auto(a), "", "backup", 1)
+	same(t, "the first", x, []string{base(a, "backup"), auto(b), auto(c), auto(d)})
+	x = to(x, auto(b), base(a, "backup"), "backup", 1)
+	same(t, "the next", x, []string{auto(a), base(b, "backup"), auto(c), auto(d)})
+	x = to(x, base(b, "backup"), "", "tank", 1)
+	same(t, "a second pool", x, []string{auto(a), base(b, "backup+tank"), auto(c), auto(d)})
+	x = to(x, auto(c), base(b, "backup+tank"), "backup", 1)
+	same(t, "one goes on", x, []string{auto(a), base(b, "tank"), base(c, "backup"), auto(d)})
+	x = to(all, auto(a), "", "backup", 2)
+	x = to(x, auto(c), auto(a), "backup", 2)
+	same(t, "two of one name", x, []string{base(a, "backup"), auto(b), base(c, "backup"), auto(d)})
+	x = to(x, base(c, "backup"), base(a, "backup"), "backup", 2)
+	same(t, "the other one too", x, []string{auto(a), auto(b), base(c, "backup"), auto(d)})
+	x = to(x, auto(d), base(c, "backup"), "backup", 2)
+	same(t, "and one ahead again", x, []string{auto(a), auto(b), base(c, "backup"), base(d, "backup")})
+	same(t, "a manual one", len(newBase([]string{"mine"}, "mine", "", "backup", 1)), 0)
+}
+
+func TestClockWentBack(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	for at, want := range map[string]bool{"2026-11-01T05:30:00Z": false, "2026-11-01T06:30:00Z": true, "2026-11-01T07:30:00Z": false, "2026-03-08T07:30:00Z": false} {
+		when, _ := time.Parse(time.RFC3339, at)
+		same(t, at, clockWentBack(when.In(ny)), want)
+	}
 }
 
 func TestHeldNames(t *testing.T) {

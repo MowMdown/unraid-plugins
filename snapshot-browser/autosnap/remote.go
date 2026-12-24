@@ -390,14 +390,15 @@ func keyName(pasted string) string {
 	return name[:min(len(name), 32)]
 }
 
-// These lines find our block again, so their wording never changes.
-const (
-	authBegin = "# BEGIN snapshot-browser paired servers (managed by the plugin: Snapshot Browser > Remote)"
-	authEnd   = "# END snapshot-browser paired servers"
+var (
+	// A line of ours ends in snapshot-browser@<server> (older versions: with a :).
+	ourKeyRe = regexp.MustCompile(` snapshot-browser[@:]\S+$`)
+	// Legacy: the lines older versions put around ours.
+	oldBlockRe = regexp.MustCompile(`^# (BEGIN|END) snapshot-browser paired servers`)
 )
 
-// syncAuthorizedKeys rewrites our block in root's authorized_keys to hold exactly
-// the enabled servers; lines outside it are kept.
+// syncAuthorizedKeys rewrites our lines in root's authorized_keys to hold exactly
+// the enabled servers; all others are kept.
 func syncAuthorizedKeys(accept []AcceptFrom) error {
 	file := unraid.AuthorizedKeys()
 	old, err := os.ReadFile(file)
@@ -424,25 +425,16 @@ func syncAuthorizedKeys(accept []AcceptFrom) error {
 }
 
 func withKeys(old string, accept []AcceptFrom) string {
-	keys, ours := []string{}, false
+	keys := []string{}
 	for _, l := range lines(old) {
-		switch {
-		case l == authBegin:
-			ours = true
-		case l == authEnd:
-			ours = false
-		case !ours:
+		if l = strings.TrimSuffix(l, "\r"); l != "" && !ourKeyRe.MatchString(l) && !oldBlockRe.MatchString(l) {
 			keys = append(keys, l)
 		}
 	}
-	block := []string{}
 	for _, a := range accept {
 		if l := a.authLine(); l != "" {
-			block = append(block, l)
+			keys = append(keys, l)
 		}
-	}
-	if len(block) > 0 {
-		keys = append(append(append(keys, authBegin), block...), authEnd)
 	}
 	if len(keys) == 0 {
 		return ""
@@ -464,7 +456,7 @@ func (a AcceptFrom) authLine() string {
 		}
 		only = `,from="` + a.From + `"`
 	}
-	return fmt.Sprintf(`command="%s serve %s",restrict%s %s snapshot-browser:%s`, unraid.Engine(), a.Name, only, key, a.Name)
+	return fmt.Sprintf(`command="%s serve %s",restrict%s %s snapshot-browser@%s`, unraid.Engine(), a.Name, only, key, a.Name)
 }
 
 // ---- Requests ----
@@ -587,7 +579,7 @@ func closeLogins() {
 // ---- Sending ----
 
 // there is a pool on a remote server as the target of a replication. zfs holds the last autosnap
-// sent, so the base stays. An encrypted dataset is sent raw, never decrypted.
+// sent, so the base stays; on btrfs its name says so (markBase).
 type there struct {
 	*SendTo
 	pool string
@@ -623,12 +615,8 @@ func (t *there) open(r *replication) ([]known, error) {
 	}
 	t.space = int64(info.Pools[t.pool].Free)
 	if r.from.FS == "zfs" {
-		switch encrypted, _ := zfsGet(r.place(), "encryption"); encrypted {
-		case "": // never sent unencrypted by mistake
-			return nil, fmt.Errorf("cannot tell whether %s is encrypted", r.place())
-		case "off", "-":
-		default:
-			r.raw = []string{"-w"}
+		if err := r.sendRaw(); err != nil {
+			return nil, err
 		}
 	}
 	return t.copiesOn(t.pool, r.rel)
@@ -686,7 +674,7 @@ func (t *there) receive(r *replication, send []string, snap string) error {
 		return fmt.Errorf("send of %s: %w", snap, err)
 	}
 	touch(remoteSent)
-	r.say("  received %s on %s (%s)", snap, t.name(), size(got.Size))
+	r.say("  received %s on %s (%s)", unbased(snap), t.name(), size(got.Size))
 	if done.Aside != "" {
 		r.say("  the old copy is kept on %s as %s", t.Name, done.Aside)
 	}
@@ -1121,7 +1109,7 @@ func restoreRemote(q *request) (any, error) {
 	case s == nil:
 		return nil, errNoServer
 	case !relRe.MatchString(rel):
-		return nil, errors.New("Bad name")
+		return nil, errBadName
 	case !poolRe.MatchString(pool):
 		return nil, errors.New("Bad pool")
 	case !snapRe.MatchString(snap):
@@ -1353,9 +1341,8 @@ func (s *server) usePool(id string) error {
 var snapRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:+-]*$`)
 
 func (s *server) relArg(rel string) (string, error) {
-	// zfs names take no spaces.
-	if !relRe.MatchString(rel) || s.FS == "zfs" && strings.Contains(rel, " ") {
-		return "", errors.New("bad name")
+	if !relRe.MatchString(rel) {
+		return "", errBadName
 	}
 	return rel, nil
 }
@@ -1577,6 +1564,9 @@ func (s *server) receive(kind, parent, from, aside string) error {
 	if tag != from && !s.holdsCopies() {
 		tag = "" // its last copy is gone
 	}
+	if tag != from && s.FS == "zfs" && onlyChildren(s.ds()) {
+		return fmt.Errorf(childrenOnly, s.ID)
+	}
 	if tag != "" && tag != "-" && tag != from {
 		return fmt.Errorf("%s on %s here holds copies of something else; send it to another pool there, or remove them on this server", s.rel, s.ID)
 	}
@@ -1596,7 +1586,7 @@ func (s *server) receive(kind, parent, from, aside string) error {
 		return err
 	}
 	have, replaces := copies[s.rel], s.FS == "zfs" && parent == "" && aside == "aside"
-	if have.has(s.snap) && !replaces {
+	if have.has(unbased(s.snap)) && !replaces {
 		return fmt.Errorf("%s@%s is already here", s.rel, s.snap)
 	}
 	if parent != "" && !have.has(parent) {
@@ -1684,8 +1674,10 @@ func (s *server) btrfsReceive() ([]string, error) {
 	if err := os.MkdirAll(s.dir(), 0o755); err != nil {
 		return nil, err
 	}
-	if copy := s.dir() + "/" + s.snap; exists(copy) {
-		return nil, fmt.Errorf("%s already exists", copy)
+	for _, name := range []string{s.snap, unbased(s.snap)} {
+		if copy := s.dir() + "/" + name; exists(copy) {
+			return nil, fmt.Errorf("%s already exists", copy)
+		}
 	}
 	return []string{"btrfs", "receive", "-q", s.dir()}, os.WriteFile(s.mark(), nil, 0o644)
 }
@@ -1743,6 +1735,12 @@ func showMoving(peer, name string, back bool) (count *counter, done func(err err
 	}
 }
 
+// quietFor is how long nothing may arrive before the sender counts as gone. One that lost its power
+// says nothing any more, and its next try can't have this copy while it is waited for.
+const quietFor = 10 * time.Minute
+
+var errQuiet = errors.New("nothing received for 10 minutes, dropped the unfinished copy")
+
 // takeIn feeds the stream on stdin to a command. The sender gone (sshd hangs up) or
 // the array stopping ends the command.
 func takeIn(argv []string, count io.Writer) (arrived, error) {
@@ -1755,6 +1753,8 @@ func takeIn(argv []string, count io.Writer) (arrived, error) {
 	if err != nil {
 		return arrived{}, err
 	}
+	quiet := time.NewTimer(quietFor)
+	defer quiet.Stop()
 	type result struct {
 		arrived
 		err error
@@ -1762,7 +1762,7 @@ func takeIn(argv []string, count io.Writer) (arrived, error) {
 	copied := make(chan result, 1)
 	go func() {
 		sum := sha256.New()
-		n, err := io.CopyBuffer(io.MultiWriter(in, sum, count), os.Stdin, make([]byte, 1<<20))
+		n, err := io.CopyBuffer(io.MultiWriter(heard{quiet}, in, sum, count), os.Stdin, make([]byte, 1<<20))
 		_ = in.Close()
 		copied <- result{arrived{n, hex.EncodeToString(sum.Sum(nil))}, err}
 	}()
@@ -1778,7 +1778,19 @@ func takeIn(argv []string, count io.Writer) (arrived, error) {
 	case <-told.Done(): // a read that waits for the sender can't be broken off
 		_ = wait()
 		return arrived{}, errStopping
+	case <-quiet.C:
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		_ = wait()
+		return arrived{}, errQuiet
 	}
+}
+
+// heard starts the wait for the next data again when some arrives.
+type heard struct{ quiet *time.Timer }
+
+func (h heard) Write(b []byte) (int, error) {
+	h.quiet.Reset(quietFor)
+	return len(b), nil
 }
 
 // pend keeps a copy out of use until it is committed with sum, its
@@ -1844,8 +1856,8 @@ func (s *server) commit(sum string) error {
 	var err error
 	if s.FS == "zfs" {
 		_, err = run("zfs", "inherit", "snapshot-browser:pending", s.ds()+"@"+s.snap)
-	} else if err = os.Remove(s.mark()); err == nil {
-		err = syncBtrfs(s.top())
+	} else {
+		err = keep(s.dir() + "/" + s.snap)
 	}
 	if err != nil {
 		return err
@@ -1869,7 +1881,7 @@ func (s *server) kept(sum string) {
 	bytes, _, _ := strings.Cut(sum, " ")
 	n, _ := strconv.ParseInt(bytes, 10, 64)
 	report(unraid.Message{Key: s.key(), What: "Snapshot Received",
-		More: fmt.Sprintf("%s@%s from %s to %s (%s)", s.rel, s.snap, s.peer, s.ID, size(n))})
+		More: fmt.Sprintf("%s@%s from %s to %s (%s)", s.rel, unbased(s.snap), s.peer, s.ID, size(n))})
 }
 
 func (s *server) key() string { return "recv:" + s.peer + ":" + label(s.ID, s.rel) }
@@ -1954,6 +1966,13 @@ func (s *server) prune() error {
 	}
 	if have[len(have)-1].name == s.snap {
 		return fmt.Errorf("%s@%s is the newest copy here; it stays as the base for the next send", s.rel, s.snap)
+	}
+	refs := "0"
+	if s.FS == "zfs" {
+		refs, _ = zfsGet(s.ds()+"@"+s.snap, "userrefs")
+	}
+	if refs != "0" || heldRe.MatchString(s.snap) {
+		return fmt.Errorf("%s@%s is held here", s.rel, s.snap)
 	}
 	if err := s.delete(s.peer+"/"+s.rel, s.snap); err != nil {
 		return err

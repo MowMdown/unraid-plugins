@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,11 +29,13 @@ type replication struct {
 	every  string                           // the period of an autosnap it takes
 	want   string                           // the snapshot picked to be sent, if any
 	noHold bool                             // the source is a copy a remote server sent here, and prunes
+	same   int                              // how many targets have a pool of that name (sameName), 0 for a source that is a copy
 	say    func(format string, args ...any) // the task window or the log
 	did    func(snap string)                // told of each one sent, if set
 
 	// The newest snapshot both have: its names here and there, "" without one.
 	base, there string
+	older       bool     // the picked one is older than the base, which then stays the base
 	made        string   // the autosnap taken for this, until it is sent
 	raw         []string // more options for zfs send
 }
@@ -118,7 +121,7 @@ func (r *replication) pick(here, theirs []known) ([]string, error) {
 			}
 			wanted = true
 		}
-		if !shared && past && (strings.HasPrefix(h.name, "autosnap_") || h.name == r.want) {
+		if !shared && past && (strings.HasPrefix(unbased(h.name), "autosnap_") || h.name == r.want) {
 			send = append(send, h.name)
 		}
 	}
@@ -132,6 +135,7 @@ func (r *replication) pick(here, theirs []known) ([]string, error) {
 			r.to.name(), r.base, r.want)
 	}
 	// Older than the base: btrfs sends it on its own, as the changes from the base.
+	r.older = true
 	return []string{r.want}, nil
 }
 
@@ -203,11 +207,12 @@ func (r *replication) run() (sent []string, err error) {
 		send = []string{r.made}
 	}
 	for _, snap := range send {
-		if slices.ContainsFunc(theirs, func(t known) bool { return t.name == snap }) {
-			return nil, fmt.Errorf("%s already has a different snapshot named %s (not a copy of this one). Rename or delete one of them", r.to.name(), snap)
+		if slices.ContainsFunc(theirs, func(t known) bool { return t.name == unbased(snap) }) {
+			return nil, fmt.Errorf("%s already has a different snapshot named %s (not a copy of this one). Rename or delete one of them", r.to.name(), unbased(snap))
 		}
 	}
 	for _, snap := range send {
+		snap = r.nameNow(snap)
 		if err := goOn(); err != nil {
 			return sent, err
 		}
@@ -225,9 +230,13 @@ func (r *replication) run() (sent []string, err error) {
 		if gone {
 			continue
 		}
-		r.base, r.there, sent = snap, snap, append(sent, snap)
+		if err := r.markBase(snap, r.base); err != nil {
+			r.say("Could not mark %s as the base: %v", snap, err)
+		}
+		own := unbased(snap)
+		r.base, r.there, sent = snap, own, append(sent, own)
 		if r.did != nil {
-			r.did(snap)
+			r.did(own)
 		}
 		if snap == r.made {
 			r.made = ""
@@ -284,12 +293,108 @@ func (r *replication) isGone(snap string) (bool, error) {
 // now is where a btrfs snapshot is now. Hold and Release rename it (filesystems.go),
 // also the one the next send builds on during a long send.
 func (r *replication) now(snap string) string {
-	for _, name := range []string{snap, heldName(snap), ownName(snap)} {
+	for _, name := range []string{r.nameNow(snap), heldName(snap), ownName(snap)} {
 		if exists(r.at(name)) {
 			return r.at(name)
 		}
 	}
 	return r.at(snap)
+}
+
+// nameNow is the name of a snapshot now, which another replication may have made a base.
+func (r *replication) nameNow(snap string) string {
+	if r.from.FS != "btrfs" || exists(r.at(snap)) {
+		return snap
+	}
+	entries, _ := os.ReadDir(snapPath(r.from.top(), r.rel))
+	for _, e := range entries {
+		if unbased(e.Name()) == unbased(snap) {
+			return e.Name()
+		}
+	}
+	return snap
+}
+
+// markBase: a btrfs snapshot has arrived, so it is the base for the target's pool from now on, and
+// only then the one before no longer is.
+func (r *replication) markBase(snap, before string) error {
+	if r.from.FS != "btrfs" || r.older || r.same == 0 {
+		return nil
+	}
+	dir := snapPath(r.from.top(), r.rel)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	names := []string{}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	for _, to := range newBase(names, r.nameNow(snap), before, poolName(r.to.name()), r.same) {
+		if exists(dir + "/" + to[1]) {
+			return fmt.Errorf("%s already exists", to[1])
+		}
+		if err := os.Rename(dir+"/"+to[0], dir+"/"+to[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// newBase lists what to rename, [from, to] in this order, to make snap the base for a pool instead
+// of the one before. names are in the order they were taken. same is how many targets have a pool
+// of that name: with more than one, each keeps its base, and never fewer than the oldest and the
+// newest stay.
+func newBase(names []string, snap, before, pool string, same int) [][2]string {
+	if _, _, ok := (Snap{Name: snap}).autosnap(); !ok {
+		return nil
+	}
+	renames, bases := [][2]string{}, 0
+	if pools := baseFor(snap); slices.Contains(pools, pool) {
+		bases++
+	} else {
+		renames = append(renames, [2]string{snap, baseName(snap, append(pools, pool))})
+	}
+	others := []string{}
+	for _, name := range names {
+		if unbased(name) != unbased(snap) && slices.Contains(baseFor(name), pool) {
+			others = append(others, name)
+		}
+	}
+	bases += len(others)
+	letGo := func(i int) {
+		pools := slices.DeleteFunc(baseFor(others[i]), func(p string) bool { return p == pool })
+		renames = append(renames, [2]string{others[i], baseName(others[i], pools)})
+		others = slices.Delete(others, i, i+1)
+	}
+	// As many bases as targets: each has its own, so the one before was only this one's.
+	if i := slices.IndexFunc(others, func(name string) bool { return unbased(name) == unbased(before) }); i >= 0 && bases >= same {
+		letGo(i)
+	}
+	for len(others) >= same {
+		letGo(len(others) - 1)
+	}
+	return renames
+}
+
+// poolName is a target's pool as the names of bases have it: usb of disks/usb, server/usb and
+// remote:server:usb.
+func poolName(target string) string {
+	if m := remoteRe.FindStringSubmatch(target); m != nil {
+		target = m[2]
+	}
+	return path.Base(target)
+}
+
+// sameName counts the targets rel goes to that have a pool of the same name, target being one.
+func sameName(repls []Repl, pool, rel, target string) int {
+	same := map[string]bool{target: true}
+	for _, r := range repls {
+		if r.covers(pool, rel, r.Target) && poolName(r.Target) == poolName(target) {
+			same[r.Target] = true
+		}
+	}
+	return len(same)
 }
 
 // take takes an autosnap now, to be sent.
@@ -388,14 +493,41 @@ func (h *here) open(r *replication) ([]known, error) {
 		}
 		return h.knownOf(r.rel)
 	}
-	if !isDataset(h.dataset(r.rel)) {
-		return nil, nil
+	if err := r.sendRaw(); err != nil || !isDataset(h.dataset(r.rel)) {
+		return nil, err
 	}
 	theirs, err := h.knownOf(r.rel)
 	if err == nil && len(theirs) == 0 {
+		if onlyChildren(h.dataset(r.rel)) {
+			return nil, fmt.Errorf(childrenOnly, h.ID)
+		}
 		err = h.newestGone(r, "")
 	}
+	if to, _ := zfsGet(h.dataset(r.rel), "encryption"); err == nil && len(r.raw) > 0 && to == "off" {
+		err = fmt.Errorf("The copy on %s is not encrypted, delete it to send an encrypted one", h.ID)
+	}
 	return theirs, err
+}
+
+const childrenOnly = "Only copies of its children are on %s. Delete them there, then replicate again"
+
+// onlyChildren: a dataset without snapshots, made to hold copies of what is inside it.
+func onlyChildren(ds string) bool {
+	snaps, _ := run("zfs", "list", "-H", "-o", "name", "-t", "snapshot", "-d", "1", ds)
+	all, _ := run("zfs", "list", "-H", "-o", "name", "-t", "filesystem", "-d", "1", ds)
+	return len(lines(snaps)) == 0 && len(lines(all)) > 1
+}
+
+// sendRaw: an encrypted zfs dataset is sent as it is, never decrypted.
+func (r *replication) sendRaw() error {
+	switch encrypted, _ := zfsGet(r.place(), "encryption"); encrypted {
+	case "": // never sent unencrypted by mistake
+		return fmt.Errorf("cannot tell whether %s is encrypted", r.place())
+	case "off", "-":
+	default:
+		r.raw = []string{"-w"}
+	}
+	return nil
 }
 
 func (h *here) close() {
@@ -436,13 +568,14 @@ func (h *here) receive(r *replication, send []string, snap string) error {
 	if err != nil {
 		return fmt.Errorf("send/receive of %s: %w", snap, err)
 	}
-	r.say("  received %s on %s", snap, h.ID)
+	r.say("  received %s on %s", unbased(snap), h.ID)
 	return nil
 }
 
 // ======== Scheduled replications ========
 
-// Scheduled replication sends what is new, then prunes both ends, but never a base. It waits for
+// Scheduled replication sends what is new, then prunes the target, but never a base. The source is
+// only pruned by its snapshot schedule. It waits for
 // the snapshot run, and has a lock of its own so a long send never holds that up.
 
 var (
@@ -479,6 +612,9 @@ func (r Repl) covers(pool, rel, target string) bool {
 func releaseBases(was, now []Repl, pools []Pool) {
 	for _, old := range was {
 		p, mounted := findPool(pools, old.Pool)
+		if mounted && p.FS == "btrfs" {
+			p.unnameBases(old, now)
+		}
 		if !mounted || p.FS != "zfs" || remoteRe.MatchString(old.Target) {
 			continue
 		}
@@ -488,6 +624,24 @@ func releaseBases(was, now []Repl, pools []Pool) {
 			if h.tag == holdPrefix+"./"+old.Target && !slices.ContainsFunc(now, func(r Repl) bool { return r.covers(p.ID, rel, old.Target) }) {
 				_, _ = run("zfs", "release", h.tag, h.snap)
 			}
+		}
+	}
+}
+
+// unnameBases does that on btrfs for what a schedule there was covers.
+func (p Pool) unnameBases(old Repl, now []Repl) {
+	all, _ := p.subvols("-r")
+	for _, sv := range all {
+		rel, snap, ok := sv.split()
+		pools, pool := baseFor(snap), poolName(old.Target)
+		needed := slices.ContainsFunc(now, func(r Repl) bool { return poolName(r.Target) == pool && r.covers(p.ID, rel, r.Target) })
+		if !ok || needed || !slices.Contains(pools, pool) || !old.covers(p.ID, rel, old.Target) {
+			continue
+		}
+		dir := snapPath(p.top(), rel)
+		to := dir + "/" + baseName(snap, slices.DeleteFunc(pools, func(one string) bool { return one == pool }))
+		if !exists(to) {
+			_ = os.Rename(dir+"/"+snap, to)
 		}
 	}
 }
@@ -504,15 +658,16 @@ func (r *runner) replicate() int {
 		r.patient = !r.dry
 	}
 	done, ok := r.start("autorepl", "a replication run is still going; skipping")
-	if !ok {
+	if r.skipped = !ok; !ok {
 		return skipped
 	}
 	defer done()
 	if !r.waitFor("autosnap", "waiting for the snapshot run to finish") || !r.waitFor("autosanoid", "waiting for sanoid to finish") {
+		r.skipped = true
 		return skipped
 	}
 	schedules := loadSchedules()
-	r.now, r.jobs, r.settings = time.Now(), schedules.Jobs, loadSettings()
+	r.now, r.settings, r.repls, r.offers = time.Now(), loadSettings(), schedules.Repls, map[string]offers{}
 	results, code, found := loadResults(), 0, false
 	defer os.Remove(replRunning)
 	for _, s := range schedules.Repls {
@@ -592,9 +747,7 @@ func (s *scheduled) run() (string, error) {
 	quiet := []Pool{s.from}
 	switch to := to.(type) {
 	case *there: // only the disks here can be seen
-		if s.remote = to; to.Offers[to.pool] != s.from.FS {
-			return "", fmt.Errorf("%s is not a %s pool offered by %s (test it on the Remote tab)", to.name(), s.from.FS, to.Name)
-		}
+		s.remote = to
 	case *here:
 		s.here, quiet = to, append(quiet, to.Pool)
 	}
@@ -609,9 +762,9 @@ func (s *scheduled) run() (string, error) {
 	if it == nil || it.Recv {
 		return "", errors.New("no such " + s.from.kind())
 	}
-	rels := []string{s.Rel}
+	rels, set := []string{s.Rel}, s.settings.on(s.from)
 	for _, in := range items { // each is sent on its own
-		if s.Recursive && within(in.Rel, s.Rel) && !in.leftOut(s.settings) {
+		if s.Recursive && within(in.Rel, s.Rel) && !in.leftOut(set) {
 			rels = append(rels, in.Rel)
 		}
 	}
@@ -626,17 +779,20 @@ func (s *scheduled) run() (string, error) {
 			return "", errNotNow
 		}
 	}
+	if err := s.checkOffer(); err != nil {
+		return "", err
+	}
 	if s.Dst != "mirror" && !s.hasPolicy {
 		s.say("%s: policy %s is gone; target not pruned", s.called, s.Dst)
 	}
-	sent, pruned, wrong := 0, 0, []string{}
+	sent, pruned, left, wrong := 0, 0, 0, []string{}
 	for _, rel := range rels {
 		if err := goOn(); err != nil {
 			return "", err
 		}
 		s.say("%s: replicate %s", s.called, label(s.Pool, rel))
-		n, m, err := s.one(rel)
-		sent, pruned = sent+n, pruned+m
+		n, m, not, err := s.one(rel)
+		sent, pruned, left = sent+n, pruned+m, left+not
 		if errors.Is(err, errStopping) {
 			return "", err
 		}
@@ -652,6 +808,9 @@ func (s *scheduled) run() (string, error) {
 			s.holdBases(items, rels)
 		}
 	}
+	if left > 0 {
+		wrong = append(wrong, notPruned(left))
+	}
 	if len(wrong) > 0 {
 		return "", errors.New(strings.Join(wrong, "; "))
 	}
@@ -659,6 +818,30 @@ func (s *scheduled) run() (string, error) {
 		return counted(len(rels), s.from.kind()) + " to replicate", nil
 	}
 	return fmt.Sprintf("%d sent, %d pruned", sent, pruned), nil
+}
+
+// offers are the pools a remote server offers now, by their kind, or why it can't be asked.
+type offers struct {
+	pools byName[string]
+	err   error
+}
+
+// checkOffer asks a remote server for its pools, once a run: those saved may be from when one was
+// away.
+func (s *scheduled) checkOffer() error {
+	if s.remote == nil {
+		return nil
+	}
+	now, asked := s.offers[s.remote.Name]
+	if !asked {
+		_, now.err = s.remote.info(loginWait)
+		now.pools = s.remote.Offers
+		s.offers[s.remote.Name] = now
+	}
+	if now.err == nil && now.pools[s.remote.pool] != s.from.FS {
+		return fmt.Errorf("%s is not a %s pool offered by %s right now", s.remote.pool, s.from.FS, s.remote.Name)
+	}
+	return now.err
 }
 
 // list lists the source, with what other pools here have too.
@@ -671,29 +854,21 @@ func (s *scheduled) list() (Items, error) {
 }
 
 // one sends and prunes one subvolume or dataset.
-func (s *scheduled) one(rel string) (sent, pruned int, err error) {
+func (s *scheduled) one(rel string) (sent, pruned, left int, err error) {
 	if !s.dry {
 		if sent, err = s.send(rel); err != nil {
-			return sent, 0, err
-		}
-	}
-	// Also with sanoid: a schedule saved here still keeps the autosnaps it took, which are
-	// named like the ones a replication takes.
-	if jobFor(s.jobs, s.Pool, rel) == nil {
-		if pruned, err = s.pruneSource(rel); err != nil {
-			return sent, pruned, err
+			return sent, 0, 0, err
 		}
 	}
 	if s.Dst != "mirror" && !s.hasPolicy {
-		return sent, pruned, nil
+		return sent, 0, 0, nil
 	}
-	n := 0
 	if s.remote != nil {
-		n, err = s.pruneRemote(rel)
+		pruned, left, err = s.pruneRemote(rel)
 	} else {
-		n, err = s.pruneTarget(rel)
+		pruned, left, err = s.pruneTarget(rel)
 	}
-	return sent, pruned + n, err
+	return sent, pruned, left, err
 }
 
 func (s *scheduled) send(rel string) (int, error) {
@@ -701,9 +876,9 @@ func (s *scheduled) send(rel string) (int, error) {
 	if rel != s.Rel {
 		of = label(s.Pool, rel) + " @ "
 	}
-	r := &replication{from: s.from, rel: rel, every: s.period(), say: func(format string, args ...any) {
+	r := &replication{from: s.from, rel: rel, every: s.period(), same: sameName(s.repls, s.Pool, rel, s.Target), say: func(format string, args ...any) {
 		// The log has a line for each one sent, and what was passed over.
-		if strings.HasPrefix(format, "  skipped") || strings.HasPrefix(format, "Could not hold") {
+		if strings.HasPrefix(format, "  skipped") || strings.HasPrefix(format, "Could not hold") || strings.HasPrefix(format, "Could not mark") {
 			s.say("%s: %s%s", s.called, of, strings.TrimSpace(fmt.Sprintf(format, args...)))
 		}
 	}}
@@ -718,8 +893,10 @@ func (s *scheduled) send(rel string) (int, error) {
 	if rel == s.Rel && len(sent) > 0 {
 		last := Snap{Name: sent[len(sent)-1]}
 		if items, err := s.from.list(); err == nil && items.get(rel) != nil {
-			if now := items.get(rel).Snaps.get(last.Name); now != nil {
-				last = *now
+			for _, now := range items.get(rel).Snaps {
+				if unbased(now.Name) == last.Name {
+					last = now
+				}
 			}
 		}
 		if _, taken, ok := last.autosnap(); ok {
@@ -778,26 +955,6 @@ func (s *scheduled) holdBases(items Items, rels []string) {
 	}
 }
 
-// pruneSource is only for a source with no snapshot schedule. One that is off counts as having
-// one: turning it off must never delete anything.
-func (s *scheduled) pruneSource(rel string) (int, error) {
-	items, err := s.from.list()
-	if err != nil {
-		return 0, err
-	}
-	// Sanoid prunes all that are named as its own, a replication's too.
-	short := s.settings.bySanoid(s.from)
-	return s.runner.prune(s.from, s.pools, items, []string{rel}, s.called, func(snaps Snaps) []string {
-		of := []Snap{}
-		for _, one := range snaps {
-			if period, _, _ := one.autosnap(); period == s.period() && (!short || shortRe.MatchString(one.Name)) {
-				of = append(of, one)
-			}
-		}
-		return expired(Keep{}, of, false)
-	})
-}
-
 // mirrored lists the autosnaps among copies that the source no longer has. Nothing goes
 // unless one of them is still there: the source could not be read otherwise.
 func mirrored(copies []Snap, still func(s Snap) bool) []string {
@@ -816,12 +973,12 @@ func mirrored(copies []Snap, still func(s Snap) bool) []string {
 }
 
 // pruneTarget is for another pool here.
-func (s *scheduled) pruneTarget(rel string) (int, error) {
+func (s *scheduled) pruneTarget(rel string) (pruned, left int, err error) {
 	items, err := s.here.list()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return s.runner.prune(s.here.Pool, s.pools, items, []string{rel}, s.called, func(snaps Snaps) []string {
+	return s.runner.prune(s.here.Pool, &s.from, s.pools, items, []string{rel}, s.called, func(snaps Snaps) []string {
 		copies := []Snap{}
 		for _, one := range snaps {
 			if one.Recv {
@@ -838,14 +995,14 @@ func (s *scheduled) pruneTarget(rel string) (int, error) {
 
 // pruneRemote is for one on a remote server, by what that answers. The newest copy there is
 // the base, which it refuses to delete too.
-func (s *scheduled) pruneRemote(rel string) (int, error) {
+func (s *scheduled) pruneRemote(rel string) (pruned, left int, err error) {
 	items, err := s.from.list()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	theirs, err := s.remote.copiesOn(s.remote.pool, rel)
 	if err != nil || len(theirs) == 0 || items.get(rel) == nil {
-		return 0, err
+		return 0, 0, err
 	}
 	copies, both := []Snap{}, sharedWith(items.get(rel).Snaps, theirs)
 	for i, k := range theirs {
@@ -860,19 +1017,21 @@ func (s *scheduled) pruneRemote(rel string) (int, error) {
 			return slices.ContainsFunc(both, func(p pair) bool { return p.there == c.Name })
 		})
 	}
-	pruned := 0
 	for _, snap := range gone {
 		s.say("%s: prune %s:%s @ %s", s.called, s.remote.name(), rel, snap)
 		if !s.dry {
 			if err := goOn(); err != nil {
-				return pruned, err
+				return pruned, left, err
 			}
 			if err := s.remote.ask(&object{}, "delete", s.remote.pool, rel, snap); err != nil {
 				s.say("%s: prune %s: %v", s.called, snap, err)
+				if !strings.Contains(err.Error(), "is held here") { // that is on purpose
+					left++
+				}
 				continue
 			}
 		}
 		pruned++
 	}
-	return pruned, nil
+	return pruned, left, nil
 }

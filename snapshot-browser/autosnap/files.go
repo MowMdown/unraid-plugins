@@ -568,6 +568,9 @@ func diff(q *request) (any, error) {
 	case from == to:
 		return nil, errors.New("Pick two different snapshots")
 	}
+	if unraid.Stopping() {
+		return nil, errArrayStopping
+	}
 	d := &differ{a: string(old.Path), b: string(q.item.Mnt), changes: map[string]change{}, gone: map[string]bool{}}
 	if now != nil {
 		d.b = string(now.Path)
@@ -723,7 +726,7 @@ var zfsOctalRe = regexp.MustCompile(`\\0[0-7]{3}`)
 
 // zfs reads zfs diff -FH: "<M|+|-|R>\t<type>\t<path>[\t<new path>]", odd bytes as \0ooo.
 func (d *differ) zfs(from, to, mnt string) error {
-	out, err := run("zfs", "diff", "-FH", from, to)
+	out, err := output(long("zfs", "diff", "-FH", from, to))
 	if err != nil {
 		return err
 	}
