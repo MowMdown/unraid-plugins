@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -83,6 +86,24 @@ func (p nullable) MarshalJSON() ([]byte, error) {
 }
 
 // ---- Files ----
+
+// checkSaved is asked before anything goes by the saved settings: one that is damaged
+// must not count as empty, or the next save would wipe what was in it.
+func checkSaved() error {
+	for file, into := range map[string]any{settingsFile: &Settings{}, schedulesFile: &Schedules{}, remotesFile: &Remotes{}} {
+		raw, err := os.ReadFile(file)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			err = json.Unmarshal(raw, into)
+		}
+		if err != nil {
+			return fmt.Errorf("%s is damaged: put back a copy of it, or delete it to start over (%w)", file, err)
+		}
+	}
+	return nil
+}
 
 // writeJSON replaces a file in one step.
 func writeJSON(file string, v any) error {

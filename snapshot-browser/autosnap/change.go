@@ -272,7 +272,9 @@ func (q *request) pull() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	markShared(q.items, q.pool, q.pools)
+	if err := markShared(q.items, q.pool, q.pools); err != nil {
+		return "", err
+	}
 	parent, gap := "", int64(-1)
 	for _, s := range q.item.Snaps {
 		there := s.As[c.Pool]
@@ -330,7 +332,7 @@ func replicateNow(q *request) (any, error) {
 	// An autosnap it takes is marked with the period of the replication schedule there
 	// is for this.
 	r := &replication{from: q.pool, rel: q.rel, every: "daily", want: q.Get("snap"), say: q.say}
-	schedules, _ := loadSchedules()
+	schedules := loadSchedules()
 	for _, s := range schedules.Repls {
 		if s.Pool == q.pool.ID && s.Rel == q.rel && s.Target == q.Get("target") {
 			r.every = s.Every

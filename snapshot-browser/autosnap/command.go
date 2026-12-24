@@ -183,15 +183,13 @@ func staging(dir string) string {
 	return dir + "/." + hex.EncodeToString(b)
 }
 
-// like gives a folder the owner and mode of another. false when that isn't there.
-func like(dir, other string) bool {
+// like gives a folder the owner and mode of another.
+func like(dir, other string) error {
 	var st syscall.Stat_t
-	if syscall.Stat(other, &st) != nil {
-		return false
+	if err := syscall.Stat(other, &st); err != nil {
+		return err
 	}
-	_ = os.Chown(dir, int(st.Uid), int(st.Gid))
-	_ = syscall.Chmod(dir, st.Mode&0o7777)
-	return true
+	return errors.Join(os.Chown(dir, int(st.Uid), int(st.Gid)), syscall.Chmod(dir, st.Mode&0o7777))
 }
 
 // size writes a number of bytes as numfmt --to=iec does: 1.5G.

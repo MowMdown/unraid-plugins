@@ -58,6 +58,9 @@ type server struct {
 }
 
 func serve(peer, request string) error {
+	if err := checkSaved(); err != nil {
+		return err
+	}
 	s := &server{peer: peer, pools: mountedPools()}
 	if s.acc = loadRemotes().acceptFrom(peer); s.acc == nil || !s.acc.Enabled || !serverNameRe.MatchString(peer) {
 		return errors.New("this server is not accepting copies from you")
@@ -436,6 +439,7 @@ func (s *server) receive(kind, parent, from, aside string) error {
 	// From here a hang-up doesn't take the copy away: it is out of use until the
 	// commit, and the next receive drops it.
 	if err := s.pend(fmt.Sprintf("%d %s", got.Size, got.SHA256), from); err != nil {
+		s.drop(s.snap)
 		return err
 	}
 	return answer(got)
@@ -619,8 +623,10 @@ func (s *server) swap() (string, error) {
 	}
 	_, err := run("zfs", "rename", live, old)
 	if err == nil {
-		_ = tag(s.stage(), from)
-		if _, err = run("zfs", "rename", s.stage(), live); err != nil {
+		if err = tag(s.stage(), from); err == nil {
+			_, err = run("zfs", "rename", s.stage(), live)
+		}
+		if err != nil {
 			_, _ = run("zfs", "rename", old, live)
 		}
 	}

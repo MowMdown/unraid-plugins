@@ -62,11 +62,7 @@ func (r *runner) replicate() int {
 	if !r.waitFor("autosnap", "waiting for the snapshot run to finish") || !r.waitFor("autosanoid", "waiting for sanoid to finish") {
 		return 0
 	}
-	schedules, err := loadSchedules()
-	if err != nil {
-		r.say("ERROR %v", err)
-		return 1
-	}
+	schedules := loadSchedules()
 	r.now, r.jobs, r.settings = time.Now(), schedules.Jobs, loadSettings()
 	results, code, found := loadResults(), 0, false
 	defer os.Remove(replRunning)
@@ -217,7 +213,7 @@ func (s *scheduled) run() (string, error) {
 func (s *scheduled) list() (Items, error) {
 	items, err := s.from.list()
 	if err == nil && s.here != nil {
-		markShared(items, s.from, []Pool{s.here.Pool})
+		err = markShared(items, s.from, []Pool{s.here.Pool})
 	}
 	return items, err
 }

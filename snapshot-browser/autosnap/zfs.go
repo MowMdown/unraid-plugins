@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"regexp"
@@ -107,15 +108,15 @@ func (p Pool) readHolds(items Items) {
 }
 
 // guids: rel => guid => the snapshot with it, for all on the pool.
-func (p Pool) guids() map[string]map[string]string {
-	out, _ := run("zfs", "list", "-H", "-p", "-o", "name,guid", "-t", "snapshot", "-r", p.Root)
+func (p Pool) guids() (map[string]map[string]string, error) {
+	out, err := run("zfs", "list", "-H", "-p", "-o", "name,guid", "-t", "snapshot", "-r", p.Root)
 	by := map[string]map[string]string{}
 	for _, l := range lines(out) {
 		name, guid, _ := strings.Cut(l, "\t")
 		ds, snap, _ := strings.Cut(name, "@")
 		add(by, relOf(p.Root, ds), guid, snap)
 	}
-	return by
+	return by, err
 }
 
 func add(by map[string]map[string]string, rel, id, snap string) {
@@ -336,9 +337,12 @@ func (s slot) put(ds string) {
 
 // swapZFS puts the dataset in, which is not mounted, in the place of live, which
 // becomes out: not mounted, and tagged with rel, what it was. It undoes what it did
-// when a step fails.
-func swapZFS(live, in, out, rel string, force bool) error {
+// when a step fails. after is what went wrong once they were swapped: not to be undone.
+func swapZFS(live, in, out, rel string, force bool) (after, err error) {
 	place := slotOf(live)
+	if place[0].value == "" || place[1].value == "" {
+		return nil, errors.New("Cannot read its mount settings, nothing changed")
+	}
 	// Only what was mounted is unmounted, and mounted again.
 	mounted, _ := zfsGet(live, "mounted")
 	remount := func() {
@@ -355,17 +359,17 @@ func swapZFS(live, in, out, rel string, force bool) error {
 		}
 		if _, err := run(append(argv, live)...); err != nil {
 			remount()
-			return fmt.Errorf("Cannot unmount it, nothing changed: %w", err)
+			return nil, fmt.Errorf("Cannot unmount it, nothing changed: %w", err)
 		}
 	}
 	if _, err := run("zfs", "rename", live, out); err != nil {
 		remount()
-		return fmt.Errorf("Cannot rename it, nothing changed: %w", err)
+		return nil, fmt.Errorf("Cannot rename it, nothing changed: %w", err)
 	}
 	if _, err := run("zfs", "rename", in, live); err != nil {
 		_, _ = run("zfs", "rename", out, live)
 		remount()
-		return fmt.Errorf("Revert failed, nothing changed: %w", err)
+		return nil, fmt.Errorf("Revert failed, nothing changed: %w", err)
 	}
 	// Coming back from a rollback: it is a clone of the one going out, so it takes its
 	// older snapshots back.
@@ -374,25 +378,31 @@ func swapZFS(live, in, out, rel string, force bool) error {
 	}
 	_, _ = run("zfs", "inherit", "snapshot-browser:prev", live)
 	place.put(live)
-	if mounted == "yes" && place[0].value != "off" {
-		_, _ = run("zfs", "mount", live)
+	if _, err := run("zfs", "set", "snapshot-browser:prev="+rel, out); err != nil {
+		after = fmt.Errorf("%s is swapped, but %s could not be marked as the version before: %w", rel, path.Base(out), err)
 	}
-	_, _ = run("zfs", "set", "snapshot-browser:prev="+rel, out)
-	return nil
+	if mounted == "yes" && place[0].value != "off" {
+		// Setting its mountpoint can have mounted it already.
+		_, err := run("zfs", "mount", live)
+		if now, _ := zfsGet(live, "mounted"); now != "yes" {
+			after = fmt.Errorf("%s is swapped, but the new version could not be mounted: %v. The version before is still there as %s", rel, err, path.Base(out))
+		}
+	}
+	return after, nil
 }
 
 // cloneOptions are for a clone that takes a dataset's place: its own settings
 // (compression, quota...), unmounted. Mount settings come with the swap, encryption
 // ones with the clone.
-func cloneOptions(ds string) []string {
+func cloneOptions(ds string) ([]string, error) {
 	options := []string{"-o", "canmount=noauto"}
 	not := []string{"mountpoint", "canmount", "keylocation", "keyformat", "pbkdf2iters", "encryption"}
-	out, _ := run("zfs", "get", "-H", "-p", "-s", "local", "-o", "property,value", "all", ds)
+	out, err := run("zfs", "get", "-H", "-p", "-s", "local", "-o", "property,value", "all", ds)
 	for _, l := range lines(out) {
 		property, value, _ := strings.Cut(l, "\t")
 		if !slices.Contains(not, property) && !strings.HasPrefix(property, "snapshot-browser:") {
 			options = append(options, "-o", property+"="+value)
 		}
 	}
-	return options
+	return options, err
 }

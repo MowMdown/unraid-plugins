@@ -106,10 +106,8 @@ func containers() []container {
 		return nil
 	}
 	const format = "{{.Name}}{{range .Mounts}}|{{.Source}}>{{.Propagation}}{{end}}"
-	out, err = run(append([]string{"docker", "inspect", "--format", format}, ids...)...)
-	if err != nil {
-		return nil
-	}
+	// It fails when one has just stopped, and still lists the others.
+	out, _ = run(append([]string{"docker", "inspect", "--format", format}, ids...)...)
 	list := []container{}
 	for _, l := range lines(out) {
 		f := strings.Split(l, "|")
@@ -125,7 +123,7 @@ func containers() []container {
 
 // nested lists what is mounted, or is a subvolume or dataset, inside a folder of an
 // item.
-func (p Pool) nested(dir string, it *Item) []string {
+func (p Pool) nested(dir string, it *Item) ([]string, error) {
 	list := []string{}
 	add := func(path string) {
 		if strings.HasPrefix(path, dir+"/") && !slices.Contains(list, path) {
@@ -149,14 +147,14 @@ func (p Pool) nested(dir string, it *Item) []string {
 			}
 			return nil
 		})
-		return list
+		return list, nil
 	}
 	// Those not mounted count too.
-	out, _ := run("zfs", "list", "-H", "-o", "mountpoint", "-r", p.dataset(it.Rel))
+	out, err := run("zfs", "list", "-H", "-o", "mountpoint", "-r", p.dataset(it.Rel))
 	for _, mnt := range lines(out) {
 		add(mnt)
 	}
-	return list
+	return list, err
 }
 
 // outsideLinks counts the files in a folder with hardlinks outside it: those links

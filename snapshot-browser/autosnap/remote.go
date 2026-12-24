@@ -634,7 +634,11 @@ func (t *there) open(r *replication) ([]known, error) {
 	}
 	t.space = int64(info.Pools[t.pool].Free)
 	if r.from.FS == "zfs" {
-		if encrypted, _ := zfsGet(r.place(), "encryption"); encrypted != "off" && encrypted != "-" && encrypted != "" {
+		switch encrypted, _ := zfsGet(r.place(), "encryption"); encrypted {
+		case "": // never sent unencrypted by mistake
+			return nil, fmt.Errorf("cannot tell whether %s is encrypted", r.place())
+		case "off", "-":
+		default:
 			r.raw = []string{"-w"}
 		}
 	}

@@ -23,7 +23,8 @@ func (p Pool) shown(pools []Pool) (Items, error) {
 		p.readSizes(items)
 	}
 	p.findAway(items, pools)
-	markShared(items, p, pools)
+	// One that can't be read shows nothing shared; pruning stops for that.
+	_ = markShared(items, p, pools)
 	for _, it := range items {
 		for i := range it.Snaps {
 			it.Snaps[i].IDs = nil // no page shows them
@@ -72,7 +73,7 @@ func table(q *request) (any, error) {
 	if set.bySanoid(p) {
 		p.addSanoid(a.Items, set.SanoidConf)
 	} else {
-		s, _ := loadSchedules()
+		s := loadSchedules()
 		for _, it := range a.Items {
 			if !it.Recv && it.Prev == "" && it.Rel != store {
 				it.Policy = policyFor(s.Jobs, p.ID, it.Rel)

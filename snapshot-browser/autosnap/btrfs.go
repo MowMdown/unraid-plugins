@@ -486,7 +486,7 @@ func makeFolder(dir, other string) error {
 	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("Cannot create %s", dir)
 	}
-	if !like(dir, other) {
+	if like(dir, other) != nil {
 		unraid.LikeShare(dir)
 	}
 	return nil

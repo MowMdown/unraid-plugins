@@ -139,8 +139,8 @@ func TestGlob(t *testing.T) {
 
 func TestSchedulesFile(t *testing.T) {
 	schedulesFile = filepath.Join(t.TempDir(), "sub", "schedules.json")
-	s, err := loadSchedules()
-	if err != nil || len(s.Jobs) != 0 || len(s.Policies) != 3 {
+	s := loadSchedules()
+	if err := checkSaved(); err != nil || len(s.Jobs) != 0 || len(s.Policies) != 3 {
 		t.Fatalf("no file: %v %v", s, err)
 	}
 	send := func(raw string) error {
@@ -155,9 +155,7 @@ func TestSchedulesFile(t *testing.T) {
 		"repls":[{"pool":"cache","rel":"app","target":"remote:nas:tank","every":"daily","dst":"a"}]}`); err != nil {
 		t.Fatal(err)
 	}
-	if s, err = loadSchedules(); err != nil {
-		t.Fatal(err)
-	}
+	s = loadSchedules()
 	same(t, "policies, in their order", s.Policies, Policies{{"z", Keep{Hourly: 3}}, {"a", Keep{Daily: 9}}})
 	same(t, "jobs", s.Jobs, []Job{{Pool: "cache", Rel: "app", Enabled: true, Policy: "z", Keep: Keep{Hourly: 3}},
 		{Pool: "cache", Policy: "custom", Own: Keep{Daily: 2}, Keep: Keep{Daily: 2}}})
@@ -183,14 +181,15 @@ func TestSchedulesFile(t *testing.T) {
 
 	// As PHP wrote it: an empty object as a list, and no counts but custom ones.
 	_ = os.WriteFile(schedulesFile, []byte(`{"policies":[],"jobs":[{"pool":"c","rel":"a","policy":"gone"}]}`), 0o644)
-	s, err = loadSchedules()
-	if err != nil || len(s.Policies) != 0 || len(s.Jobs) != 1 || s.Jobs[0].Keep != (Keep{}) {
+	s = loadSchedules()
+	if err := checkSaved(); err != nil || len(s.Policies) != 0 || len(s.Jobs) != 1 || s.Jobs[0].Keep != (Keep{}) {
 		t.Errorf("from PHP: %+v %v", s, err)
 	}
-	// Cut short: nothing to run by, and it says so.
-	_ = os.WriteFile(schedulesFile, []byte(`{"jobs":[`), 0o644)
-	if s, err = loadSchedules(); err == nil || len(s.Jobs) != 0 {
-		t.Errorf("a broken file: %v %v", s, err)
+	for _, damaged := range []string{`{"jobs":[`, ``, `{"jobs":"x"}`} {
+		_ = os.WriteFile(schedulesFile, []byte(damaged), 0o644)
+		if checkSaved() == nil {
+			t.Errorf("not seen as damaged: %q", damaged)
+		}
 	}
 }
 

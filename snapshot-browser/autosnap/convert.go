@@ -46,7 +46,11 @@ func convert(q *request) (any, error) {
 	case q.pool.FS == "zfs" && !zfsNameRe.MatchString(name):
 		return nil, errors.New("zfs names take only letters, digits and _ . : - or space: rename the folder first")
 	}
-	if inside := q.pool.nested(folder, q.item); len(inside) > 0 {
+	inside, err := q.pool.nested(folder, q.item)
+	if err != nil {
+		return nil, err
+	}
+	if len(inside) > 0 {
 		return nil, fmt.Errorf("%s holds other mounts, subvolumes or datasets (%s): move them out first.",
 			folder, strings.Join(inside[:min(5, len(inside))], ", "))
 	}
@@ -69,11 +73,16 @@ func convert(q *request) (any, error) {
 	tmp, remove := made, []string{"btrfs", "subvolume", "delete", made}
 	if q.pool.FS == "zfs" {
 		made = q.pool.dataset(q.rel) + "/" + path.Base(made)
-		if _, err := run("zfs", "create", made); err != nil {
+		remove = []string{"zfs", "destroy", "-r", made}
+		_, err := run("zfs", "create", made)
+		if mounted, _ := zfsGet(made, "mounted"); err == nil && mounted != "yes" {
+			err = errors.New("The new dataset is not mounted, nothing changed")
+		}
+		if err != nil {
+			_, _ = run(remove...) // it can be there, only not mounted
 			return nil, err
 		}
 		tmp, _ = zfsGet(made, "mountpoint")
-		remove = []string{"zfs", "destroy", "-r", made}
 	} else if _, err := run("btrfs", "subvolume", "create", tmp); err != nil {
 		return nil, err
 	}
@@ -88,7 +97,9 @@ func convert(q *request) (any, error) {
 		return undo(errors.New("Copy failed, nothing changed"))
 	}
 	q.say("Setting owner and permissions from %s", folder)
-	like(tmp, folder)
+	if err := like(tmp, folder); err != nil {
+		return undo(fmt.Errorf("Cannot set owner and permissions, nothing changed: %w", err))
+	}
 	q.say("Renaming %s to %s", folder, old)
 	if os.Rename(folder, old) != nil {
 		return undo(fmt.Errorf("Cannot rename %s, nothing changed", folder))
@@ -101,7 +112,9 @@ func convert(q *request) (any, error) {
 	}
 	if err != nil {
 		q.say("Undoing: renaming %s back to %s", old, folder)
-		_ = os.Rename(old, folder)
+		if back := os.Rename(old, folder); back != nil {
+			return undo(fmt.Errorf("Convert failed, and the folder is still at %s: %w", old, err))
+		}
 		return undo(fmt.Errorf("Convert failed, nothing changed: %w", err))
 	}
 	return message("Converted %s. The old folder is kept as %s: delete it when you are happy.", name, path.Base(old)), nil

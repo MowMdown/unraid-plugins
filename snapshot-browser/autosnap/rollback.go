@@ -112,8 +112,11 @@ func (q *request) rollSubvolume(from string, save bool) (string, error) {
 		return "", fmt.Errorf("Cannot move %s aside", live)
 	}
 	if os.Rename(tmp, live) != nil {
-		_ = os.Rename(old, live)
+		back := os.Rename(old, live)
 		_ = drop(tmp)
+		if back != nil {
+			return "", fmt.Errorf("Rollback failed, and the subvolume is still at %s: %w", old, back)
+		}
 		return "", errors.New("Rollback failed, nothing changed")
 	}
 	saved := ""
@@ -164,7 +167,11 @@ func (q *request) rollDataset() (any, error) {
 	}
 	ds, snap := q.pool.dataset(q.rel), q.snap.Name
 	tmp, out := staging(path.Dir(ds)), ds+"_rollback_"+stamp()
-	argv := append([]string{"zfs", "clone"}, cloneOptions(ds)...)
+	options, err := cloneOptions(ds)
+	if err != nil {
+		return nil, err
+	}
+	argv := append([]string{"zfs", "clone"}, options...)
 	if _, err := run(append(argv, ds+"@"+snap, tmp)...); err != nil {
 		return nil, err
 	}
@@ -172,11 +179,15 @@ func (q *request) rollDataset() (any, error) {
 		_, _ = run("zfs", "destroy", tmp)
 		return nil, fmt.Errorf("Rollback failed, nothing changed: %w", err)
 	}
-	if err := swapZFS(ds, tmp, out, q.rel, q.on("force")); err != nil {
+	after, err := swapZFS(ds, tmp, out, q.rel, q.on("force"))
+	if err != nil {
 		// Give the snapshots back and drop the clone.
 		_, _ = run("zfs", "promote", ds)
 		_, _ = run("zfs", "destroy", tmp)
 		return nil, err
+	}
+	if after != nil {
+		return nil, after
 	}
 	with := ""
 	if n := len(q.item.Snaps.newerThan(snap)); n > 0 {
@@ -234,9 +245,13 @@ func revert(q *request) (any, error) {
 	if _, err := run("zfs", "rename", aside, tmp); err != nil {
 		return nil, err
 	}
-	if err := swapZFS(live, tmp, aside, rel, q.on("force")); err != nil {
+	after, err := swapZFS(live, tmp, aside, rel, q.on("force"))
+	if err != nil {
 		_, _ = run("zfs", "rename", tmp, aside)
 		return nil, err
+	}
+	if after != nil {
+		return nil, after
 	}
 	left := ""
 	if _, err := run("zfs", "destroy", "-r", aside); err != nil {

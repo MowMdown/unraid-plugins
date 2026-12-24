@@ -359,7 +359,9 @@ func (q *request) foldersAbove(at place, from source) error {
 		if os.Mkdir(full, 0o755) != nil {
 			return fmt.Errorf("Cannot create %s", full)
 		}
-		like(full, from.at(dir))
+		if err := like(full, from.at(dir)); err != nil {
+			return fmt.Errorf("Cannot set the owner and mode of %s: %w", full, err)
+		}
 		q.say("Created folder %s", full)
 	}
 	return nil

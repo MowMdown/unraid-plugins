@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 )
@@ -12,12 +13,16 @@ import (
 // that pool has too, and the newest of them: the next replication builds on it
 // (replicate.go). It is the same one by zfs guid or btrfs uuid, whatever
 // its name.
-func markShared(items Items, p Pool, pools []Pool) {
+func markShared(items Items, p Pool, pools []Pool) error {
 	for _, peer := range pools {
 		if peer.ID == p.ID || peer.FS != p.FS {
 			continue
 		}
-		markOn(items, peer.ID, peer.finder())
+		there, err := peer.finder()
+		if err != nil {
+			return fmt.Errorf("cannot list the snapshots on %s: %w", peer.ID, err)
+		}
+		markOn(items, peer.ID, there)
 	}
 	// The newest copy from a remote server is what its next send builds on, and
 	// serve never deletes it: a base too.
@@ -27,6 +32,7 @@ func markShared(items Items, p Pool, pools []Pool) {
 			last.Base = append(last.Base, server)
 		}
 	}
+	return nil
 }
 
 func markOn(items Items, peer string, there func(rel string, s Snap) (string, bool)) {
@@ -58,16 +64,16 @@ func markOn(items Items, peer string, there func(rel string, s Snap) (string, bo
 
 // finder gives a function that finds a snapshot of another pool on this one:
 // its name here.
-func (p Pool) finder() func(rel string, s Snap) (string, bool) {
+func (p Pool) finder() (func(rel string, s Snap) (string, bool), error) {
 	if p.FS == "zfs" {
-		guids := p.guids()
+		guids, err := p.guids()
 		return func(rel string, s Snap) (string, bool) {
 			name, ok := guids[rel][s.IDs[0]]
 			return name, ok
-		}
+		}, err
 	}
-	all, _ := p.subvols("-u", "-R")
-	return btrfsFinder(all)
+	all, err := p.subvols("-u", "-R")
+	return btrfsFinder(all), err
 }
 
 var serverRe = regexp.MustCompile(`^([^/:]+):`)

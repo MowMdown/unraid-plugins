@@ -123,6 +123,9 @@ func (q *request) say(format string, args ...any) {
 
 // answer does the request. Its error can be an inUse.
 func (q *request) answer() (any, error) {
+	if err := checkSaved(); err != nil {
+		return nil, err
+	}
 	q.cmd, q.pools = q.Get("cmd"), mountedPools()
 	if do := general[q.cmd]; do != nil {
 		return do(q)

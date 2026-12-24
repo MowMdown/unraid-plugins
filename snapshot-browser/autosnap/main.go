@@ -49,7 +49,7 @@ func main() {
 	}
 	heedSignals()
 	if do, ok := map[string]func(*runner) int{"": (*runner).snapshots, "replicate": (*runner).replicate, "sanoid": (*runner).sanoid}[command]; ok {
-		os.Exit(do(newRun(command, args)))
+		os.Exit(newRun(command, args).run(do))
 	}
 	if err := plugin(command, args); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -72,6 +72,21 @@ func newRun(command string, args []string) *runner {
 		os.Exit(2)
 	}
 	return r
+}
+
+// run does it. Cron throws away what is printed, so whatever ends it early goes in the log.
+func (r *runner) run(do func(*runner) int) (code int) {
+	defer func() {
+		if wrong := recover(); wrong != nil {
+			r.say("ERROR %v", wrong)
+			code = 1
+		}
+	}()
+	if err := checkSaved(); err != nil {
+		r.say("ERROR %v", err)
+		return 1
+	}
+	return do(r)
 }
 
 func plugin(command string, args []string) error {
@@ -97,6 +112,9 @@ func plugin(command string, args []string) error {
 		}
 		return nil
 	case "install":
+		if err := checkSaved(); err != nil {
+			return err
+		}
 		return errors.Join(syncAuthorizedKeys(loadRemotes().Accept), loadSettings().writeSanoidCron())
 	case "remove":
 		stopRuns(stopWait)

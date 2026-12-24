@@ -92,11 +92,7 @@ func (r *runner) snapshots() int {
 		return 0
 	}
 	defer done()
-	schedules, err := loadSchedules()
-	if err != nil {
-		r.say("ERROR %v", err)
-		return 1
-	}
+	schedules := loadSchedules()
 	pools := mountedPools()
 	r.now, r.jobs, r.settings = time.Now(), schedules.Jobs, loadSettings()
 	found, failed := false, false
@@ -154,7 +150,7 @@ func (r *runner) job(j Job, p Pool, pools []Pool, name string) error {
 	rels := covered(items, j, r.jobs, r.settings)
 
 	// What is due on the one named is taken of all of them, under one name.
-	periods := due(j.Keep, it.Snaps, r.now)
+	periods, missed := due(j.Keep, it.Snaps, r.now), 0
 	for _, period := range periods {
 		snap := autosnapName(r.now, period, p.FS)
 		todo := slices.DeleteFunc(slices.Clone(rels), func(rel string) bool {
@@ -173,9 +169,11 @@ func (r *runner) job(j Job, p Pool, pools []Pool, name string) error {
 			}
 			continue
 		}
-		if err := r.take(p, todo, snap, name); err != nil {
+		n, err := r.take(p, todo, snap, name)
+		if err != nil {
 			return err
 		}
+		missed += n
 	}
 	if len(periods) > 0 && !r.dry {
 		if items, err = p.list(); err != nil {
@@ -187,6 +185,9 @@ func (r *runner) job(j Job, p Pool, pools []Pool, name string) error {
 	if err != nil {
 		return err
 	}
+	if missed > 0 {
+		return fmt.Errorf("%s could not be taken", counted(missed, "snapshot"))
+	}
 	if !r.quiet || len(periods) > 0 || pruned > 0 {
 		r.say("%s: ok, %d taken, %d pruned", name, len(periods), pruned)
 	}
@@ -194,10 +195,11 @@ func (r *runner) job(j Job, p Pool, pools []Pool, name string) error {
 }
 
 // take makes the snapshot snap of each of rels: on zfs all at once, as zfs
-// snapshot -r does, but without received copies.
-func (r *runner) take(p Pool, rels []string, snap, name string) error {
+// snapshot -r does, but without received copies. On btrfs the others go on when one
+// fails: it returns how many did.
+func (r *runner) take(p Pool, rels []string, snap, name string) (missed int, err error) {
 	if err := goOn(); err != nil || len(rels) == 0 {
-		return err
+		return 0, err
 	}
 	if p.FS == "zfs" {
 		argv := []string{"zfs", "snapshot"}
@@ -205,17 +207,18 @@ func (r *runner) take(p Pool, rels []string, snap, name string) error {
 			argv = append(argv, p.dataset(rel)+"@"+snap)
 		}
 		_, err := run(argv...)
-		return err
+		return 0, err
 	}
 	for _, rel := range rels {
 		if err := goOn(); err != nil {
-			return err
+			return missed, err
 		}
 		if err := p.snapshot(rel, snap, true); err != nil {
 			r.say("%s: take %s of %s: %v", name, snap, label(p.ID, rel), err)
+			missed++
 		}
 	}
-	return nil
+	return missed, nil
 }
 
 // prune deletes the snapshots of each of rels that expired names, and returns how
@@ -233,7 +236,9 @@ func (r *runner) prune(p Pool, pools []Pool, items Items, rels []string, name st
 		}
 		return gone
 	}
-	markShared(items, p, pools)
+	if err := markShared(items, p, pools); err != nil {
+		return 0, fmt.Errorf("nothing pruned: %w", err)
+	}
 	if len(list()) == 0 {
 		return 0, nil
 	}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -90,23 +89,13 @@ func (p *Policies) UnmarshalJSON(raw []byte) error {
 
 var schedulesFile = unraid.Config("schedules.json")
 
-// loadSchedules reads schedules.json; no file means no schedules yet. One that
-// can't be read gives no schedules either, so the tab can save new ones, and
-// the error, for the log.
-func loadSchedules() (*Schedules, error) {
+// loadSchedules reads schedules.json; no file means no schedules yet.
+func loadSchedules() *Schedules {
 	s := &Schedules{Policies: defaultPolicies}
-	raw, err := os.ReadFile(schedulesFile)
-	if err == nil {
-		err = json.Unmarshal(raw, s)
-	}
-	if err != nil {
-		s = &Schedules{Policies: defaultPolicies}
-	}
+	raw, _ := os.ReadFile(schedulesFile)
+	_ = json.Unmarshal(raw, s)
 	s.fill()
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return s, fmt.Errorf("%s cannot be read: %w", schedulesFile, err)
-	}
-	return s, nil
+	return s
 }
 
 // fill puts in what is left out in the file, or by the page, and the counts that apply.
@@ -246,7 +235,7 @@ func schedulesTab(q *request) (any, error) {
 		now, _ := os.ReadFile(replRunning)
 		running = strings.TrimSpace(string(now))
 	}
-	schedules, _ := loadSchedules()
+	schedules := loadSchedules()
 	remotes := loadRemotes()
 	return struct {
 		savedSchedules
@@ -283,7 +272,7 @@ func setSchedules(q *request) (any, error) {
 // runSchedule runs one saved schedule now, or with dry says what that would do.
 func runSchedule(q *request) (any, error) {
 	job := q.Get("job")
-	schedules, _ := loadSchedules()
+	schedules := loadSchedules()
 	i := slices.IndexFunc(schedules.Jobs, func(j Job) bool { return label(j.Pool, j.Rel) == job })
 	if i < 0 {
 		return nil, fmt.Errorf("No saved schedule %s", job)
@@ -308,7 +297,7 @@ func ranNow(q *request, job string, do func(*runner) int) any {
 // send can take hours.
 func runReplication(q *request) (any, error) {
 	job := q.Get("job")
-	schedules, _ := loadSchedules()
+	schedules := loadSchedules()
 	if !slices.ContainsFunc(schedules.Repls, func(r Repl) bool { return r.key() == job }) {
 		return nil, fmt.Errorf("No saved replication %s", job)
 	}
