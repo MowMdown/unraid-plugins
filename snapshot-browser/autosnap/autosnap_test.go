@@ -479,6 +479,11 @@ func TestCronLast(t *testing.T) {
 		same(t, when, cronLast(when, now), at(want[0]).Unix())
 		same(t, when, cronPeriod(when), want[1])
 	}
+	for when, want := range map[string]bool{"*/15 * * * *": false, "7,22,37,52 * * * *": false, "* * * * *": true, "*/10 * * * *": true,
+		"0,5 3 * * *": true, "0,50 * * * *": true, "0,50 3,9 * * *": false, "0,50 23,0 * * *": true, "0 * * * *": false} {
+		same(t, "too often: "+when, cronTooOften(when), want)
+	}
+	same(t, "by script", Repl{Every: "script"}.period(), "daily")
 	same(t, "never", cronLast("0 0 31 2 *", now), int64(0))
 }
 

@@ -288,14 +288,20 @@ type Repl struct {
 	Dst       string `json:"dst"`
 }
 
-var sendEvery = []string{"frequent", "hourly", "daily", "weekly", "monthly"}
+var sendEvery = []string{"frequent", "hourly", "daily", "weekly", "monthly", byScript}
+
+// byScript: only a script of the user runs it, with --job.
+const byScript = "script"
 
 func (r Repl) custom() bool { return cronOK(r.Every) }
 
 // period is what the autosnaps it takes are marked with.
 func (r Repl) period() string {
-	if r.custom() {
+	switch {
+	case r.custom():
 		return cronPeriod(r.Every)
+	case r.Every == byScript:
+		return "daily"
 	}
 	return r.Every
 }
@@ -410,6 +416,9 @@ func (r Repl) check(p Policies) error {
 	}
 	if !slices.Contains(sendEvery, r.Every) && (!r.custom() || r.since(time.Now()) == 0) {
 		return fmt.Errorf("Bad period for %s: %s", name, r.Every)
+	}
+	if r.custom() && cronTooOften(r.Every) {
+		return fmt.Errorf("%s: %s comes more often than every 15 minutes, which is how often schedules are checked", name, r.Every)
 	}
 	if _, ok := p.get(r.Dst); !ok && r.Dst != "mirror" {
 		return fmt.Errorf("%s keeps policy %s on the target, which does not exist", name, r.Dst)
@@ -580,11 +589,12 @@ const logMax = 2 << 20 // bytes, then the log starts over
 // runner is one run, by cron or by hand: of the snapshot schedules here, of the
 // replications (replicate.go) or of sanoid (sanoid.go).
 type runner struct {
-	dry   bool      // say what would be done, change nothing
-	only  string    // one schedule now, even one that is off
-	quiet bool      // no output but the log
-	out   io.Writer // where the output goes
-	mark  string    // of a run that ends early: each command its own, or one that works clears another's
+	dry     bool      // say what would be done, change nothing
+	only    string    // one schedule now, even one that is off
+	quiet   bool      // no output but the log
+	patient bool      // wait for a run that is still going
+	out     io.Writer // where the output goes
+	mark    string    // of a run that ends early: each command its own, or one that works clears another's
 
 	now      time.Time
 	jobs     []Job
@@ -619,6 +629,9 @@ func (r *runner) ended(key, what, of string, err error) {
 // so when another is going, and returns false.
 func (r *runner) start(lock, busy string) (done func(), ok bool) {
 	f, err := lockFile(lock, syscall.LOCK_EX|syscall.LOCK_NB)
+	for errors.Is(err, syscall.EWOULDBLOCK) && r.patient && r.waitFor(lock, "waiting for the run that is still going") {
+		f, err = lockFile(lock, syscall.LOCK_EX|syscall.LOCK_NB)
+	}
 	if err != nil {
 		r.say("%s", busy)
 		return nil, false

@@ -146,7 +146,7 @@ other pool was away; deleting the replication schedule to that pool releases it.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily, weekly, monthly or on a cron
-schedule of your own (checked every 15 minutes), optionally recursive. The same
+schedule of your own (at most every 15 minutes), optionally recursive. The same
 cron check runs it (`scripts/autosnap replicate`) after the snapshots are taken,
 in the background and with its own lock, so a long send never holds
 up snapshots. Each one runs once its period has begun and sends the source's
@@ -165,7 +165,10 @@ Apply and Reset. Log (its own tab):
 `/boot/config/plugins/snapshot-browser/schedules.json` (kept on uninstall).
 Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
 `scripts/autosnap sanoid [--dry-run]`,
-`scripts/autosnap replicate [--dry-run] [--job 'pool/name>target']`.
+`scripts/autosnap replicate [--dry-run] [--job 'pool/name>target']`. With
+`--job` a replication waits for one that is still running, and exits with 0 only
+when everything was sent. One with send interval **script** runs only that way,
+from a script of your own; the terminal icon by it shows the command.
 
 ### Remote tab: remote servers
 

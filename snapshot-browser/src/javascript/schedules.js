@@ -4,9 +4,10 @@ $(() => {
   const { esc, icon, option, poolName, two, later, info, success, ask, post } = sb;
 
   const PERIODS = ['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'];
-  const EVERY = { frequent: 'every 15 min', hourly: 'hourly', daily: 'daily', weekly: 'weekly', monthly: 'monthly' };
-  // A replication's interval is one of those, or a cron schedule.
+  const EVERY = { frequent: 'every 15 min', hourly: 'hourly', daily: 'daily', weekly: 'weekly', monthly: 'monthly', script: 'script' };
+  // A replication's interval is one of those (script: only by COMMAND), or a cron schedule.
   const everyText = (every) => EVERY[every] || `cron ${every}`;
+  const COMMAND = '/usr/local/emhttp/plugins/snapshot-browser/scripts/autosnap replicate --job';
   // Each section is applied and reset on its own.
   const SECTIONS = ['jobs', 'policies', 'repls'];
 
@@ -128,7 +129,8 @@ $(() => {
       ${checkbox('recursive', repl.recursive, recursive)}
       ${checkbox('quiet', repl.quiet, 'Skip while the source or target disks sleep')}
       <td><select data-field="every">${Object.keys(EVERY).map((e) => option(e, EVERY[e], e == repl.every)).join('')}
-        ${option('custom', 'custom (cron)', !EVERY[repl.every])}</select>${EVERY[repl.every] ? '' : cronInput(repl.every)}</td>
+        ${option('custom', 'custom (cron)', !EVERY[repl.every])}</select>${EVERY[repl.every] ? '' : cronInput(repl.every)}
+        ${repl.every == 'script' ? button('command', 'terminal', 'The command for your script') : ''}</td>
       ${select(
         'dst',
         prune.map((p) => option(p, p == 'mirror' ? 'Mirror source' : p, p == repl.dst)),
@@ -180,13 +182,13 @@ $(() => {
     showChanges();
   }
 
-  // Apply and Reset light up once their section changes. Preview and Run now
-  // work with what is saved, so they are off until then.
+  // Apply and Reset light up once their section changes. Preview, Run now and
+  // the command work with what is saved, so they are off until then.
   function showChanges() {
     SECTIONS.forEach((s) =>
       $(`.sbs-save[data-section=${s}],.sbs-undo[data-section=${s}]`).prop('disabled', !changed(s)),
     );
-    const runs = (table) => $(table).find('[data-does=run],[data-does=preview]');
+    const runs = (table) => $(table).find('[data-does=run],[data-does=preview],[data-does=command]');
     runs('#sbs-jobs').toggleClass('off', changed('jobs') || changed('policies'));
     runs('#sbs-repls').toggleClass('off', changed('repls'));
   }
@@ -336,6 +338,11 @@ $(() => {
       }),
     );
   }
+  function showCommand(repl) {
+    const text = `<pre class="sb-output">${esc(`${COMMAND} '${replKey(repl)}'`)}</pre>
+      It waits for a replication that is still running, and exits with 0 only when everything was sent.`;
+    swal({ title: 'Send from a script', html: true, text });
+  }
   [
     ['jobs', runJob],
     ['repls', runRepl],
@@ -347,7 +354,8 @@ $(() => {
       if (does == 'remove') {
         edited[section].splice(i, 1);
         draw();
-      } else if ($(e.target).hasClass('off')) info('Apply first', 'Run now and Preview use the saved schedules.');
+      } else if ($(e.target).hasClass('off')) info('Apply first', 'This uses the saved schedules.');
+      else if (does == 'command') showCommand(edited[section][i]);
       else run(edited[section][i], does == 'preview');
     }),
   );
@@ -442,7 +450,7 @@ $(() => {
     const lines = repls.map((repl) => {
       const mirrors = repl.dst == 'mirror' ? ', and the target mirrors that' : '';
       return `<b>${esc(label(repl))}</b> → <b>${esc(targetName(repl.target))}</b>: the next replication deletes its
-        ${EVERY[repl.every] || 'own'} autosnaps on the source but the newest one sent${mirrors}`;
+        ${repl.every == 'script' ? 'daily' : EVERY[repl.every] || 'own'} autosnaps on the source but the newest one sent${mirrors}`;
     });
     return `<br><br><b>These are still replicated, with no snapshot schedule left:</b><br>${lines.join('<br>')}<br>
       To keep them, press Cancel, then Reset, and turn the schedule off instead of removing it.`;

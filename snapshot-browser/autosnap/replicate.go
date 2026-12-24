@@ -497,13 +497,19 @@ var errNotNow = errors.New("not due")
 
 // replicate does the replications that are due, or the one that is named.
 func (r *runner) replicate() int {
+	// Who asks for one has to know when it did not run.
+	skipped := 0
+	if r.only != "" {
+		skipped = 1
+		r.patient = !r.dry
+	}
 	done, ok := r.start("autorepl", "a replication run is still going; skipping")
 	if !ok {
-		return 0
+		return skipped
 	}
 	defer done()
 	if !r.waitFor("autosnap", "waiting for the snapshot run to finish") || !r.waitFor("autosanoid", "waiting for sanoid to finish") {
-		return 0
+		return skipped
 	}
 	schedules := loadSchedules()
 	r.now, r.jobs, r.settings = time.Now(), schedules.Jobs, loadSettings()
@@ -511,7 +517,7 @@ func (r *runner) replicate() int {
 	defer os.Remove(replRunning)
 	for _, s := range schedules.Repls {
 		key := s.key()
-		if r.only == "" && !s.Enabled || r.only != "" && r.only != key {
+		if r.only == "" && (!s.Enabled || s.Every == byScript) || r.only != "" && r.only != key {
 			continue
 		}
 		found = true
@@ -521,6 +527,7 @@ func (r *runner) replicate() int {
 		}
 		if stopping() {
 			r.say("stopping: %s and the rest skipped", name)
+			code = max(code, skipped)
 			break
 		}
 		_ = os.WriteFile(replRunning, []byte(key), 0o644)

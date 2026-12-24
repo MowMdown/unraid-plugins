@@ -165,6 +165,20 @@ func cronLast(when string, t time.Time) int64 {
 	return 0
 }
 
+// cronTooOften: it comes again within 15 minutes, and there is one check in those.
+func cronTooOften(when string) bool {
+	times := cronTimes(when)
+	minutes, hours := times[0], times[1]
+	for i := 1; i < len(minutes); i++ {
+		if minutes[i]-minutes[i-1] < 15 {
+			return true
+		}
+	}
+	// From one hour into the next.
+	return 60+minutes[0]-minutes[len(minutes)-1] < 15 &&
+		slices.ContainsFunc(hours, func(h int) bool { return slices.Contains(hours, (h+1)%24) })
+}
+
 // cronPeriod is the period closest to how often it comes.
 func cronPeriod(when string) string {
 	times, fields := cronTimes(when), strings.Split(when, " ")
