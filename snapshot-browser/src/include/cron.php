@@ -1,6 +1,6 @@
 <?php
-// Shared by scripts/autosnap and scripts/autorepl: their options, log, lock
-// and stopping, and pruning.
+// Shared by scripts/autorepl and scripts/autosanoid: their options, log, lock
+// and stopping, and pruning. The log is also that of scripts/autosnap.
 //   -n, --dry-run   say what would be done, change nothing
 //   --job <name>    one saved schedule now, due or not, even one that is off
 //   --quiet         no output but the log (cron)
@@ -54,11 +54,10 @@ function go_on() { if (stopping()) throw new Stopped('stopping, not finished'); 
 // left_asleep: a quiet schedule leaves its pools alone while any of their
 // disks sleep (never with --job). $key names it, so the log says so once per
 // sleep.
-function left_asleep($key, $label, $pools, $ids) {
+function left_asleep($key, $label, $ids) {
   global $only;
   if ($only !== null) return false;
-  $disks = array_unique(array_merge(...array_map(fn($id) => sleeping($pools, $id), $ids)));
-  $said = asleep_once($key, (bool)$disks);
+  ['disks' => $disks, 'before' => $said] = engine(['asleep', $key, ...$ids]);
   if ($disks && !$said) say("$label: skipped while ".implode(', ', $disks).' sleeps (quiet)');
   return (bool)$disks;
 }

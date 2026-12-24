@@ -38,6 +38,7 @@ lint_plugin() { # in a subshell, from the plugin's folder
     local name=$1
     cd "$root/$name" || { echo "FAIL  $name: no such folder"; exit 1; }
     pkg_dir=""
+    # shellcheck disable=SC2317 # a plugin.sh may replace it
     lint_extra() { :; }
     # shellcheck source=snapshot-browser/plugin.sh
     . ./plugin.sh

@@ -33,7 +33,7 @@ function task($args) {
 function out($s) { publish('plugins', htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), 1, false); }
 
 function reply($data) {
-  // From the command line (scripts/autosnap), or while try_listing runs, an
+  // From the command line (scripts/autorepl), or while try_listing runs, an
   // error is an exception.
   if (defined('SNAPSHOT_BROWSER_CLI') || !empty($GLOBALS['sb_throw'])) {
     if (isset($data['error'])) throw new RuntimeException($data['error']);
@@ -50,10 +50,12 @@ function fail($msg) { reply(['error' => $msg]); }
 
 // ---- Commands ----
 
-// run executes argv without a shell; returns [exit code, stdout, stderr].
-function run(array $argv) {
-  $p = proc_open($argv, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+// run executes argv without a shell, with $in as its input if given; returns
+// [exit code, stdout, stderr].
+function run(array $argv, $in = null) {
+  $p = @proc_open($argv, ($in === null ? [] : [['pipe', 'r']]) + [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
   if (!is_resource($p)) return [1, '', 'cannot run '.$argv[0]];
+  if ($in !== null) { @fwrite($pipes[0], $in); fclose($pipes[0]); }
   $out = stream_get_contents($pipes[1]);
   $err = stream_get_contents($pipes[2]);
   fclose($pipes[1]); fclose($pipes[2]);

@@ -32,15 +32,15 @@ if ($cmd == 'schedules') {
   if ($lock && !flock($lock, LOCK_SH | LOCK_NB))
     $running = trim((string)@file_get_contents('/var/run/snapshot-browser-autorepl.running'));
   reply(schedules() + ['pools' => (object)$can,
-    'defaults' => array_map('keep_counts', POLICIES), 'settings' => $set, 'log' => array_slice($log, -200),
+    'settings' => $set, 'log' => array_slice($log, -200),
     'sanoidwrong' => $wrong, 'replstate' => (object)$replstate, 'replrunning' => $running,
     // Remote servers' pools by kind: remote:<server>:<pool> => <server>/<pool>.
     'remotes' => ['btrfs' => (object)remote_targets('btrfs'), 'zfs' => (object)remote_targets('zfs')]]);
 }
 if ($cmd == 'saveschedules') {
   $lists = array_map(fn($k) => json_decode($_POST[$k] ?? '[]', true) ?: [], ['policies', 'jobs', 'repls']);
-  try { save_schedules(...$lists); } catch (RuntimeException $e) { fail($e->getMessage()); }
-  reply(['ok' => true] + schedules());
+  try { $saved = save_schedules(...$lists); } catch (RuntimeException $e) { fail($e->getMessage()); }
+  reply(['ok' => true] + $saved);
 }
 if ($cmd == 'sanoid') {
   // Which zfs pools leave their snapshots to sanoid, where its sanoid.conf is,

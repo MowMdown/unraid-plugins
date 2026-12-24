@@ -1,0 +1,57 @@
+# snapshot-browser-next: every push to the next branch lints it, builds it as a
+# plugin of its own (snapshot-browser/next/build.sh) and puts it on the one
+# prerelease snapshot-browser-next, in place of the build before.
+# Install: https://github.com/MowMdown/unraid-plugins/releases/download/snapshot-browser-next/snapshot-browser-next.plg
+name: snapshot-browser-next
+
+on:
+  push:
+    branches: [next]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot-browser-next   # one at a time, in order
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # create and update the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NAME: snapshot-browser-next
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the notes list the commits that main doesn't have
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: snapshot-browser/go.mod
+      - name: Tools
+        run: command -v xmllint >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq libxml2-utils; }
+      - run: ./lint.sh snapshot-browser
+      - name: Build
+        run: mkdir out && snapshot-browser/next/build.sh out
+        env:
+          BUILD: ${{ github.run_number }}
+      - name: Release
+        run: |
+          version=$(sed -n 's/^<!ENTITY version *"\([^"]*\)">.*/\1/p' "out/$NAME.plg")
+          title="$NAME $version"
+          notes="Test build of $GITHUB_SHA on the next branch. Remove snapshot-browser before you install it; it starts with a copy of its settings."
+          # The tag stays on main: a workflow may not tag a commit whose
+          # workflow files differ from those there.
+          if gh release view "$NAME" >/dev/null 2>&1; then
+            gh release edit "$NAME" --title "$title" --notes "$notes" --prerelease
+          else
+            gh release create "$NAME" --target main --title "$title" --notes "$notes" --prerelease
+          fi
+          # The package before the .plg that asks for it; the older packages last.
+          gh release upload "$NAME" "out/$NAME-$version.tgz" --clobber
+          gh release upload "$NAME" "out/$NAME.plg" --clobber
+          gh release view "$NAME" --json assets --jq '.assets[].name' | grep '\.tgz$' |
+            grep -vxF "$NAME-$version.tgz" | while read -r old; do gh release delete-asset "$NAME" "$old" -y; done
+          echo "Released $title" >>"$GITHUB_STEP_SUMMARY"

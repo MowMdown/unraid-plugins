@@ -50,7 +50,7 @@ $(() => {
     return [...here, ...Object.keys(remotes?.[fs] || {})];
   }
   // The snapshot schedule in jobs that a replication's source goes by, on or
-  // off (as schedule_of in schedules.php): its own, else the closest
+  // off (as jobFor in autosnap/schedules.go): its own, else the closest
   // recursive one above it.
   function scheduleOf(jobs, { pool, rel }) {
     const covers = (job) => job.rel == rel || (job.recursive && (job.rel === '' || rel.startsWith(`${job.rel}/`)));

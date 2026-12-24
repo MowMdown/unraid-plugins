@@ -31,7 +31,7 @@ find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.
 # Scheduled snapshots, then replications: one check every 15 minutes (see the
 # Schedules tab). Replication goes on in the background: cron skips a line
 # whose last run is still going, and a long send must not hold up snapshots.
-echo '# snapshot-browser scheduled snapshots
+echo '# &name; scheduled snapshots
 */15 * * * * &emhttp;/scripts/autosnap --quiet &gt;/dev/null 2&gt;&amp;1; &emhttp;/scripts/autorepl --quiet &gt;/dev/null 2&gt;&amp;1 &amp;' &gt; /boot/config/plugins/&name;/&name;.cron
 # And the line that runs sanoid, if a pool is left to it (sanoid.cron).
 &emhttp;/scripts/autosanoid --cron-file

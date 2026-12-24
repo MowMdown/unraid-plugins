@@ -1,0 +1,18 @@
+<FILE Run="/bin/bash">
+<INLINE>
+# Only one of the two at a time: both would take and prune the same snapshots.
+if [ -e /boot/config/plugins/snapshot-browser.plg ] || [ -e /var/log/plugins/snapshot-browser.plg ]; then
+  echo "Remove the snapshot-browser plugin first: &name; takes its place."
+  echo "Its settings and schedules stay on the flash drive, and &name; starts with a copy of them."
+  exit 1
+fi
+# The first time: a copy of the settings, schedules, remote servers and ssh key.
+from=/boot/config/plugins/snapshot-browser to=/boot/config/plugins/&name;
+mkdir -p $to
+if ! ls $to/*.json &gt;/dev/null 2&gt;&amp;1; then
+  cp -p $from/*.json $to/ 2&gt;/dev/null
+  [ -d $from/ssh ] &amp;&amp; [ ! -d $to/ssh ] &amp;&amp; cp -Rp $from/ssh $to/
+fi
+exit 0
+</INLINE>
+</FILE>

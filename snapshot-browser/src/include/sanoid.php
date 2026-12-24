@@ -21,6 +21,14 @@ const SANOID_KEYS = 'path recursive use_template process_children_only skip_chil
   . 'frequently_warn frequently_crit hourly_warn hourly_crit daily_warn daily_crit weekly_warn '
   . 'weekly_crit monthly_warn monthly_crit yearly_warn yearly_crit capacity_warn capacity_crit ';
 
+// keep_counts gives how many of each period $k keeps, as the policies of
+// snapshot-browser have them.
+function keep_counts($k) {
+  $keep = [];
+  foreach (['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'] as $p) $keep[$p] = max(0, min(10000, (int)($k[$p] ?? 0)));
+  return $keep;
+}
+
 // by_sanoid: sanoid takes and prunes the snapshots of $pool.
 function by_sanoid($pool, $pools) {
   return ($pools[$pool]['fs'] ?? '') == 'zfs' && in_array($pool, settings()['sanoid'], true);
@@ -71,7 +79,7 @@ function sanoid_cron_file() {
   $file = CONFIG.'/sanoid.cron';
   $set = settings();
   if (!$set['sanoid'] || $set['sanoid_cron'] === '') return !file_exists($file) || @unlink($file);
-  $line = "# snapshot-browser runs sanoid\n".cron_days($set['sanoid_cron']).' '.SCRIPTS."/autosanoid --quiet >/dev/null 2>&1\n";
+  $line = '# '.basename(CONFIG)." runs sanoid\n".cron_days($set['sanoid_cron']).' '.SCRIPTS."/autosanoid --quiet >/dev/null 2>&1\n";
   return @file_put_contents($file, $line) === strlen($line);
 }
 

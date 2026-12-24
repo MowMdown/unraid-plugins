@@ -199,21 +199,14 @@ skip_deleted() {
     [ "$1" != "$want" ] || fail "$1 was deleted or renamed here before it could be sent"
     say "  skipped $1: deleted or renamed here before it could be sent"
 }
-# take_autosnap <suffix>: takes one now, to be sent. Named as autosnap_name()
-# in schedules.php does: on zfs like sanoid.
+# take_autosnap <period>: takes one now, to be sent, named by the policy engine.
 take_autosnap() {
-    local name period
+    local name
+    name=$("$(dirname "$0")/autosnap" name "$fs" "$1") || fail "cannot name a $1 snapshot"
     if [ "$fs" = zfs ]; then
-        case $1 in
-            f) period=frequently ;; h) period=hourly ;; d) period=daily ;;
-            w) period=weekly ;; m) period=monthly ;; y) period=yearly ;;
-            *) fail "bad suffix $1" ;;
-        esac
-        name="autosnap_$(date +%Y-%m-%d_%H:%M:%S)_$period"
         zfs snapshot "$src@$name" || fail "snapshot $src@$name"
         made="$src@$name"
     else
-        name="autosnap_$(date +%Y%m%d-%H%M%S)_$1"
         btrfs subvolume snapshot -r "$src" "$sdir/$name" >/dev/null || fail "snapshot $sdir/$name"
         made="$sdir/$name"
         btrfs filesystem sync "/mnt/$spool"

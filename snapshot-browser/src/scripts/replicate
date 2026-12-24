@@ -1,17 +1,16 @@
 #!/bin/bash
-# replicate <zfs|btrfs> <source pool> <relative name> <target pool> [<suffix> [<snapshot>]]
+# replicate <zfs|btrfs> <source pool> <relative name> <target pool> [<period> [<snapshot>]]
 # Sends the source's autosnap_ snapshots that came after the newest one
 # both sides share, oldest first, each as the changes since the one before.
 # On the target each keeps its name, as btrfs and zfs receive it. With no
 # autosnap newer than the shared one, it first takes
-# an autosnap for the period <suffix> stands for (default d). Other
+# an autosnap for the <period> (default daily). Other
 # snapshots (manual ones) are not sent, except <snapshot>, when one is picked.
 #   zfs:   pool/rel@autosnap_X  ->  target/rel@autosnap_X (unmounted,
 #          read-only, tagged snapshot-browser:from=pool/rel)
 #   btrfs: pool/.snapshots/rel/autosnap_X  ->  target/.snapshots/rel/autosnap_X
 set -uo pipefail
-fs=$1 spool=$2 rel=$3 tpool=$4 sfx=${5:-d} want=${6:-}
-[[ $sfx =~ ^[a-z]+$ ]] || { echo "FAILED: bad suffix $sfx"; exit 1; }
+fs=$1 spool=$2 rel=$3 tpool=$4 every=${5:-daily} want=${6:-}
 doing="replicate $spool/$rel to $tpool"
 # shellcheck source-path=SCRIPTDIR source=common
 . "$(dirname "$0")/common"
@@ -74,7 +73,7 @@ done
 find_base
 [ "$fs" = zfs ] && $exists && [ -z "$base" ] && fail "$dst exists but shares no snapshot with $src"
 pick_snaps "$tpool"
-[ ${#after[@]} -gt 0 ] || take_autosnap "$sfx"
+[ ${#after[@]} -gt 0 ] || take_autosnap "$every"
 if [ "$fs" = zfs ] && ! $exists && [[ $rel == */* ]]; then
     zfs create -p "${dst%/*}" || fail "create ${dst%/*}"
 fi

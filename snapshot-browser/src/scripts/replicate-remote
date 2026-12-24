@@ -1,11 +1,11 @@
 #!/bin/bash
-# replicate-remote <zfs|btrfs> <pool> <zfs dataset|-> <rel> <server> <host> <port> <its pool> [<suffix> [<snapshot>]]
+# replicate-remote <zfs|btrfs> <pool> <zfs dataset|-> <rel> <server> <host> <port> <its pool> [<period> [<snapshot>]]
 # Sends <pool>/<rel> to a remote server, which receives it natively on
 # <its pool> (one it offers this server, see include/remote.php). Which
 # snapshots go is as in scripts/replicate: the autosnaps after the newest
 # snapshot both servers have (the base), oldest first, each as the changes
 # since the one before; with none newer it first takes
-# an autosnap for the period <suffix> stands for (default d); and <snapshot>,
+# an autosnap for the <period> (default daily); and <snapshot>,
 # when one is picked.
 # With no base a full copy goes. zfs also needs one when the newest copy there
 # is gone here; the server then keeps the old copy beside the new one,
@@ -13,8 +13,7 @@
 # snapshot-browser:<server>/<its pool>) until the next one is.
 # An encrypted zfs dataset is sent raw (-w): it is never decrypted here.
 set -uo pipefail
-fs=$1 spool=$2 ds=$3 rel=$4 server=$5 host=$6 port=$7 rpool=$8 sfx=${9:-d} want=${10:-}
-[[ $sfx =~ ^[a-z]+$ ]] || { echo "FAILED: bad suffix $sfx"; exit 1; }
+fs=$1 spool=$2 ds=$3 rel=$4 server=$5 host=$6 port=$7 rpool=$8 every=${9:-daily} want=${10:-}
 [[ $server =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "FAILED: bad server name"; exit 1; }
 name="$spool/$rel"  # for messages, and the copy's from tag there
 to="$server/$rpool"
@@ -120,7 +119,7 @@ for n in "${after[@]}"; do
         [ "$n" != "$taken" ] || fail "$server already has a different snapshot named $n (not a copy of this one). Rename or delete one of them"
     done
 done
-[ ${#after[@]} -gt 0 ] || take_autosnap "$sfx"
+[ ${#after[@]} -gt 0 ] || take_autosnap "$every"
 
 prev=$base  # its name on the server, $there, may differ (renamed since)
 sent=0

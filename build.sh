@@ -25,6 +25,7 @@ local_only=false
 [ "${2:-}" = "--local" ] && local_only=true
 
 pkg_dir="" notes_paths=(.)
+# shellcheck disable=SC2317 # a plugin.sh may replace it
 prebuild() { :; }
 # shellcheck source=snapshot-browser/plugin.sh
 . "$name/plugin.sh"
@@ -54,7 +55,7 @@ plg="$root/$name.plg"
 pkg="$root/$name-$version.tgz"
 (
     cd "$name"
-    prebuild
+    prebuild "$name" "$pkg_dir"
     echo "$version" > "$pkg_dir/VERSION"
     owner=(--owner=0 --group=0)
     grep -q GNU <<<"$(tar --version 2>/dev/null)" || owner=(--uid 0 --gid 0)

@@ -11,20 +11,20 @@ if ($snap !== '' && (!$isSnap || empty($items[$rel]['snaps'][$snap]['ro']))) fai
 // An autosnap the script takes is marked with the period of this pair's
 // replication schedule, daily when there is none.
 $target = $_POST['target'] ?? '';
-$suffix = SUFFIX['daily'];
+$every = 'daily';
 foreach (schedules()['repls'] as $r)
-  if ($r['pool'] === $pool && $r['rel'] === $rel && $r['target'] === $target) $suffix = SUFFIX[$r['every']];
+  if ($r['pool'] === $pool && $r['rel'] === $rel && $r['target'] === $target) $every = $r['every'];
 
 if ($remote = remote_target($target)) {
   [$server, $rpool] = $remote;
   $d = remote_send($server) ?? fail("No remote server $server");
   if (!valid_pool($rpool)) fail("Pick a pool on $server");
   try { own_key(); } catch (RuntimeException $e) { fail($e->getMessage()); }
-  $argv = ['replicate-remote', $fs, $pool, $z ?? '-', $rel, $d['name'], $d['host'], (string)$d['port'], $rpool, $suffix, $snap];
+  $argv = ['replicate-remote', $fs, $pool, $z ?? '-', $rel, $d['name'], $d['host'], (string)$d['port'], $rpool, $every, $snap];
 } else {
   if (($pools[$target]['fs'] ?? '') != $fs || $target == $pool) fail("$target is not a $fs pool");
   // zfs works on dataset names, btrfs on paths under /mnt.
-  $argv = $fs == 'zfs' ? ['replicate', $fs, $z, $rel, $pools[$target]['z'], $suffix, $snap] : ['replicate', $fs, $pool, $rel, $target, $suffix, $snap];
+  $argv = $fs == 'zfs' ? ['replicate', $fs, $z, $rel, $pools[$target]['z'], $every, $snap] : ['replicate', $fs, $pool, $rel, $target, $every, $snap];
 }
 if (!TASK) task(['cmd' => 'replicate', 'pool' => $pool, 'rel' => $rel, 'target' => $target, 'snap' => $snap]);
 $argv[0] = SCRIPTS."/$argv[0]";

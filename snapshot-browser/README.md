@@ -301,12 +301,50 @@ Where things are, in `src/`:
 | `include/actions.php`, `include/actions/` | what the pages post to, one file for each group of commands |
 | `include/lib.php` and the files it loads | pools, listings, replicated copies, holds, schedules, remote servers |
 | `include/checks.php` | what is asked before something in use is touched |
-| `include/cron.php`, `scripts/autosnap`, `scripts/autosanoid`, `scripts/autorepl` | the scheduled runs |
+| `scripts/autosnap` | the policy engine, built from `autosnap/` (below) |
+| `include/cron.php`, `scripts/autosanoid`, `scripts/autorepl` | the other scheduled runs |
+| `scripts/remote-bases` | tells the engine which snapshots remote servers still build on |
 | `scripts/replicate`, `scripts/replicate-remote`, `scripts/restore-remote` | sending and fetching; `common` and `remote-ssh` are shared |
 | `scripts/remote-serve` | the one command a remote server may run here |
 | `event/`, `scripts/stop-runs`, `scripts/clean-incomplete` | array stop and start |
 
-From the repo root: `./lint.sh snapshot-browser` checks the PHP, shell scripts, page JavaScript and XML. `./build.sh snapshot-browser --local` builds the package; `./build.sh snapshot-browser` also publishes a GitHub release tagged `snapshot-browser-<version>`, versioned by date with the next free letter (2026.12.15, 2026.12.15a, ...), and adds its notes to the top of the .plg's CHANGES.
+### The policy engine
+
+`autosnap/` is a Go program with no dependencies, built as one static file. It
+is the only place that knows `schedules.json`, how autosnaps are named, and
+which are due or past their counts. Cron runs it, as it would sanoid; the pages
+and scripts ask it for the rest, with JSON on stdin and stdout, so another
+interface can too:
+
+| | |
+| --- | --- |
+| `autosnap [--dry-run] [--job pool/name] [--quiet]` | take what is due and prune |
+| `autosnap schedules` | policies, snapshot and replication schedules |
+| `autosnap save` | check those and save them |
+| `autosnap policies <pool>` | the policy each subvolume or dataset goes by |
+| `autosnap times <period> <now>`, `autosnap expired` | when autosnaps were taken, and which are past their counts |
+| `autosnap name <zfs\|btrfs> <period>` | the name for one taken now |
+| `autosnap asleep <key> <pool>...` | the pools' sleeping disks |
+
+`unraid/` is all it knows of Unraid: the paths for settings, log and locks, where
+pools are mounted, which disks sleep, and when the array stops. Nothing in
+`autosnap/` names a path of Unraid's, so a new Unraid only changes that folder.
+
+`go test ./...` in this folder runs the tests.
+
+### snapshot-browser-next
+
+Every push to the `next` branch builds a plugin of its own, snapshot-browser-next
+(`next/build.sh`, `.github/workflows/snapshot-browser-next.yml`), and puts it on
+one prerelease in place of the build before. Install it with
+`https://github.com/mowmdown/unraid-plugins/releases/download/snapshot-browser-next/snapshot-browser-next.plg`.
+Its version is the build's number and commit (`00012-7eba796`). It has its own
+settings, which start as a copy of snapshot-browser's, and can't be installed
+together with it, as both would prune the same snapshots.
+
+### Releases
+
+From the repo root: `./lint.sh snapshot-browser` checks the Go, PHP, shell scripts, page JavaScript and XML. Building needs Go. `./build.sh snapshot-browser --local` builds the package; `./build.sh snapshot-browser` also publishes a GitHub release tagged `snapshot-browser-<version>`, versioned by date with the next free letter (2026.12.15, 2026.12.15a, ...), and adds its notes to the top of the .plg's CHANGES.
 
 GitHub Actions (`.github/workflows/snapshot-browser.yml`) lints every pull request that touches this folder. When one merges to main and anything in this folder changed since the last release, it publishes a release. Run the workflow by hand from the Actions tab to release without changes.
 

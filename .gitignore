@@ -2,3 +2,4 @@
 .DS_Store
 Thumbs.db
 */src/VERSION
+snapshot-browser/src/scripts/autosnap
