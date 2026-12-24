@@ -262,7 +262,7 @@ $(() => {
     $(`#sbs-${section}`).on('change', '[data-field]', (e) => {
       const { field } = e.target.dataset;
       edited[section][rowIndex(e.target)][field] = e.target.type == 'checkbox' ? e.target.checked : e.target.value;
-      if (e.target.value == 'custom' && field == 'every') edited[section][rowIndex(e.target)].every = '0 */6 * * *';
+      if (e.target.value == 'custom' && field == 'every') edited[section][rowIndex(e.target)].every = '*/15 * * * *';
       // Another policy keeps other counts, and a custom interval has a field.
       if (['policy', 'every'].includes(field)) draw();
       else showChanges();
