@@ -313,12 +313,12 @@ only `autosnap request`: a page's fields, form-encoded, on stdin, and JSON on st
 | | |
 | --- | --- |
 | `main.go` | the command line, what the pages ask, the pool tables and the file browser |
-| `common.go` | what the others build on: the settings, the pools and what is on them, putting things in place, JSON, running commands, and array start and stop |
+| `common.go` | what the others build on: the settings, what is on a pool, putting things in place, JSON, running commands, and array start and stop |
 | `snapshots.go` | the policies (what is due, what has expired), the Schedules tab and its file, the scheduled run, and take, rename, hold, release and delete |
 | `sanoid.go` | leaving a pool to sanoid |
 | `replicate.go` | one replication, the scheduled ones, and pruning both ends |
 | `remote.go` | remote servers: the list, ssh keys and logins, sending there and fetching back, and what one that logs in here may do |
-| `filesystems.go` | what only btrfs or only zfs does |
+| `filesystems.go` | the pools, and what only btrfs or only zfs does |
 | `actions.go` | the buttons that create, rename and delete, Rollback, Convert, and what is in use |
 | `files.go` | History, Restore and Diff |
 
