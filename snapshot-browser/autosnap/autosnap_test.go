@@ -272,6 +272,15 @@ func TestBtrfs(t *testing.T) {
 		t.Error("read-only or received is wrong")
 	}
 
+	// One that was imported still says where its copies came from.
+	same(t, "not received", app.From, "")
+	b.all = append(b.all, subvol{path: "gone", uuid: "live", parent: "s3"})
+	for _, it := range b.items() {
+		if it.Rel == "gone" && (it.Recv || !it.Snaps[0].Recv || it.From != "box:cold/gone") {
+			t.Error("imported is wrong")
+		}
+	}
+
 	setSizes(items, 700, 300, "qgroupid  rfer excl max_rfer max_excl\n-------- ---- ---- -------- --------\n0/257 100 40 150 none\n0/258 90 8 none none\n")
 	same(t, "sizes", []int64{*root.Used, *root.Free, *app.Used, *app.Free, *app.Snaps[0].Used}, []int64{700, 300, 100, 50, 8})
 	same(t, "not counted", app.Snaps[1].Used, (*int64)(nil))

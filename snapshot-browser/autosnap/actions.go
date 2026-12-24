@@ -374,20 +374,22 @@ func (q *request) pull() (string, error) {
 
 // replicateNow sends one to another pool, or a pool on a remote server.
 func replicateNow(q *request) (any, error) {
+	picked := q.Get("snap") != ""
 	switch {
-	case !q.isOne() || q.rel == "":
+	case q.item == nil || q.rel == "":
 		return nil, errors.New("Pick a dataset or subvolume, not the pool root")
 	case unraid.Stopping():
 		return nil, errArrayStopping
-	case q.item.Recv:
-		return nil, errors.New("This is a received copy; replicate from where it came from")
-	// One snapshot picked to be sent (a manual one, say).
-	case q.Get("snap") != "" && (q.snap == nil || !q.snap.RO):
+	// Any snapshot can be sent, also a received one or one whose subvolume is gone.
+	case picked && (q.snap == nil || !q.snap.RO):
 		return nil, errors.New("Pick a read-only snapshot")
+	// Without one it takes a new one, and the next receive into a copy would fail on that.
+	case !picked && (q.item.Recv || !q.isOne()):
+		return nil, errors.New("This is a received copy: pick one of its snapshots to send")
 	}
 	// An autosnap it takes is marked with the period of the replication schedule there
 	// is for this.
-	r := &replication{from: q.pool, rel: q.rel, every: "daily", want: q.Get("snap"), say: q.say}
+	r := &replication{from: q.pool, rel: q.rel, every: "daily", want: q.Get("snap"), copy: q.item.Recv, say: q.say}
 	schedules := loadSchedules()
 	for _, s := range schedules.Repls {
 		if s.Pool == q.pool.ID && s.Rel == q.rel && s.Target == q.Get("target") {

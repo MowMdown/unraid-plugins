@@ -532,7 +532,8 @@
       } else {
         icons.main = action('hold', 'thumb-tack', 'Hold: keep until released');
       }
-      if (live && sn.ro && !sn.recv && rel !== '' && this.canReplicate)
+      // Any one, also received or with its subvolume gone.
+      if (sn.ro && rel !== '' && this.canReplicate)
         icons.send = action('replicate', 'random', 'Send this snapshot to another pool or a remote server');
       icons.rename = action('renamesnap', 'pencil', 'Rename');
       // Delete and Rollback only in Destructive mode.

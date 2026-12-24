@@ -296,6 +296,9 @@ func (b btrfsPool) items() Items {
 			s.Taken = s.Created
 		}
 		if sv.received != "" {
+			if rel != "" && it.From == "" { // also of one that was imported
+				it.From = b.from(rel)
+			}
 			s.IDs = append(s.IDs, sv.received)
 		}
 		if s.held {

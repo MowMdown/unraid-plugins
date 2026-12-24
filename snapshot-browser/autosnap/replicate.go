@@ -27,6 +27,7 @@ type replication struct {
 	to    target
 	every string                           // the period of an autosnap it takes
 	want  string                           // the snapshot picked to be sent, if any
+	copy  bool                             // the source is a received copy itself
 	say   func(format string, args ...any) // the task window or the log
 	did   func(snap string)                // told of each one sent, if set
 
@@ -262,7 +263,8 @@ func (r *replication) isThere() bool {
 	if r.from.FS == "zfs" {
 		return isDataset(r.place())
 	}
-	return isDir(r.place())
+	// A picked snapshot needs no subvolume.
+	return isDir(r.place()) || r.want != "" && isDir(r.at(r.want))
 }
 
 // isGone says whether a snapshot is gone from the source since it was picked (pruned, or renamed

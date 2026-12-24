@@ -689,7 +689,8 @@ func (t *there) receive(r *replication, send []string, snap string) error {
 		r.say("  the old copy is kept on %s as %s", t.Name, done.Aside)
 	}
 	t.aside = false
-	if r.from.FS == "zfs" && strings.HasPrefix(snap, "autosnap_") {
+	// Not a received copy's: a hold would keep the server it came from from pruning it.
+	if r.from.FS == "zfs" && !r.copy && strings.HasPrefix(snap, "autosnap_") {
 		if err := holdOnly(r.place(), snap, "snapshot-browser:"+t.name()); err != nil {
 			r.say("Could not hold %s: %v", snap, err)
 		}
