@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.23c">
-<!ENTITY md5       "88c0f3d2aea866c0f41363c7ce7b2c47">
+<!ENTITY version   "2026.12.24">
+<!ENTITY md5       "28faefa60a979c90577c22360b4388fd">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,19 @@
 
 <CHANGES>
 ###&version;
+- Added: notifications for received snapshots, and for failed snapshots, replications and tasks
+- Added: Unraid's footer shows copies going to and from remote servers
+- Added: delete plain folders in Destructive mode
+- Changed: Create here is now Import Subvolume (btrfs) or Clone Dataset (zfs)
+- Changed: a remote server is logged out when its access changes
+- Fixed: pruning could delete a replication base while the other pool was away
+- Fixed: a damaged settings file counted as empty and could be overwritten
+- Fixed: root's other SSH keys could be lost when saving remote servers
+- Fixed: a remote btrfs pool could refuse copies after another pool's were deleted
+- Fixed: some failed snapshots, renames, converts and rollbacks were reported as successful
+- Fixed: a scheduled run that keeps crashing alerts once, not every 15 minutes
+
+###2026.12.23c
 - Replication: checking whether a sent snapshot is held can no longer miss the hold
 - lint.sh runs through every plugin with the bash of macOS too
 - The plugin now runs sanoid itself, if it is installed and a pool is set to it in Policy Engine, so it needs no script or cron job of its own. What it takes and prunes shows in the Schedules log
@@ -324,7 +337,7 @@ rm -f /boot/config/plugins/&name;/&name;.cron /boot/config/plugins/&name;/sanoid
 [ -x &emhttp;/scripts/stop-runs ] &amp;&amp; &emhttp;/scripts/stop-runs 20
 # Remote servers can no longer log in; the list stays in remotes.json.
 [ -x &emhttp;/scripts/remote-keys ] &amp;&amp; &emhttp;/scripts/remote-keys --remove
-rm -rf &emhttp; /var/run/snapshot-browser.stopping /var/run/snapshot-browser-auto* /var/run/snapshot-browser-remote*
+rm -rf &emhttp; /var/run/snapshot-browser.stopping /var/run/snapshot-browser-auto* /var/run/snapshot-browser-remote* /var/run/snapshot-browser-notif*
 # Settings, schedules, remote servers (*.json) and the ssh key
 # stay on the flash for a reinstall.
 rm -f /boot/config/plugins/&name;/&name;-*.tgz
