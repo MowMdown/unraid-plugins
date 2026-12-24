@@ -538,11 +538,11 @@ $(() => {
     });
   // cronBad says what is wrong with one ('' when nothing is).
   function cronBad(when) {
-    if (!when || !cronOk(when)) return 'not a cron schedule';
+    if (!when || !cronOk(when)) return 'Not a cron schedule';
     const [minutes, hours] = cronTimes(when);
     const nextHour = hours.some((h) => hours.includes((h + 1) % 24));
     const close = minutes.some((m, i) => (i ? m - minutes[i - 1] : nextHour ? m + 60 - minutes.at(-1) : 60) < 15);
-    return close ? 'more often than every 15 minutes' : '';
+    return close ? 'Cannot run more than every 15 minutes' : '';
   }
   // cronText says in words when a good one runs: every day at 4:00, or every Monday
   // and Wednesday every 20 minutes.

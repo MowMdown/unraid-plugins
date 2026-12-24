@@ -418,7 +418,7 @@ func (r Repl) check(p Policies) error {
 		return fmt.Errorf("Bad period for %s: %s", name, r.Every)
 	}
 	if r.custom() && cronTooOften(r.Every) {
-		return fmt.Errorf("%s: %s comes more often than every 15 minutes, which is how often schedules are checked", name, r.Every)
+		return fmt.Errorf("%s: %s cannot run more than every 15 minutes", name, r.Every)
 	}
 	if _, ok := p.get(r.Dst); !ok && r.Dst != "mirror" {
 		return fmt.Errorf("%s keeps policy %s on the target, which does not exist", name, r.Dst)
