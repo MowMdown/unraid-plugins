@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.23b">
-<!ENTITY md5       "f955585bee0571381ddfa9ab7e5182e6">
+<!ENTITY version   "2026.12.23c">
+<!ENTITY md5       "88c0f3d2aea866c0f41363c7ce7b2c47">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,21 @@
 
 <CHANGES>
 ###&version;
+- Replication: checking whether a sent snapshot is held can no longer miss the hold
+- lint.sh runs through every plugin with the bash of macOS too
+- The plugin now runs sanoid itself, if it is installed and a pool is set to it in Policy Engine, so it needs no script or cron job of its own. What it takes and prunes shows in the Schedules log
+- Policy Engine has a Cron schedule field for it (every 15 minutes unless you change it), checked as you type. Leave it empty to run sanoid yourself
+- Preview in Policy Engine shows what sanoid would take and delete now, without doing it
+- Click the path of sanoid.conf to browse for the file
+- A sanoid.conf that also covers a pool managed by snapshot-browser is refused, so the two never prune the same snapshots
+- Schedules of a pool managed by sanoid show sanoid as their policy
+- Schedules tab: the new Policy Engine section leaves a zfs pool's snapshots to sanoid, which you install and run yourself. This plugin's snapshot schedules then skip that pool, so the two never prune the same snapshots
+- The Snapshots column shows what sanoid.conf keeps on those pools, and Edit in Policy Engine opens that file. It is saved only if sanoid could read it
+- Scheduled replication still runs on those pools: it sends sanoid's snapshots, and holds the one the next send builds on so sanoid can't delete it
+- On zfs, scheduled snapshots are now named as sanoid does (autosnap_2026-12-23_19:00:00_hourly). Ones with the old short names still count and are pruned as before; btrfs names stay the same
+- Schedules read the time of sanoid's snapshots from zfs, as their names can be in UTC
+
+###2026.12.23b
 - Added: coming from sanoid, its snapshots count as the plugin's own, now also those it names _frequently: a schedule goes on from them and prunes them by its policy. Turn sanoid off first
 - Added: syncoid's snapshots show as Syncoid in the Interval column. No schedule sends or deletes them
 - snapshot-browser: remove leftovers of early versions
@@ -287,12 +302,14 @@ find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.
 # whose last run is still going, and a long send must not hold up snapshots.
 echo '# snapshot-browser scheduled snapshots
 */15 * * * * &emhttp;/scripts/autosnap --quiet &gt;/dev/null 2&gt;&amp;1; &emhttp;/scripts/autorepl --quiet &gt;/dev/null 2&gt;&amp;1 &amp;' &gt; /boot/config/plugins/&name;/&name;.cron
+# And the line that runs sanoid, if a pool is left to it (sanoid.cron).
+&emhttp;/scripts/autosanoid --cron-file
 /usr/local/sbin/update_cron
 # A fresh install is not in /var/log/plugins yet, so update_cron leaves
 # our .cron out: add it to the live crontab ourselves, in place of the two
 # lines an older version may have left there.
 if ! crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -q '&name;/scripts/autosnap.*/scripts/autorepl'; then
-  { crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -v -e '&name;/scripts/auto' -e '^# &name; scheduled'; cat /boot/config/plugins/&name;/&name;.cron; } | crontab -c /etc/cron.d -
+  { crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -v -e '&name;/scripts/auto' -e '^# &name; scheduled' -e '^# &name; runs'; cat /boot/config/plugins/&name;/*.cron; } | crontab -c /etc/cron.d -
 fi
 echo "&name; &version; installed"
 </INLINE>
@@ -302,7 +319,7 @@ echo "&name; &version; installed"
 <INLINE>
 # Stop the cron entry first, then any run still going (autosnap stops
 # between steps, replication takes back its half-received copy).
-rm -f /boot/config/plugins/&name;/&name;.cron
+rm -f /boot/config/plugins/&name;/&name;.cron /boot/config/plugins/&name;/sanoid.cron
 /usr/local/sbin/update_cron
 [ -x &emhttp;/scripts/stop-runs ] &amp;&amp; &emhttp;/scripts/stop-runs 20
 # Remote servers can no longer log in; the list stays in remotes.json.
