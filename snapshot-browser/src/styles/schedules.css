@@ -51,6 +51,11 @@
   min-width: 0;
   margin: 0;
 }
+#sbs input.cron {
+  width: 9em;
+  min-width: 0;
+  margin: 0 0 0 6px;
+}
 #sbs input.pn {
   width: 10em;
   min-width: 0;

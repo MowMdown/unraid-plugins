@@ -169,6 +169,8 @@ func TestSchedulesFile(t *testing.T) {
 		`{"jobs":[{"pool":"c","rel":"a","policy":"custom"},{"pool":"c","rel":"a/","policy":"custom"}]}`:                        "c/a has two schedules",
 		`{"repls":[{"pool":"c","rel":"a","target":"c"}]}`:                                                                      "Bad replication: c/a to c",
 		`{"repls":[{"pool":"c","rel":"a","target":"d"}]}`:                                                                      "Bad period for c/a to d: ",
+		`{"repls":[{"pool":"c","rel":"a","target":"d","every":"0 0 31 2 *"}]}`:                                                 "Bad period for c/a to d: 0 0 31 2 *",
+		`{"repls":[{"pool":"c","rel":"a","target":"d","every":"0 25 * * *"}]}`:                                                 "Bad period for c/a to d: 0 25 * * *",
 		`{"repls":[{"pool":"c","rel":"a","target":"d","every":"daily","dst":"gone"}]}`:                                         "c/a to d keeps policy gone on the target, which does not exist",
 		`{"repls":[{"pool":"c","rel":"a","target":"d","every":"daily"},{"pool":"c","rel":"a","target":"d","every":"weekly"}]}`: "c/a to d is there twice",
 	} {
@@ -456,6 +458,28 @@ func TestCron(t *testing.T) {
 	for when, want := range map[string]string{"0 0 * * 7": "0 0 * * 0", "0 0 * * 5-7": "0 0 * * 0,5,6", "0 0 * * 1-7/3": "0 0 * * 0,1,4", "0 0 * * 1-5": "0 0 * * 1-5", "0 0 * * *": "0 0 * * *"} {
 		same(t, when, cronDays(when), want)
 	}
+}
+
+func TestCronLast(t *testing.T) {
+	in(t, "America/New_York")
+	now := at("2026-12-24 10:07") // a Thursday
+	for when, want := range map[string][2]string{
+		"0 */6 * * *":       {"2026-12-24 06:00", "hourly"},
+		"*/20 * * * *":      {"2026-12-24 10:00", "frequent"},
+		"7 10 * * *":        {"2026-12-24 10:07", "daily"},
+		"8 10 * * *":        {"2026-12-23 10:08", "daily"},
+		"30 2 * * 7":        {"2026-12-20 02:30", "weekly"},
+		"0 3 * * 1-5":       {"2026-12-24 03:00", "daily"},
+		"0 0 15 * *":        {"2026-12-15 00:00", "monthly"},
+		"0 0 1 * 3":         {"2026-12-23 00:00", "daily"}, // either
+		"0 0 1 1,7 *":       {"2026-07-01 00:00", "monthly"},
+		"0 0 29 2 *":        {"2024-02-29 00:00", "monthly"},
+		"15,45 22-23 * * *": {"2026-12-23 23:45", "frequent"},
+	} {
+		same(t, when, cronLast(when, now), at(want[0]).Unix())
+		same(t, when, cronPeriod(when), want[1])
+	}
+	same(t, "never", cronLast("0 0 31 2 *", now), int64(0))
 }
 
 const sanoidText = `# a comment

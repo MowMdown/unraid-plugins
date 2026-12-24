@@ -694,7 +694,7 @@ func (s *scheduled) send(rel string) (int, error) {
 	if rel != s.Rel {
 		of = label(s.Pool, rel) + " @ "
 	}
-	r := &replication{from: s.from, rel: rel, every: s.Every, say: func(format string, args ...any) {
+	r := &replication{from: s.from, rel: rel, every: s.period(), say: func(format string, args ...any) {
 		// The log has a line for each one sent, and what was passed over.
 		if strings.HasPrefix(format, "  skipped") || strings.HasPrefix(format, "Could not hold") {
 			s.say("%s: %s%s", s.called, of, strings.TrimSpace(fmt.Sprintf(format, args...)))
@@ -724,7 +724,11 @@ func (s *scheduled) send(rel string) (int, error) {
 
 // due: the newest snapshot both ends have is from before this period.
 func (s *scheduled) due(snaps Snaps) (bool, error) {
-	since := periodStart(s.Every, s.now)
+	since := s.since(s.now)
+	// What a custom one sent can be from before its time, as that is not when a period begins.
+	if s.custom() && s.last.OK && s.last.Time-s.last.Secs >= since {
+		return false, nil
+	}
 	both := []string{}
 	if s.remote != nil {
 		// Not asked again once a run sent it one this period.
@@ -779,7 +783,7 @@ func (s *scheduled) pruneSource(rel string) (int, error) {
 	return s.runner.prune(s.from, s.pools, items, []string{rel}, s.called, func(snaps Snaps) []string {
 		of := []Snap{}
 		for _, one := range snaps {
-			if period, _, _ := one.autosnap(); period == s.Every && (!short || shortRe.MatchString(one.Name)) {
+			if period, _, _ := one.autosnap(); period == s.period() && (!short || shortRe.MatchString(one.Name)) {
 				of = append(of, one)
 			}
 		}

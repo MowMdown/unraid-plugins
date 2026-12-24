@@ -393,7 +393,7 @@ func replicateNow(q *request) (any, error) {
 	schedules := loadSchedules()
 	for _, s := range schedules.Repls {
 		if s.Pool == q.pool.ID && s.Rel == q.rel && s.Target == q.Get("target") {
-			r.every = s.Every
+			r.every = s.period()
 		}
 	}
 	var err error

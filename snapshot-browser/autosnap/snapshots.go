@@ -284,8 +284,28 @@ type Repl struct {
 	Enabled   bool   `json:"enabled"`
 	Recursive bool   `json:"recursive"`
 	Quiet     bool   `json:"quiet"`
-	Every     string `json:"every"`
+	Every     string `json:"every"` // one of sendEvery, or a cron schedule
 	Dst       string `json:"dst"`
+}
+
+var sendEvery = []string{"frequent", "hourly", "daily", "weekly", "monthly"}
+
+func (r Repl) custom() bool { return cronOK(r.Every) }
+
+// period is what the autosnaps it takes are marked with.
+func (r Repl) period() string {
+	if r.custom() {
+		return cronPeriod(r.Every)
+	}
+	return r.Every
+}
+
+// since is when it last had to run, up to t.
+func (r Repl) since(t time.Time) int64 {
+	if r.custom() {
+		return cronLast(r.Every, t)
+	}
+	return periodStart(r.Every, t)
 }
 
 // Schedules is all of schedules.json.
@@ -388,7 +408,7 @@ func (r Repl) check(p Policies) error {
 	if !poolRe.MatchString(r.Pool) || !relRe.MatchString(r.Rel) || !target {
 		return fmt.Errorf("Bad replication: %s", name)
 	}
-	if !slices.Contains([]string{"frequent", "hourly", "daily", "weekly"}, r.Every) {
+	if !slices.Contains(sendEvery, r.Every) && (!r.custom() || r.since(time.Now()) == 0) {
 		return fmt.Errorf("Bad period for %s: %s", name, r.Every)
 	}
 	if _, ok := p.get(r.Dst); !ok && r.Dst != "mirror" {

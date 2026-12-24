@@ -81,17 +81,19 @@ func cronParts(field string) ([]cronPart, bool) {
 	return list, true
 }
 
+// cronLimits: minute, hour, day, month and weekday (0 and 7 are Sunday).
+var cronLimits = [5][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 7}}
+
 // cronOK: five fields of numbers, * / - and , (cronOk in schedules.js is the same).
 // Strict, as one bad line could cost the server its whole crontab.
 func cronOK(when string) bool {
 	fields := strings.Split(when, " ")
-	limits := [][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 7}}
-	if len(fields) != len(limits) {
+	if len(fields) != len(cronLimits) {
 		return false
 	}
 	for i, f := range fields {
 		parts, good := cronParts(f)
-		if !good || slices.ContainsFunc(parts, func(p cronPart) bool { return !p.all && (p.from < limits[i][0] || p.to > limits[i][1]) }) {
+		if !good || slices.ContainsFunc(parts, func(p cronPart) bool { return !p.all && (p.from < cronLimits[i][0] || p.to > cronLimits[i][1]) }) {
 			return false
 		}
 	}
@@ -120,6 +122,63 @@ func cronDays(when string) string {
 	sort.Strings(days)
 	fields[4] = strings.Join(days, ",")
 	return strings.Join(fields, " ")
+}
+
+// cronTimes lists what each field of a good one stands for.
+func cronTimes(when string) (times [5][]int) {
+	for i, f := range strings.Split(cronDays(when), " ") {
+		parts, _ := cronParts(f)
+		for n := cronLimits[i][0]; n <= cronLimits[i][1]; n++ {
+			if slices.ContainsFunc(parts, func(p cronPart) bool {
+				if p.all {
+					p.from, p.to = cronLimits[i][0], cronLimits[i][1]
+				}
+				return n >= p.from && n <= p.to && (n-p.from)%p.step == 0
+			}) {
+				times[i] = append(times[i], n)
+			}
+		}
+	}
+	return times
+}
+
+// cronLast is the last time it came, up to t; 0 when it never does (February 31).
+func cronLast(when string, t time.Time) int64 {
+	times, fields := cronTimes(when), strings.Split(when, " ")
+	// With both a day and a weekday, cron takes either.
+	either := fields[2][0] != '*' && fields[4][0] != '*'
+	y, m, d := t.Date()
+	for back := range 8*366 + 1 { // February 29 can be 8 years apart
+		day := time.Date(y, m, d-back, 12, 0, 0, 0, t.Location())
+		date, weekday := slices.Contains(times[2], day.Day()), slices.Contains(times[4], int(day.Weekday()))
+		if !slices.Contains(times[3], int(day.Month())) || !(date && weekday || either && (date || weekday)) {
+			continue
+		}
+		for _, hour := range slices.Backward(times[1]) {
+			for _, minute := range slices.Backward(times[0]) {
+				if at := time.Date(y, m, d-back, hour, minute, 0, 0, t.Location()); !at.After(t) {
+					return at.Unix()
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// cronPeriod is the period closest to how often it comes.
+func cronPeriod(when string) string {
+	times, fields := cronTimes(when), strings.Split(when, " ")
+	switch {
+	case len(times[0]) > 1:
+		return "frequent"
+	case len(times[1]) > 1:
+		return "hourly"
+	case len(times[4]) == 1 && fields[2] == "*":
+		return "weekly"
+	case len(times[2]) == 1 && fields[4] == "*":
+		return "monthly"
+	}
+	return "daily"
 }
 
 // writeSanoidCron writes the cron line that runs sanoid, there only while a pool is left to

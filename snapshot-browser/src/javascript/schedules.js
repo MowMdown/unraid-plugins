@@ -4,7 +4,9 @@ $(() => {
   const { esc, icon, option, poolName, two, later, info, success, ask, post } = sb;
 
   const PERIODS = ['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'];
-  const EVERY = { frequent: 'every 15 min', hourly: 'hourly', daily: 'daily', weekly: 'weekly' };
+  const EVERY = { frequent: 'every 15 min', hourly: 'hourly', daily: 'daily', weekly: 'weekly', monthly: 'monthly' };
+  // A replication's interval is one of those, or a cron schedule.
+  const everyText = (every) => EVERY[every] || `cron ${every}`;
   // Each section is applied and reset on its own.
   const SECTIONS = ['jobs', 'policies', 'repls'];
 
@@ -125,10 +127,8 @@ $(() => {
       )}
       ${checkbox('recursive', repl.recursive, recursive)}
       ${checkbox('quiet', repl.quiet, 'Skip while the source or target disks sleep')}
-      ${select(
-        'every',
-        Object.keys(EVERY).map((e) => option(e, EVERY[e], e == repl.every)),
-      )}
+      <td><select data-field="every">${Object.keys(EVERY).map((e) => option(e, EVERY[e], e == repl.every)).join('')}
+        ${option('custom', 'custom (cron)', !EVERY[repl.every])}</select>${EVERY[repl.every] ? '' : cronInput(repl.every)}</td>
       ${select(
         'dst',
         prune.map((p) => option(p, p == 'mirror' ? 'Mirror source' : p, p == repl.dst)),
@@ -138,6 +138,8 @@ $(() => {
         ${button('remove', 'trash', 'Remove replication schedule (the replications stay)')}</td>
       <td>${lastRun(repl)}</td></tr>`;
   }
+  const cronInput = (when) =>
+    `<input type="text" class="cron" value="${esc(when)}" title="Cron: minute, hour, day, month, weekday">`;
   // What the source of a replication keeps when no snapshot schedule prunes it.
   function sourceNote(repl) {
     if (bySanoid(repl.pool)) return '';
@@ -256,11 +258,16 @@ $(() => {
     $(`#sbs-${section}`).on('change', '[data-field]', (e) => {
       const { field } = e.target.dataset;
       edited[section][rowIndex(e.target)][field] = e.target.type == 'checkbox' ? e.target.checked : e.target.value;
-      // Another policy keeps other counts.
-      if (field == 'policy') draw();
+      if (e.target.value == 'custom' && field == 'every') edited[section][rowIndex(e.target)].every = '0 */6 * * *';
+      // Another policy keeps other counts, and a custom interval has a field.
+      if (['policy', 'every'].includes(field)) draw();
       else showChanges();
     }),
   );
+  $('#sbs-repls').on('input', '.cron', (e) => {
+    edited.repls[rowIndex(e.target)].every = e.target.value.trim().replace(/\s+/g, ' ');
+    showChanges();
+  });
   // Counts: a policy's, or a custom schedule's own.
   $('#sbs-jobs,#sbs-policies').on('input change', '[data-period]', (e) => {
     const { policy, job, period } = e.target.dataset;
@@ -435,7 +442,7 @@ $(() => {
     const lines = repls.map((repl) => {
       const mirrors = repl.dst == 'mirror' ? ', and the target mirrors that' : '';
       return `<b>${esc(label(repl))}</b> → <b>${esc(targetName(repl.target))}</b>: the next replication deletes its
-        ${EVERY[repl.every]} autosnaps on the source but the newest one sent${mirrors}`;
+        ${EVERY[repl.every] || 'own'} autosnaps on the source but the newest one sent${mirrors}`;
     });
     return `<br><br><b>These are still replicated, with no snapshot schedule left:</b><br>${lines.join('<br>')}<br>
       To keep them, press Cancel, then Reset, and turn the schedule off instead of removing it.`;
@@ -447,9 +454,14 @@ $(() => {
       applyPoliciesFirst(unsaved.dst);
       return null;
     }
+    const bad = edited.repls.find(({ every }) => !EVERY[every] && (!every || !cronOk(every)));
+    if (bad) {
+      info('Not a cron schedule', `${label(bad)}: give five fields of numbers, * / - and , such as 0 */6 * * *`);
+      return null;
+    }
     const lines = edited.repls.map((repl) => {
       const prune = repl.dst == 'mirror' ? 'target mirrors source' : `target policy ${repl.dst}`;
-      const what = [...flags(repl), EVERY[repl.every], prune];
+      const what = [...flags(repl), everyText(repl.every), prune];
       return `<b>${esc(label(repl))}</b> → <b>${esc(targetName(repl.target))}</b>${repl.recursive ? ' (recursive)' : ''}:
         ${esc(what.join(', '))}`;
     });

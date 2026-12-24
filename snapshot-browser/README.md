@@ -145,9 +145,10 @@ builds on it. Without sanoid it is held too, so it is still there after the
 other pool was away; deleting the replication schedule to that pool releases it.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
-the same kind, every 15 minutes, hourly, daily or weekly, optionally
-recursive. The same cron check runs it (`scripts/autosnap replicate`) after the snapshots
-are taken, in the background and with its own lock, so a long send never holds
+the same kind, every 15 minutes, hourly, daily, weekly, monthly or on a cron
+schedule of your own (checked every 15 minutes), optionally recursive. The same
+cron check runs it (`scripts/autosnap replicate`) after the snapshots are taken,
+in the background and with its own lock, so a long send never holds
 up snapshots. Each one runs once its period has begun and sends the source's
 new autosnaps, under the same names; one that is pruned while it waits to be
 sent is skipped. The target's **Prune
