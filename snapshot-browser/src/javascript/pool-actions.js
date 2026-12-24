@@ -2,7 +2,7 @@
 // data-a in pool-table.js, called with the table, the row's subvolume or
 // dataset (rel), its snapshot and, on a plain folder's row, the folder.
 (() => {
-  const { esc, count, poolName, when, ask, error, info, success } = sb;
+  const { esc, count, atName, poolName, when, ask, error, info, success } = sb;
   const { askSnapshot, askCreate, askReplicate, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
   const { sentTo } = SbPoolTable;
 
@@ -78,7 +78,7 @@
       askCreate({ ...names, pool, fs: table.data.fs, place, list }, (snap, name) =>
         table.post({ cmd: 'restorevol', rel, snap, name }, (reply) => {
           if (reply.task) {
-            runTask(table, reply, `Create ${rel} here`);
+            runTask(table, reply, `${table.zfs ? 'Clone' : 'Import'} ${atName(table.data.fs, rel)}`);
             return;
           }
           table.expand([rel]);
@@ -117,8 +117,8 @@
           are deleted.`;
       else if (fetched) text = `This deletes the snapshot fetched for <b>${esc(fetched)}</b>.`;
       else if (!table.zfs && n)
-        text += ` Its ${count(n, 'snapshot')} ${n == 1 ? 'stays' : 'stay'} in .snapshots, and Create here can bring it
-          back from ${n == 1 ? 'it' : 'them'}.`;
+        text += ` Its ${count(n, 'snapshot')} ${n == 1 ? 'stays' : 'stay'} in .snapshots, and Import Subvolume can
+          bring it back from ${n == 1 ? 'it' : 'them'}.`;
       askTyped(`Delete ${esc(rel)}?`, text, rel, () => table.post({ cmd: 'delete', rel }, reload(table)));
     },
 

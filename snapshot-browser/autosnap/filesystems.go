@@ -306,7 +306,7 @@ func (b btrfsPool) items() Items {
 	}
 	for _, it := range items {
 		sort.SliceStable(it.Snaps, func(i, j int) bool { return it.Snaps[i].Taken < it.Snaps[j].Taken })
-		// Made from one of its own snapshots (Create here, Rollback): the newer ones
+		// Made from one of its own snapshots (Import Subvolume, Rollback): the newer ones
 		// are ahead of it, except those taken of it since.
 		sv, past := subvols[it], false
 		for i := range it.Snaps {

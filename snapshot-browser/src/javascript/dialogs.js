@@ -1,7 +1,7 @@
 // The popups that both the pool tables (pools.js) and the file browser
 // (browse.js) open: pick a snapshot, take one, restore, replicate.
 (() => {
-  const { esc, option, poolName, baseName, kindOf, two, day, stamp, info, ask, post } = sb;
+  const { esc, option, poolName, baseName, kindOf, atName, two, day, stamp, info, ask, post } = sb;
 
   // ---- Snapshot picker ----
   // Source (this pool, or one its snapshots were replicated to), Date, then
@@ -147,7 +147,7 @@
     setTimeout(() => $('#sb-name').focus(), 50);
   }
 
-  // ---- Create here: one with only snapshots here ----
+  // ---- Import Subvolume, Clone Dataset: one with only snapshots here ----
 
   // askCreate makes a writable one from a snapshot in list; gives create the
   // key of the snapshot and, on zfs, the new dataset's name.
@@ -157,18 +157,18 @@
     const text = `Makes a writable ${kindOf(fs)} on <b>${esc(poolName(pool))}</b> from the snapshot below.
       Its snapshots are left as they are, so a replication into them keeps working.
       <br><br>${picker(list, pool)}`;
-    const title = `Create ${esc(rel)} here`;
-    const common = { customClass: 'sb-pickw', confirmButtonText: 'Create here' };
+    const common = { customClass: 'sb-pickw', confirmButtonText: zfs ? 'Clone' : 'Import' };
     if (zfs) {
       const about = `New dataset name (it is a zfs clone: the snapshot cannot be pruned while the clone exists,
         until you run <b>zfs promote</b> on it):`;
-      ask({ ...common, title, type: 'input', inputValue: name, text: text + about }, (typed) => {
+      ask({ ...common, title: `Clone ${esc(rel)}?`, type: 'input', inputValue: name, text: text + about }, (typed) => {
         const snap = picked();
         if (typed.trim()) create(snap, typed.trim());
       });
     } else {
       const about = `It is created at <b>${esc(place)}</b>.`;
-      ask({ ...common, title: `${title}?`, type: 'info', text: text + about }, () => create(picked()));
+      const title = `Import ${esc(atName(fs, rel))}?`;
+      ask({ ...common, title, type: 'info', text: text + about }, () => create(picked()));
     }
     wirePicker(list, pool);
   }

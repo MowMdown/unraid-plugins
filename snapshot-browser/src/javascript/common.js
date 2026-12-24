@@ -26,9 +26,13 @@ window.sb = (() => {
   const trimSlash = (path) => (path || '').replace(/\/+$/, '');
   const parentOf = (path) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
   const kindOf = (fs) => (fs == 'zfs' ? 'dataset' : 'subvolume');
+  // A btrfs subvolume's name in a text: folder/@data. Only shown, never sent.
+  const atName = (fs, rel) => (fs == 'zfs' ? rel : rel.replace(/[^/]*$/, '@$&'));
+  // What makes a writable one where a pool only has snapshots of it.
+  const createText = (fs) => (fs == 'zfs' ? 'Clone Dataset' : 'Import Subvolume');
   // The tooltip of a ghost row: received, or a deleted btrfs subvolume.
   const notHere = (fs) =>
-    `This ${kindOf(fs)} doesn't exist here, but this pool has snapshots of it. Create here makes a writable copy.`;
+    `This ${kindOf(fs)} doesn't exist here, but this pool has snapshots of it. ${createText(fs)} makes a writable copy.`;
 
   function size(bytes) {
     if (bytes === null || bytes === undefined) return '';
@@ -158,6 +162,8 @@ window.sb = (() => {
       trimSlash,
       parentOf,
       kindOf,
+      atName,
+      createText,
       notHere,
       size,
       two,

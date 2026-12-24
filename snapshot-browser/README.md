@@ -21,7 +21,7 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
     the old name back. Only this plugin goes by it: `btrfs subvolume delete`
     still works. A held one takes none of the policy's counts, and once released
     the schedule prunes it as any other. One not replicated yet isn't sent while
-    held. Deleting the subvolume leaves it, and Create here can use it
+    held. Deleting the subvolume leaves it, and Import Subvolume can use it
 - **Destructive mode** (switch above the table, off by default) shows Delete,
   and on each snapshot **Rollback**. zfs keeps what the dataset was as
   `<name>_rollback_<time>` beside it (not mounted, so it isn't a share),
@@ -57,9 +57,9 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   base**, is blue with a link icon, and Prune keeps it unless you tick *Also
   delete replication bases*
 - Snapshots received from another pool or server, or left by a deleted btrfs
-  subvolume, show as a ghost row with **Create here**, which makes a
-  writable subvolume (btrfs) or a clone (zfs) from one of them. The row is only
-  on the pools that hold such snapshots
+  subvolume, show as a ghost row with **Import Subvolume** (btrfs) or
+  **Clone Dataset** (zfs), which makes a writable one from one of them. The row
+  is only on the pools that hold such snapshots
 
 ## Snapshot Browser (Settings → User Utilities)
 
@@ -264,8 +264,9 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - Deleted files and folders still in a snapshot show as gray rows where they
   were, and can be restored in place (newest 50 snapshots checked); a deleted
   folder opens its copy in the snapshot
-- The same ghost rows as in the Snapshot Browser, with **Create here**, in the
-  folder they would be in; one from a remote server shows as `<server>/<rel>`
+- The same ghost rows as in the Snapshot Browser, with **Import Subvolume** or
+  **Clone Dataset**, in the folder they would be in; one from a remote server
+  shows as `<server>/<rel>`
 
 Restores and replicates run as Unraid background tasks, so they can't time out.
 

@@ -2,7 +2,7 @@
 // server holds from this one, the pool here to fetch it into, and what to do
 // with it once it is here.
 (() => {
-  const { esc, option, poolName, baseName, info, error, ask, post, pickRow, dayOptions } = sb;
+  const { esc, option, poolName, baseName, kindOf, atName, info, error, ask, post, pickRow, dayOptions } = sb;
 
   // The day in an autosnap_ name, or a held one's (hold_).
   function dayIn(snap) {
@@ -88,7 +88,7 @@
       const live = reply.live?.[target]?.includes(copy.rel);
       const actions = live
         ? { next: 'Restore a copy next to it' }
-        : { restore: `Restore ${baseName(copy.rel)}` };
+        : { restore: `Restore ${atName(copy.fs, baseName(copy.rel))}` };
       actions.keep = 'Only fetch the snapshot';
       const options = Object.entries(actions).map(([action, label]) => option(action, label, action == was));
       $('#sbm-action').html(options.join(''));
@@ -96,7 +96,7 @@
       const { action } = picked();
       const notes = {
         next: 'Creates a new copy next to existing data, nothing overwritten.',
-        restore: `Makes a writable <b>${esc(copy.rel)}</b> there.`,
+        restore: `Imports <b>${esc(atName(copy.fs, copy.rel))}</b> as a writable ${kindOf(copy.fs)}.`,
         keep: 'Only the snapshot is fetched, to browse or restore from later.',
       };
       const none = `<span class="sb-warn">No ${esc(copy.fs)} pool here to restore into.</span>`;

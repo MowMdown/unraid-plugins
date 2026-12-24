@@ -403,7 +403,11 @@ func rollback(q *request) (any, error) {
 	case !q.isOne() || q.snap == nil && q.away == nil:
 		return nil, errUnknownSnapshot
 	case q.item.Recv:
-		return nil, errors.New("This is a received copy: use Create here instead")
+		use := "Import Subvolume"
+		if q.pool.FS == "zfs" {
+			use = "Clone Dataset"
+		}
+		return nil, fmt.Errorf("This is a received copy: use %s instead", use)
 	case q.item.Prev != "":
 		return nil, errors.New("Revert it first")
 	}

@@ -2,7 +2,7 @@
 // tree, each with its snapshots grouped by day. What the icons on the rows do
 // is in pool-actions.js; the toolbar around the tables in pools.js.
 (() => {
-  const { esc, icon, count, poolName, placeName, baseName, kindOf, notHere, size, day, dayName, when } = sb;
+  const { esc, icon, count, poolName, placeName, baseName, kindOf, notHere, createText, size, day, dayName, when } = sb;
   const { browseLink, post } = sb;
 
   // Holds of the replication, on the last autosnap sent to a remote server:
@@ -375,11 +375,11 @@
       // An orphan opens its folder in .snapshots, with those it is restored from.
       const stored = it.orphan && this.data.store;
       const icons = { browse: browseLink(it.mnt || (stored ? `${this.data.store}/${rel}` : null)) };
-      // A received copy only has Create here (and, zfs, Delete): snapshotting or
-      // renaming it would break the next incremental receive. A zfs
-      // one a rollback set aside is only reverted to or deleted.
+      // A received copy only has Import Subvolume, or on zfs Clone Dataset and
+      // Delete: snapshotting or renaming it would break the next incremental
+      // receive. A zfs one a rollback set aside is only reverted to or deleted.
       const live = !it.store && !it.recv && !prev;
-      if (it.recv && Object.keys(it.snaps).length) icons.main = action('restorevol', 'plus', 'Create here');
+      if (it.recv && Object.keys(it.snaps).length) icons.main = action('restorevol', 'plus', createText(this.data.fs));
       if (live) icons.main = action('snapshot', 'camera', 'Snapshot');
       // The pool itself is never sent: what is next to its camera is free.
       if (root && this.data.quota == 'off')
