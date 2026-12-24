@@ -9,7 +9,7 @@
 # stopping the array for longer than that.
 # The logins kept open to remote servers (include/ssh.php) close last, once
 # nothing uses them.
-# shellcheck disable=SC2317 # called by the trap
+# shellcheck disable=SC2317,SC2329 # called by the trap
 close_logins() {
     local s
     for s in /var/run/snapshot-browser-ssh-*; do

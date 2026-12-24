@@ -75,7 +75,7 @@ send_one() {
 hold_sent() {
     [ "$fs" = zfs ] && [[ $1 == autosnap_* ]] || return 0
     local tag="snapshot-browser:$to" holds snap
-    held() { zfs holds -H "$1" | cut -f2 | grep -qxF -- "$tag"; }
+    held() { zfs holds -H "$1" | cut -f2 | grep -xF -- "$tag" >/dev/null; }
     held "$src@$1" || zfs hold "$tag" "$src@$1" || { say "Could not hold $1"; return 0; }
     while IFS=$'\t' read -r holds snap; do
         if [ "$holds" != 0 ] && [ "$snap" != "$src@$1" ] && held "$snap"; then zfs release "$tag" "$snap"; fi
