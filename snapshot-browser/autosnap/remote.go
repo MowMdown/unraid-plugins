@@ -670,7 +670,9 @@ func (t *there) receive(r *replication, send []string, snap string) error {
 	if t.aside {
 		request = append(request, "aside")
 	}
-	got, err := t.stream(send, request)
+	count, ended := showMoving(t.Name, r.source(), true)
+	got, err := t.stream(send, request, count)
+	ended(err)
 	if err != nil {
 		return fmt.Errorf("send of %s: %w", snap, err)
 	}
@@ -705,7 +707,7 @@ type arrived struct {
 
 // stream sends the output of a command as the input of a request, and checks that
 // all of it arrived.
-func (t *there) stream(send, request []string) (got arrived, err error) {
+func (t *there) stream(send, request []string, count io.Writer) (got arrived, err error) {
 	sender, server := long(send...), long(t.ssh(loginWait, request...)...)
 	out, err := sender.StdoutPipe()
 	if err != nil {
@@ -728,7 +730,7 @@ func (t *there) stream(send, request []string) (got arrived, err error) {
 		return got, err
 	}
 	sum := sha256.New()
-	n, broken := io.CopyBuffer(io.MultiWriter(in, sum), out, make([]byte, 1<<20))
+	n, broken := io.CopyBuffer(io.MultiWriter(in, sum, count), out, make([]byte, 1<<20))
 	_ = out.Close() // ends the send when the server broke off
 	sendErr := sent()
 	_ = in.Close()
@@ -1615,7 +1617,7 @@ func (s *server) receive(kind, parent, from, aside string) error {
 	if err != nil {
 		return err
 	}
-	count, done := s.showMoving(false)
+	count, done := showMoving(s.peer, label(s.ID, s.rel), false)
 	got, err := takeIn(argv, count)
 	done(err)
 	if err != nil {
@@ -1688,7 +1690,7 @@ func (s *server) btrfsReceive() ([]string, error) {
 	return []string{"btrfs", "receive", "-q", s.dir()}, os.WriteFile(s.mark(), nil, 0o644)
 }
 
-// moving is what javascript/footer.js shows of a copy that is coming in, or going back. At is the
+// moving is what javascript/footer.js shows of a copy that is coming in or going out. At is the
 // time here, as a page also gets the last message sent before it was opened.
 type moving struct {
 	ID    int    `json:"id"`
@@ -1707,11 +1709,11 @@ func (c *counter) Write(b []byte) (int, error) { c.Add(int64(len(b))); return le
 
 // showMoving tells the open pages every 2 seconds how much went to count, and at done how it
 // ended. The copy never waits for that.
-func (s *server) showMoving(back bool) (count *counter, done func(err error)) {
+func showMoving(peer, name string, back bool) (count *counter, done func(err error)) {
 	const every = 2 // seconds
 	count = &counter{}
 	show := func(speed int64, done string) {
-		raw, _ := json.Marshal(moving{os.Getpid(), time.Now().Unix(), s.peer, back, label(s.ID, s.rel), size(count.Load()), size(speed), done})
+		raw, _ := json.Marshal(moving{os.Getpid(), time.Now().Unix(), peer, back, name, size(count.Load()), size(speed), done})
 		_ = unraid.Publish("snapshot-browser-moving", string(raw))
 	}
 	stop, stopped := make(chan struct{}), make(chan struct{})
@@ -1932,7 +1934,7 @@ func (s *server) sendBack(parent string) error {
 	} else if parent != "" {
 		argv = append(argv, "-i", "@"+parent)
 	}
-	count, done := s.showMoving(true)
+	count, done := showMoving(s.peer, label(s.ID, s.rel), true)
 	cmd := long(append(argv, at+s.snap)...)
 	cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, count), os.Stderr
 	err = cmd.Run()

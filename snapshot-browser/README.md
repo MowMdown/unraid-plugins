@@ -223,6 +223,8 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   around it are sshd's own; with `LogLevel VERBOSE` it writes two per request.
   At the end of its `sshd_config`, `Match Address <the other server>` with
   `LogLevel INFO` under it leaves only the logins.
+- **Footer**: on every page of Unraid, what is being sent to a remote server or
+  received from one, with its size and speed.
 - **Notifications**: Unraid shows one for each snapshot received here, and when a
   scheduled snapshot, a replication, a receive or a task fails: a warning when a
   pool or server is not there or a receive was cut off, an alert for the rest. A
@@ -304,7 +306,7 @@ Where things are, in `src/`:
 | | |
 | --- | --- |
 | `*.page` | the tabs, as Unraid finds them: markup and help text only (`SnapshotManagerAdditions` adds to Unraid's footer, file browser and Main page) |
-| `javascript/`, `styles/` | one file for each page; `common.js` and `dialogs.js` are shared, and `footer.js` shows on every page of Unraid what a remote server is sending here or getting back |
+| `javascript/`, `styles/` | one file for each page; `common.js` and `dialogs.js` are shared, and `footer.js` shows on every page of Unraid what is being sent to a remote server or received from one |
 | `include/` | the pool tables, loading the scripts and styles, and `actions.php`, which passes what a page posts on to the engine and gives it the answer |
 | `scripts/autosnap` | the engine, built from `autosnap/` (below) |
 | `scripts/snapshot-browser-task` | shows what the engine says in one of Unraid's task windows |

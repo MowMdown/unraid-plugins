@@ -1,5 +1,5 @@
-// In Unraid's footer, on every page: the copies that remote servers are sending here now, or
-// getting back for a restore there. The engine sends a message for each every 2 seconds
+// In Unraid's footer, on every page: the copies that go to a remote server now, or come from one,
+// and those one gets back for a restore there. The engine sends a message for each every 2 seconds
 // (showMoving in remote.go).
 (() => {
   const opened = Number(document.currentScript.dataset.now); // the server's time
