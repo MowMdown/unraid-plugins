@@ -141,7 +141,8 @@ Replication still sends sanoid's autosnaps and prunes its targets, so leave
 replicated copies out of `sanoid.conf`. Held snapshots can't be deleted by
 sanoid. That includes the last one sent by a scheduled replication, to a remote
 server or (`snapshot-browser:./<pool>`) another pool here, as the next send
-builds on it.
+builds on it. Without sanoid it is held too, so it is still there after the
+other pool was away; deleting the replication schedule to that pool releases it.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily or weekly, optionally

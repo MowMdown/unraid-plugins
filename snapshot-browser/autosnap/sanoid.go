@@ -607,12 +607,6 @@ func setSanoid(q *request) (any, error) {
 		return nil, fmt.Errorf("Cannot save the cron schedule: %w", err)
 	}
 	unraid.UpdateCron()
-	// Back here: our own pruning keeps the bases, so their holds go.
-	for _, id := range was {
-		if p, mounted := findPool(q.pools, id); mounted && !slices.Contains(set.Sanoid, id) {
-			releaseSent(p.Root, ".")
-		}
-	}
 	return ok, nil
 }
 

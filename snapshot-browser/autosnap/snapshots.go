@@ -496,9 +496,11 @@ func setSchedules(q *request) (any, error) {
 	if err := q.read("policies", &s.Policies, "jobs", &s.Jobs, "repls", &s.Repls); err != nil {
 		return nil, err
 	}
+	was := loadSchedules().Repls
 	if err := s.save(); err != nil {
 		return nil, err
 	}
+	releaseBases(was, s.Repls, mountedPools())
 	return struct {
 		OK bool `json:"ok"`
 		savedSchedules

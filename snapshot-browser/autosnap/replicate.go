@@ -22,14 +22,14 @@ import (
 // replication is one to do. The target is another pool here (here, below) or
 // one on a remote server (there, in remote.go).
 type replication struct {
-	from  Pool
-	rel   string
-	to    target
-	every string                           // the period of an autosnap it takes
-	want  string                           // the snapshot picked to be sent, if any
-	copy  bool                             // the source is a received copy itself
-	say   func(format string, args ...any) // the task window or the log
-	did   func(snap string)                // told of each one sent, if set
+	from   Pool
+	rel    string
+	to     target
+	every  string                           // the period of an autosnap it takes
+	want   string                           // the snapshot picked to be sent, if any
+	noHold bool                             // the source is a copy a remote server sent here, and prunes
+	say    func(format string, args ...any) // the task window or the log
+	did    func(snap string)                // told of each one sent, if set
 
 	// The newest snapshot both have: its names here and there, "" without one.
 	base, there string
@@ -469,6 +469,29 @@ func loadResults() map[string]*replResult {
 // key names a replication schedule: pool/rel>target.
 func (r Repl) key() string { return label(r.Pool, r.Rel) + ">" + r.Target }
 
+// covers says whether it sends what is at rel on a pool to target.
+func (r Repl) covers(pool, rel, target string) bool {
+	return r.Pool == pool && r.Target == target && (r.Rel == rel || r.Recursive && within(rel, r.Rel))
+}
+
+// releaseBases releases the bases (holdBases) that no replication schedule needs any more, off
+// ones counting as schedules.
+func releaseBases(was, now []Repl, pools []Pool) {
+	for _, old := range was {
+		p, mounted := findPool(pools, old.Pool)
+		if !mounted || p.FS != "zfs" || remoteRe.MatchString(old.Target) {
+			continue
+		}
+		for _, h := range holdsOn(p.dataset(old.Rel), "-r") {
+			ds, _, _ := strings.Cut(h.snap, "@")
+			rel := relOf(p.Root, ds)
+			if h.tag == holdPrefix+"./"+old.Target && !slices.ContainsFunc(now, func(r Repl) bool { return r.covers(p.ID, rel, old.Target) }) {
+				_, _ = run("zfs", "release", h.tag, h.snap)
+			}
+		}
+	}
+}
+
 // errNotNow: nothing to do now.
 var errNotNow = errors.New("not due")
 
@@ -585,7 +608,7 @@ func (s *scheduled) run() (string, error) {
 			rels = append(rels, in.Rel)
 		}
 	}
-	// Before what is due: sanoid must not prune the base between two sends.
+	// Before what is due: nothing may prune the base between two sends.
 	s.holdBases(items, rels)
 	if s.only == "" {
 		due, err := s.due(it.Snaps)
@@ -673,7 +696,7 @@ func (s *scheduled) send(rel string) (int, error) {
 	}
 	r := &replication{from: s.from, rel: rel, every: s.Every, say: func(format string, args ...any) {
 		// The log has a line for each one sent, and what was passed over.
-		if strings.HasPrefix(format, "  skipped") {
+		if strings.HasPrefix(format, "  skipped") || strings.HasPrefix(format, "Could not hold") {
 			s.say("%s: %s%s", s.called, of, strings.TrimSpace(fmt.Sprintf(format, args...)))
 		}
 	}}
@@ -731,9 +754,10 @@ func (s *scheduled) due(snaps Snaps) (bool, error) {
 	return true, nil
 }
 
-// holdBases holds what the next sends to a pool here build on, when sanoid prunes the source.
+// holdBases holds what the next sends to a pool here build on (zfs): while that pool is away,
+// pruning can't see that it has it.
 func (s *scheduled) holdBases(items Items, rels []string) {
-	if s.dry || s.here == nil || !s.settings.bySanoid(s.from) {
+	if s.dry || s.here == nil || s.from.FS != "zfs" {
 		return
 	}
 	for _, rel := range rels {

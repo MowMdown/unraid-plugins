@@ -767,7 +767,7 @@ func available(ds string) int64 {
 // ---- Holds ----
 
 // The tag of a hold says whose it is: manual (the Hold button), <server>/<pool> (last sent there)
-// or ./<pool> (base for a pool here, kept from sanoid). Any other is not ours.
+// or ./<pool> (base of a schedule to a pool here). Any other is not ours.
 const (
 	manualHold = "snapshot-browser:manual"
 	holdPrefix = "snapshot-browser:"
@@ -862,8 +862,8 @@ func holdOnly(ds, snap, tag string) error {
 	return nil
 }
 
-// holdBase keeps the base of a replication to another pool here from sanoid, which doesn't know
-// of it. The items are marked by markShared.
+// holdBase keeps the base of a replication to another pool here from being pruned. The items are
+// marked by markShared.
 func (p Pool) holdBase(items Items, rel, target string) error {
 	it := items.get(rel)
 	if it == nil {

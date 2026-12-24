@@ -389,7 +389,7 @@ func replicateNow(q *request) (any, error) {
 	}
 	// An autosnap it takes is marked with the period of the replication schedule there
 	// is for this.
-	r := &replication{from: q.pool, rel: q.rel, every: "daily", want: q.Get("snap"), copy: q.item.Recv, say: q.say}
+	r := &replication{from: q.pool, rel: q.rel, every: "daily", want: q.Get("snap"), noHold: q.item.Recv && serverOf(q.item.From) != "", say: q.say}
 	schedules := loadSchedules()
 	for _, s := range schedules.Repls {
 		if s.Pool == q.pool.ID && s.Rel == q.rel && s.Target == q.Get("target") {
