@@ -30,7 +30,8 @@ const POLICIES = [
 
 function keep_counts($k) {
   $keep = [];
-  foreach (PERIODS as $p) $keep[$p] = max(0, min(10000, (int)($k[$p] ?? 0)));
+  // newest: how many are never pruned, of any period.
+  foreach ([...PERIODS, 'newest'] as $p) $keep[$p] = max(0, min(10000, (int)($k[$p] ?? 0)));
   return $keep;
 }
 
@@ -272,11 +273,14 @@ function autosnap_due($keep, $snaps, $now) {
 function clock_went_back($now) { return date('I', $now) === '0' && date('I', $now - 3600) === '1'; }
 
 // autosnap_expired lists the autosnaps past each period's keep count,
-// oldest first, leaving out the names in $protect. $times: name => time, or
+// oldest first, leaving out the newest ones it always keeps and the names in $protect. $times: name => time, or
 // anything that puts them in order.
 function autosnap_expired($keep, $times, $protect) {
   $by = [];
-  foreach ($times as $n => $t) if ($a = autosnap_parse((string)$n)) $by[$a[1]][$n] = $t;
+  $all = [];
+  foreach ($times as $n => $t) if ($a = autosnap_parse((string)$n)) $all[$n] = $by[$a[1]][$n] = $t;
+  arsort($all);
+  $protect += array_fill_keys(array_slice(array_keys($all), 0, $keep['newest']), 1);
   $out = [];
   foreach (PERIODS as $p) {
     $of = $by[$p] ?? [];

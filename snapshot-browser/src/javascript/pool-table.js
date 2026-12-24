@@ -21,11 +21,11 @@
     const m = /^(?:autosnap|hold)_[\d:_-]+_([a-z]+)$/.exec(snap) || BASE.exec(snap);
     return m ? PERIODS[LONG_PERIODS[m[1]] || m[1]] || '' : '';
   }
-  // The counts a policy keeps, as "24H 7D 4W 3M", and in words for the tooltip.
+  // The counts a policy keeps, as "24H 7D 4W 3M 5N" (N: the newest, of any kind), and in words for the tooltip.
   const kept = (policy) => Object.entries(policy.keep).filter(([, n]) => n > 0);
   const policyText = (policy) =>
     kept(policy)
-      .map(([period, n]) => `${n}${LONG_PERIODS[period].toUpperCase()}`)
+      .map(([period, n]) => `${n}${(LONG_PERIODS[period] || 'n').toUpperCase()}`)
       .join(' ') || 'none';
   function policyTitle({ name, off, by, prune, ...policy }) {
     const counts = kept(policy).map(([period, n]) => `${n} ${period}`);

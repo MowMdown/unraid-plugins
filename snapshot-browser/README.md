@@ -46,7 +46,7 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
     snapshot's row sends that one, and schedules never prune it on the target
 - Under the number of snapshots, the Snapshots column shows what the schedule's
   policy keeps: `24H 7D 4W 3M` is 24 hourly, 7 daily, 4 weekly and 3 monthly
-  (F is frequent, Y yearly); dimmed when that schedule is off
+  (F is frequent, Y yearly, N keep newest); dimmed when that schedule is off
 - Snapshots (take, or Snapshot for the selection) can include nested
   subvolumes / child datasets; received copies are never snapshotted
 - Ticking a subvolume/dataset ticks its snapshots too, not those of others
@@ -117,6 +117,8 @@ for each enabled schedule and prunes the oldest past its keep counts: frequent
 (15 min), hourly, daily, weekly, monthly, yearly. Schedules are set per
 subvolume/dataset (optionally recursive; the closest schedule wins, on or off)
 and use a named policy (default, frequent, archive, your own) or custom counts.
+**Keep newest** N never prunes the newest N autosnaps, of any kind and whatever
+the other counts are (a minimum, not N extra; 0 is off).
 Only `autosnap_` snapshots are deleted by them, and the replication base is
 always kept. A **Quiet** schedule skips a pool while any of its hard drives is
 spun down (read without waking it), and takes what is due once it is awake.

@@ -65,10 +65,11 @@ fi</pre>
 
 <div class="title"><span class="left"><i class="fa fa-history title"></i>Retention policies</span></div>
 <blockquote class="inline_help"><p>How many snapshots of each kind a snapshot schedule keeps, or a replication keeps on its target (Prune policy). Rename or add your own; a policy in use cannot be removed.</p>
+<p><b>Keep newest</b>: the newest N autosnaps of each subvolume or dataset are never pruned, of any kind and whatever the other counts are. It is a minimum, not N extra; 0 turns it off. A target that mirrors its source goes by the source only.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbs-policies">
-<thead><tr><td>Name</td><td>Frequent</td><td>Hourly</td><td>Daily</td><td>Weekly</td><td>Monthly</td><td>Yearly</td><td></td></tr></thead>
+<thead><tr><td>Name</td><td>Frequent</td><td>Hourly</td><td>Daily</td><td>Weekly</td><td>Monthly</td><td>Yearly</td><td>Keep newest</td><td></td></tr></thead>
 <tbody></tbody>
 </table>
 <div class="sbs-row"><input type="button" id="sbs-addpolicy" value="Add policy"></div>
