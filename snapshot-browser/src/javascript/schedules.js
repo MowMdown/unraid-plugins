@@ -133,10 +133,10 @@ $(() => {
         'dst',
         prune.map((p) => option(p, p == 'mirror' ? 'Mirror source' : p, p == repl.dst)),
       )}
-      <td>${lastRun(repl)}</td>
       <td>${button('preview', 'eye', 'Preview: what a run now would send and delete')}
         ${button('run', 'play', 'Run now')}
-        ${button('remove', 'trash', 'Remove replication schedule (the replications stay)')}</td></tr>`;
+        ${button('remove', 'trash', 'Remove replication schedule (the replications stay)')}</td>
+      <td>${lastRun(repl)}</td></tr>`;
   }
   // What the source of a replication keeps when no snapshot schedule prunes it.
   function sourceNote(repl) {

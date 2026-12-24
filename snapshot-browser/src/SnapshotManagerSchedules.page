@@ -39,7 +39,7 @@ Markdown="false"
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbs-repls">
-<thead><tr><td>Enable</td><td>Source</td><td></td><td>Target</td><td>Recursive</td><td>Quiet</td><td>Send interval</td><td>Prune policy</td><td>Last run</td><td>Actions</td></tr></thead>
+<thead><tr><td>Enable</td><td>Source</td><td></td><td>Target</td><td>Recursive</td><td>Quiet</td><td>Send interval</td><td>Prune policy</td><td>Actions</td><td>Last run</td></tr></thead>
 <tbody></tbody>
 </table>
 <table class="unraid sbs-addt">
