@@ -437,15 +437,25 @@
       if (this.open.has(key)) this.drawSnaps(rel, depth + 1);
     }
 
-    // Show folders: a plain one, to convert into a subvolume/dataset.
+    // folderHolds says why a folder can't be converted or deleted ('' when it can).
+    folderHolds(rel, folder) {
+      const inside = `${rel === '' ? '' : `${rel}/`}${folder}/`;
+      const holds = Object.entries(this.items).some(([r, it]) => r.startsWith(inside) && !it.orphan);
+      return holds ? `This folder holds ${this.kind}s` : '';
+    }
+    // Show folders: a plain one, to convert into a subvolume/dataset or, in
+    // Destructive mode, delete. Both are grayed while it holds others.
     folderRow(rel, folder, depth) {
+      const why = this.folderHolds(rel, folder);
+      const trash = () => action('deletefolder', 'trash', why || 'Delete folder', why ? 'sb-blocked' : 'sb-danger');
       return this.row(`data-rel="${esc(rel)}" data-folder="${esc(folder)}"`, {
         depth,
         name: `${this.caret('', false)}${icon('folder-o')} ${esc(folder)}`,
         type: 'Folder',
         actions: this.slots({
           browse: browseLink(`${this.items[rel].mnt}/${folder}`),
-          main: action('convert', 'magic', `Convert to a ${this.kind}`),
+          main: action('convert', 'magic', why || `Convert to a ${this.kind}`, why && 'sb-blocked'),
+          delete: this.data.destructive ? trash() : '',
         }),
       });
     }

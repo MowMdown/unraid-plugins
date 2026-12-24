@@ -162,6 +162,60 @@ func deleteItem(q *request) (any, error) {
 	return ok, nil
 }
 
+// deleteFolder deletes a plain folder with all that is in it, as a task unless it is empty.
+func deleteFolder(q *request) (any, error) {
+	if err := mayDestroy(); err != nil {
+		return nil, err
+	}
+	folder, _, err := q.plainFolder()
+	if err != nil {
+		return nil, err
+	}
+	if !q.task {
+		risk := "What uses it loses its files. Stop them first to be safe."
+		if err := q.warn(q.name+" is in use", q.pool.using(folder, true), risk); err != nil {
+			return nil, err
+		}
+		if os.Remove(folder) == nil { // only an empty one
+			return ok, nil
+		}
+		return q.asTask("rel", "name"), nil
+	}
+	q.say("Deleting %s", folder)
+	// Never into another subvolume, dataset or mount, even one made since the check.
+	if err := q.stream("rm", "-rf", "--one-file-system", "--", folder); err != nil {
+		return nil, fmt.Errorf("%s is not deleted, or only in part: %w", folder, err)
+	}
+	return message("Deleted %s", folder), nil
+}
+
+// plainFolder is the folder name in the item, checked: nothing else is mounted or kept in it.
+func (q *request) plainFolder() (folder, rel string, err error) {
+	switch {
+	case !q.isOne() || q.item.Recv || q.item.Mnt == "":
+		return "", "", errors.New("Unknown " + q.pool.kind())
+	case unraid.Stopping():
+		return "", "", errArrayStopping
+	case q.name == "" || strings.Contains(q.name, "/") || q.name[0] == '.':
+		return "", "", errors.New("Bad folder name")
+	}
+	in := string(q.item.Mnt)
+	folder, rel = in+"/"+q.name, q.name
+	if q.rel != "" {
+		rel = q.rel + "/" + q.name
+	}
+	st, err := os.Lstat(folder)
+	if err != nil || !st.IsDir() || q.items.get(rel) != nil || kinds(in)[folder] != "" {
+		return "", "", fmt.Errorf("%s is not a plain folder", folder)
+	}
+	inside, err := q.pool.nested(folder, q.item)
+	if err == nil && len(inside) > 0 {
+		err = fmt.Errorf("%s holds other mounts, subvolumes or datasets (%s): move them out first.",
+			folder, strings.Join(inside[:min(5, len(inside))], ", "))
+	}
+	return folder, rel, err
+}
+
 // deleteDataset is stopped by snapshots and datasets inside: destroying it would take them too.
 // What a rollback set aside, or one fetched from a remote server, goes with its snapshots.
 func (q *request) deleteDataset() error {
@@ -654,34 +708,14 @@ var zfsNameRe = regexp.MustCompile(`^[A-Za-z0-9_.: -]+$`)
 
 func convert(q *request) (any, error) {
 	kind, name := q.pool.kind(), q.name
-	switch {
-	case !q.isOne() || q.item.Recv || q.item.Mnt == "":
-		return nil, errors.New("Unknown " + kind)
-	case unraid.Stopping():
-		return nil, errArrayStopping
-	case name == "" || strings.Contains(name, "/") || name[0] == '.':
-		return nil, errors.New("Bad folder name")
-	}
-	in := string(q.item.Mnt)
-	folder, rel := in+"/"+name, name
-	if q.rel != "" {
-		rel = q.rel + "/" + name
-	}
-	st, err := os.Lstat(folder)
-	switch {
-	case err != nil || !st.IsDir() || q.items.get(rel) != nil || kinds(in)[folder] != "":
-		return nil, fmt.Errorf("%s is not a plain folder", folder)
-	case q.pool.FS == "zfs" && !zfsNameRe.MatchString(name):
-		return nil, errors.New("zfs names take only letters, digits and _ . : - or space: rename the folder first")
-	}
-	inside, err := q.pool.nested(folder, q.item)
+	folder, rel, err := q.plainFolder()
 	if err != nil {
 		return nil, err
 	}
-	if len(inside) > 0 {
-		return nil, fmt.Errorf("%s holds other mounts, subvolumes or datasets (%s): move them out first.",
-			folder, strings.Join(inside[:min(5, len(inside))], ", "))
+	if q.pool.FS == "zfs" && !zfsNameRe.MatchString(name) {
+		return nil, errors.New("zfs names take only letters, digits and _ . : - or space: rename the folder first")
 	}
+	in := string(q.item.Mnt)
 	if !q.task {
 		list, risk := q.convertRisks(folder)
 		if err := q.warn("Before converting "+name, list, risk); err != nil {

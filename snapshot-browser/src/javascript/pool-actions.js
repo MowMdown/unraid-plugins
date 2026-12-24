@@ -122,7 +122,27 @@
       askTyped(`Delete ${esc(rel)}?`, text, rel, () => table.post({ cmd: 'delete', rel }, reload(table)));
     },
 
+    deletefolder(table, rel, snap, folder) {
+      const why = table.folderHolds(rel, folder);
+      if (why) {
+        info(`Can't delete ${folder}`, `${why}. Delete or move them first.`);
+        return;
+      }
+      const text = `This deletes <b>${esc(`${table.items[rel].mnt}/${folder}`)}</b> and everything in it. ${NO_UNDO}`;
+      askTyped(`Delete folder ${esc(folder)}?`, text, folder, () =>
+        table.post({ cmd: 'deletefolder', rel, name: folder }, (reply) => {
+          if (reply.task) runTask(table, reply, `Delete ${folder}`);
+          else table.load();
+        }),
+      );
+    },
+
     convert(table, rel, snap, folder) {
+      const why = table.folderHolds(rel, folder);
+      if (why) {
+        info(`Can't convert ${folder}`, `${why}. Move them out first.`);
+        return;
+      }
       const how = table.zfs
         ? 'which needs free space as big as the folder unless the pool has block cloning.'
         : 'with reflinks, which take no extra space.';

@@ -23,6 +23,7 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
     the schedule prunes it as any other. One not replicated yet isn't sent while
     held. Deleting the subvolume leaves it, and Import Subvolume can use it
 - **Destructive mode** (switch above the table, off by default) shows Delete,
+  also for the plain folders of Show folders (with all that is in them),
   and on each snapshot **Rollback**. zfs keeps what the dataset was as
   `<name>_rollback_<time>` beside it (not mounted, so it isn't a share),
   with its newer snapshots, and **Revert** puts it back and deletes the rolled
@@ -77,7 +78,7 @@ Under each pool's disks, **Datasets and snapshots** (btrfs: **Subvolumes and
 snapshots**) opens that pool's tree, with the same icons on its rows as in the
 Snapshot Browser and, beside the line, **Add Dataset** (btrfs: **Add
 Subvolume**). The Snapshot Browser's Show folders, Relative and Destructive mode
-count here too: folders have Convert, and Destructive mode adds Delete, Rollback
+count here too: folders have Convert, and Destructive mode adds Delete (folders too), Rollback
 and Revert. The icon beside the line opens the Snapshot Browser, for ticking
 several rows at once. It starts collapsed, and nothing is read from a pool
 until you open it. Used and Free show as bars or text, as Unraid's own rows do

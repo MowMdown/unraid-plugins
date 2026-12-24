@@ -175,6 +175,8 @@ var onPool = map[string]handler{
 	"delete": deleteItem,
 	"quota":  countSizes,
 
+	"deletefolder": deleteFolder,
+
 	"snapshot":    takeOne,
 	"snapshots":   takeMany,
 	"renamesnap":  renameSnap,
@@ -309,7 +311,7 @@ func (q *request) asTask(fields ...string) any {
 	return object{"task": unraid.TaskCommand(base64.RawURLEncoding.EncodeToString([]byte(v.Encode())))}
 }
 
-var tasks = []string{"restore", "replicate", "restorevol", "rollback", "convert", "restoreremote"}
+var tasks = []string{"restore", "replicate", "restorevol", "rollback", "convert", "restoreremote", "deletefolder"}
 
 // runTask does one, and says how it ended as its last line.
 func runTask(arg string) error {
