@@ -1174,7 +1174,7 @@ func releaseSnap(q *request) (any, error) {
 		if !heldRe.MatchString(q.snap.Name) {
 			return nil, fmt.Errorf("%s is not held", q.snap.Name)
 		}
-		return ok, q.renameSnapTo(ownName(q.snap.Name))
+		return ok, q.renameSnapTo(releasedName(q.snap.Name))
 	}
 	for _, tag := range q.snap.Holds {
 		if (sentTo(tag) != "") == (q.cmd == "releasesent") {

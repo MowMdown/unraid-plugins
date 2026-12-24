@@ -18,7 +18,8 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
     it too
   - btrfs has no holds, so it is renamed: `autosnap_<time>_h` becomes
     `hold_<time>_h`, any other `<name>` becomes `hold_<name>`, and Release gives
-    the old name back. Only this plugin goes by it: `btrfs subvolume delete`
+    the old name back. A replication base keeps its pool: `base_<time>_h_<pool>`
+    becomes `hold_<time>_h_<pool>`, until a newer one was sent there. Only this plugin goes by it: `btrfs subvolume delete`
     still works. A held one takes none of the policy's counts, and once released
     the schedule prunes it as any other. One not replicated yet isn't sent while
     held. Deleting the subvolume leaves it, and Import Subvolume can use it

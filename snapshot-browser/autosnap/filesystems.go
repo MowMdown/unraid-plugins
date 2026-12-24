@@ -433,7 +433,8 @@ func btrfsFinder(all []subvol) func(rel string, s Snap) (string, bool) {
 // ---- Holds ----
 
 // btrfs has no holds: here one is a name that starts with hold_. autosnap_<time>_<period> becomes
-// hold_<time>_<period>, so no schedule counts or sends it.
+// hold_<time>_<period>, so no schedule counts or sends it. A base (below) keeps its pools:
+// hold_<time>_<period>_<pool>.
 var (
 	heldRe      = regexp.MustCompile(`^hold_[A-Za-z0-9_]`)
 	heldStampRe = regexp.MustCompile(`^` + stampRe + `_[a-z]+$`)
@@ -443,36 +444,51 @@ var (
 // (holdPrefix), on btrfs by its name. autosnap_<time>_<period> becomes base_<time>_<period>_<pool>
 // once it was sent there (markBase), with a +<pool> for each other pool it is the base for. It
 // counts as the autosnap it is, but is never pruned.
-var baseRe = regexp.MustCompile(`^base_(\d{8}-\d{6}_[a-z]+)_(.+)$`)
+var baseRe = regexp.MustCompile(`^(base|hold)_(\d{8}-\d{6}_[a-z]+)_(.+)$`)
 
 // baseFor lists the pools a btrfs snapshot's name says it is the base for, and unbased is its name
 // without that. baseName is the name of an autosnap that is the base for pools.
 func baseFor(name string) []string {
 	if m := baseRe.FindStringSubmatch(name); m != nil {
-		return strings.Split(m[2], "+")
+		return strings.Split(m[3], "+")
 	}
 	return nil
 }
 
-func unbased(name string) string { return baseRe.ReplaceAllString(name, "autosnap_$1") }
+func unbased(name string) string {
+	m := baseRe.FindStringSubmatch(name)
+	if m == nil {
+		return name
+	}
+	if m[1] == "hold" {
+		return "hold_" + m[2]
+	}
+	return "autosnap_" + m[2]
+}
 
 func baseName(name string, pools []string) string {
 	name = unbased(name)
 	if len(pools) == 0 {
 		return name
 	}
-	return "base_" + strings.TrimPrefix(name, "autosnap_") + "_" + strings.Join(pools, "+")
+	if own, ok := strings.CutPrefix(name, "autosnap_"); ok {
+		name = "base_" + own
+	}
+	return name + "_" + strings.Join(pools, "+")
 }
 
-// heldName and ownName give a btrfs snapshot's name while held, and without the
-// hold or being a base (the same for any other).
+// heldName and releasedName give a btrfs snapshot's name while held and after. ownName is without
+// the hold or being a base (the same for any other).
 func heldName(name string) string {
+	pools := baseFor(name)
 	name = unbased(name)
 	if own, ok := strings.CutPrefix(name, "autosnap_"); ok && heldStampRe.MatchString(own) {
 		name = own
 	}
-	return "hold_" + name
+	return baseName("hold_"+name, pools)
 }
+
+func releasedName(name string) string { return baseName(ownName(name), baseFor(name)) }
 
 func ownName(name string) string {
 	name = unbased(name)

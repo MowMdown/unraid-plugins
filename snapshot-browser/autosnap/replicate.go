@@ -293,12 +293,10 @@ func (r *replication) isGone(snap string) (bool, error) {
 // now is where a btrfs snapshot is now. Hold and Release rename it (filesystems.go),
 // also the one the next send builds on during a long send.
 func (r *replication) now(snap string) string {
-	for _, name := range []string{r.nameNow(snap), heldName(snap), ownName(snap)} {
-		if exists(r.at(name)) {
-			return r.at(name)
-		}
+	if name := r.nameNow(snap); exists(r.at(name)) {
+		return r.at(name)
 	}
-	return r.at(snap)
+	return r.at(r.named(snap, ownName))
 }
 
 // nameNow is the name of a snapshot now, which another replication may have made a base.
@@ -306,9 +304,14 @@ func (r *replication) nameNow(snap string) string {
 	if r.from.FS != "btrfs" || exists(r.at(snap)) {
 		return snap
 	}
+	return r.named(snap, unbased)
+}
+
+// named finds the snapshot that as gives the same name as snap.
+func (r *replication) named(snap string, as func(string) string) string {
 	entries, _ := os.ReadDir(snapPath(r.from.top(), r.rel))
 	for _, e := range entries {
-		if unbased(e.Name()) == unbased(snap) {
+		if as(e.Name()) == as(snap) {
 			return e.Name()
 		}
 	}
@@ -330,7 +333,7 @@ func (r *replication) markBase(snap, before string) error {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	for _, to := range newBase(names, r.nameNow(snap), before, poolName(r.to.name()), r.same) {
+	for _, to := range newBase(names, path.Base(r.now(snap)), before, poolName(r.to.name()), r.same) {
 		if exists(dir + "/" + to[1]) {
 			return fmt.Errorf("%s already exists", to[1])
 		}
@@ -342,7 +345,7 @@ func (r *replication) markBase(snap, before string) error {
 }
 
 // newBase lists what to rename, [from, to] in this order, to make snap the base for a pool instead
-// of the one before. names are in the order they were taken. same is how many targets have a pool
+// of the one before. same is how many targets have a pool
 // of that name: with more than one, each keeps its base, and never fewer than the oldest and the
 // newest stay.
 func newBase(names []string, snap, before, pool string, same int) [][2]string {
@@ -357,10 +360,12 @@ func newBase(names []string, snap, before, pool string, same int) [][2]string {
 	}
 	others := []string{}
 	for _, name := range names {
-		if unbased(name) != unbased(snap) && slices.Contains(baseFor(name), pool) {
+		if ownName(name) != ownName(snap) && slices.Contains(baseFor(name), pool) {
 			others = append(others, name)
 		}
 	}
+	// Oldest first, held or not.
+	slices.SortFunc(others, func(a, b string) int { return strings.Compare(ownName(a), ownName(b)) })
 	bases += len(others)
 	letGo := func(i int) {
 		pools := slices.DeleteFunc(baseFor(others[i]), func(p string) bool { return p == pool })
@@ -368,7 +373,7 @@ func newBase(names []string, snap, before, pool string, same int) [][2]string {
 		others = slices.Delete(others, i, i+1)
 	}
 	// As many bases as targets: each has its own, so the one before was only this one's.
-	if i := slices.IndexFunc(others, func(name string) bool { return unbased(name) == unbased(before) }); i >= 0 && bases >= same {
+	if i := slices.IndexFunc(others, func(name string) bool { return ownName(name) == ownName(before) }); i >= 0 && bases >= same {
 		letGo(i)
 	}
 	for len(others) >= same {

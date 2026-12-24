@@ -453,7 +453,16 @@ func TestBaseNames(t *testing.T) {
 	one := "base_" + b + "_backup+my_pool"
 	same(t, "its pools", baseFor(one), []string{"backup", "my_pool"})
 	same(t, "its own name", ownName(one), "autosnap_"+b)
-	same(t, "held", heldName(one), "hold_"+b)
+	held := "hold_" + b + "_backup+my_pool"
+	same(t, "held", heldName(one), held)
+	same(t, "held, its pools", baseFor(held), []string{"backup", "my_pool"})
+	same(t, "held, its own name", ownName(held), "autosnap_"+b)
+	same(t, "held, as a copy", unbased(held), "hold_"+b)
+	same(t, "released", releasedName(held), one)
+	same(t, "released, no base", releasedName("hold_"+b), "autosnap_"+b)
+	same(t, "released, another", releasedName("hold_mine"), "mine")
+	_, _, counts := Snap{Name: held}.autosnap()
+	same(t, "a held one doesn't count", counts, false)
 	same(t, "not one", len(baseFor("base_mine")), 0)
 	period, _, _ := Snap{Name: one}.autosnap()
 	same(t, "counts as the autosnap it is", period, "hourly")
@@ -486,6 +495,12 @@ func TestBaseNames(t *testing.T) {
 	same(t, "the other one too", x, []string{auto(a), auto(b), base(c, "backup"), auto(d)})
 	x = to(x, auto(d), base(c, "backup"), "backup", 2)
 	same(t, "and one ahead again", x, []string{auto(a), auto(b), base(c, "backup"), base(d, "backup")})
+	x = to([]string{auto(b), "hold_" + a + "_backup"}, auto(b), base(a, "backup"), "backup", 1)
+	same(t, "a held one before", x, []string{base(b, "backup"), "hold_" + a})
+	x = to([]string{auto(b), "hold_" + a + "_backup+tank"}, auto(b), "hold_"+a+"_backup+tank", "backup", 1)
+	same(t, "a held one for two", x, []string{base(b, "backup"), "hold_" + a + "_tank"})
+	x = to([]string{base(b, "backup"), auto(c), "hold_" + a + "_backup"}, auto(c), "", "backup", 2)
+	same(t, "the oldest stays, held or not", x, []string{auto(b), base(c, "backup"), "hold_" + a + "_backup"})
 	same(t, "a manual one", len(newBase([]string{"mine"}, "mine", "", "backup", 1)), 0)
 }
 
