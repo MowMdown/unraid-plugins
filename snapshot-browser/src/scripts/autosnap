@@ -19,6 +19,11 @@ foreach ($jobs as $j) {
   $label = label($j['pool'], $j['rel']);
   if ($only === null ? !$j['enabled'] : $label !== $only) continue;
   $found = true;
+  // Left to sanoid: the schedule is kept, for when it isn't any more.
+  if (by_sanoid($j['pool'], $pools)) {
+    if ($only !== null) { say("$label: sanoid takes the snapshots of $j[pool]"); $failed = true; }
+    continue;
+  }
   if (stopping()) { say("stopping: $label and the rest skipped"); break; }
   try {
     run_job($j, $label);
@@ -46,9 +51,9 @@ function run_job($j, $label) {
     foreach (nested_in($items, $rel, settings()) as $k) if (schedule_of($jobs, $pool, $k)['rel'] === $rel) $rels[] = $k;
 
   // What is due on the one named is taken of all of them, under one name.
-  $due = autosnap_due($keep, array_keys($items[$rel]['snaps']), $now);
+  $due = autosnap_due($keep, $items[$rel]['snaps'], $now);
   foreach ($due as $period) {
-    $name = autosnap_name(date('Ymd-His', $now), $period);
+    $name = autosnap_name($now, $period, $fs);
     $todo = array_values(array_filter($rels, fn($r) => !isset($items[$r]['snaps'][$name])));
     say("$label: take $name".(count($todo) > 1 ? ' ('.count($todo).' '.($fs == 'zfs' ? 'datasets' : 'subvolumes').')' : ''));
     if (!$dry) take($name, $todo, $pool, $label);
@@ -58,7 +63,7 @@ function run_job($j, $label) {
 
   if ($due && !$dry) $items = listing("/mnt/$pool", $z, $fs, false);
   // Received copies are their replication schedule's to prune.
-  $expired = fn($snaps, $kept) => autosnap_expired($keep, array_keys(array_filter($snaps, fn($sn) => empty($sn['recv']))), $kept);
+  $expired = fn($snaps, $kept) => autosnap_expired($keep, autosnap_times(array_filter($snaps, fn($sn) => empty($sn['recv']))), $kept);
   $pruned = prune($items, $rels, $pools, $pool, $expired, $label);
   if (!$quiet || $due || $pruned) say("$label: ok, ".count($due)." taken, $pruned pruned");
 }

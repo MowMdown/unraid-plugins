@@ -6,7 +6,7 @@
 
   // The day in an autosnap_ name, or a held one's (hold_).
   function dayIn(snap) {
-    const m = /^(?:autosnap|hold)_(\d{4})(\d\d)(\d\d)-/.exec(snap);
+    const m = /^(?:autosnap|hold)_(\d{4})-?(\d\d)-?(\d\d)[-_]/.exec(snap);
     return m ? `${m[1]}-${m[2]}-${m[3]}` : 'other';
   }
 

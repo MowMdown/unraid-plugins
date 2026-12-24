@@ -4,8 +4,8 @@
 # both sides share, oldest first, each as the changes since the one before.
 # On the target each keeps its name, as btrfs and zfs receive it. With no
 # autosnap newer than the shared one, it first takes
-# autosnap_<now>_<suffix> (default d). Other snapshots (manual ones) are
-# not sent, except <snapshot>, when one is picked.
+# an autosnap for the period <suffix> stands for (default d). Other
+# snapshots (manual ones) are not sent, except <snapshot>, when one is picked.
 #   zfs:   pool/rel@autosnap_X  ->  target/rel@autosnap_X (unmounted,
 #          read-only, tagged snapshot-browser:from=pool/rel)
 #   btrfs: pool/.snapshots/rel/autosnap_X  ->  target/.snapshots/rel/autosnap_X

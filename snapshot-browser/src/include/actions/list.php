@@ -8,7 +8,7 @@ $count = count($items);
 $items = array_filter($items, fn($r) => !hidden((string)$r, $set), ARRAY_FILTER_USE_KEY);
 $hiddenCount = $count - count($items);
 shares($items, $pools, $pool, $fs, $top);
-policies($items, $pool);
+policies($items, $pools, $pool);
 
 reply([
   'fs' => $fs,
@@ -26,11 +26,19 @@ reply([
 
 // policies gives each item a snapshot schedule covers its policy: the name, the
 // counts it keeps, and off when that schedule is off. Received copies, what a
-// rollback set aside and .snapshots are never covered.
-function policies(&$items, $pool) {
-  $jobs = schedules()['jobs'];
+// rollback set aside and .snapshots are never covered. On a pool left to sanoid
+// it is what sanoid.conf says; one that can't be read shows on the Schedules tab.
+function policies(&$items, $pools, $pool) {
+  $z = $pools[$pool]['z'];
+  $jobs = $sanoid = [];
+  if (by_sanoid($pool, $pools)) {
+    try { $sanoid = sanoid_policies(array_map(fn($rel) => zname($z, (string)$rel), array_keys($items))); }
+    catch (RuntimeException $e) { return; }
+  } else $jobs = schedules()['jobs'];
   foreach ($items as $rel => &$it) {
     if ($rel === '.snapshots' || !empty($it['recv']) || isset($it['prev'])) continue;
+    $name = zname($z, (string)$rel);
+    if (isset($sanoid[$name])) $it['policy'] = $sanoid[$name];
     $job = schedule_of($jobs, $pool, (string)$rel);
     if ($job) $it['policy'] = ['name' => $job['policy'], 'keep' => $job['keep'], 'off' => !$job['enabled']];
   }

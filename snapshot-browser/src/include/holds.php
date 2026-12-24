@@ -9,6 +9,8 @@
 //   snapshot-browser:<server>/<pool>  scripts/replicate-remote, on the
 //       autosnap last sent there until the next one is sent, so it is still
 //       here to build on however long that server is off
+//   snapshot-browser:./<pool>         hold_base, on the replication base for
+//       another pool here, while sanoid prunes this one
 //   anything else                     not ours
 const HOLD_TAG = 'snapshot-browser:manual';
 
@@ -37,7 +39,7 @@ function hold_tags($snaps) {
 function sent_to($tag) { return preg_match('#^snapshot-browser:([^/]+/.+)$#', $tag, $m) ? $m[1] : null; }
 
 // release_sent releases the replication holds on the snapshots of $ds and
-// all in it: every one, or only $server's.
+// all in it: every one, or only $server's ('.': those for pools here).
 function release_sent($ds, $server = null) {
   $held = [];
   foreach (lines(run(['zfs', 'list', '-H', '-p', '-o', 'userrefs,name', '-t', 'snapshot', '-r', $ds])[1]) as $l) {
@@ -49,8 +51,24 @@ function release_sent($ds, $server = null) {
     if ($to !== null && ($server === null || strpos($to, "$server/") === 0)) run(['zfs', 'release', $tag, $name]);
   }
 }
+// hold_base keeps what a replication to $target, another pool here, builds on
+// from sanoid, which doesn't know of it: holds the newest snapshot of $rel both
+// have, then lets go of the one before. $items: a listing after shares().
+function hold_base($items, $pools, $pool, $rel, $target) {
+  if (!by_sanoid($pool, $pools)) return;
+  $tag = "snapshot-browser:./$target";
+  $snaps = $items[$rel]['snaps'] ?? [];
+  $shared = array_keys(array_filter($snaps, fn($sn) => in_array($target, $sn['peers'] ?? [], true)));
+  if (!$shared) return;
+  $base = (string)end($shared);
+  $ds = zname($pools[$pool]['z'], $rel);
+  $held = fn($sn) => in_array($tag, $sn['holds'] ?? [], true);
+  if (!$held($snaps[$base])) must(['zfs', 'hold', $tag, "$ds@$base"]);
+  foreach ($snaps as $n => $sn) if ((string)$n !== $base && $held($sn)) run(['zfs', 'release', $tag, "$ds@$n"]);
+}
 // held_why: why a snapshot with holds $tags can't be deleted, for the user.
 function held_why($tags) {
   $to = array_filter(array_map('sent_to', $tags));
+  $to = preg_replace('#^\./#', '', $to);
   return $to ? 'held as the last one sent to '.implode(', ', $to).': release that first' : 'held: release it first';
 }

@@ -10,7 +10,7 @@ require_once __DIR__.'/checks.php';
 // remote need no pool; a file that returns goes on here.
 const ACTIONS = [
   'settings'  => ['pools', 'settings', 'destructive', 'onmain'],
-  'schedules' => ['schedules', 'saveschedules', 'runschedule', 'runrepl'],
+  'schedules' => ['schedules', 'saveschedules', 'runschedule', 'runrepl', 'sanoid', 'sanoidconf', 'savesanoidconf', 'sanoidpreview'],
   'remote'    => ['remotes', 'saveremotes', 'testremote', 'remotetargets', 'remotebases', 'remoteinv', 'restoreremote'],
   'marks'     => ['marks'],
   'browse'    => ['history', 'versions', 'download', 'restore'],

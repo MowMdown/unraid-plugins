@@ -21,6 +21,7 @@ require_once __DIR__.'/../include/cron.php';
 
 start('snapshot-browser-autorepl', 'a replication run is still going; skipping');
 wait_for('snapshot-browser-autosnap', 'waiting for the snapshot run to finish');
+wait_for('snapshot-browser-autosanoid', 'waiting for sanoid to finish');
 
 // The last result of each schedule, for the Schedules tab: key => [time, ok,
 // msg, secs, and for a remote server upto: when the newest snapshot sent was
@@ -73,6 +74,10 @@ function run_repl($r, $key, $label) {
   if ($r['quiet'] && left_asleep("repl:$key", $label, $pools, $to['server'] ? [$pool] : [$pool, $to['pool']])) return null;
   $items = listing("/mnt/$pool", $z, $fs, false);
   if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
+  // Each one inside it is sent on its own.
+  $rels = array_merge([$rel], $r['recursive'] ? nested_in($items, $rel, settings()) : []);
+  // Before what is due: sanoid must not prune the base between two sends.
+  hold_bases($items, $rels, $to, $pools, $pool, $label);
   if ($only === null && !due($r, $key, $to, $items, $pools)) return null;
 
   $policy = $schedules['policies'][$r['dst']] ?? null;
@@ -80,18 +85,23 @@ function run_repl($r, $key, $label) {
   if (!$pruneThere) say("$label: policy {$r['dst']} is gone; target not pruned");
   $sent = $pruned = 0;
   $errors = [];
-  // Each one inside it is sent on its own.
-  $rels = array_merge([$rel], $r['recursive'] ? nested_in($items, $rel, settings()) : []);
   foreach ($rels as $one) {
     go_on();
     say("$label: replicate ".label($pool, $one));
     try {
       if (!$dry) {
         $snaps = send($r, $one, $to, $pools, $label);
-        $upto = autosnap_parse((string)end($snaps))[0] ?? null;
-        if ($one === $rel && $upto) $GLOBALS['state'][$key]['upto'] = $upto;
+        if ($one === $rel && $snaps) {
+          $last = end($snaps);
+          // One taken since the listing above is only in a new one.
+          $sn = $items[$rel]['snaps'][$last] ?? list_pool($pools, $pool)[$rel]['snaps'][$last] ?? [];
+          $upto = autosnap_parse($last, $sn['taken'] ?? null)[0] ?? null;
+          if ($upto) $GLOBALS['state'][$key]['upto'] = $upto;
+        }
         $sent += count($snaps);
       }
+      // Also with sanoid: a schedule saved here still keeps the autosnaps it
+      // took, which are named like the ones a replication takes.
       if (!schedule_of($schedules['jobs'], $pool, $one)) $pruned += prune_source($r, $one, $pools, $label);
       if ($pruneThere) $pruned += $to['server'] ? prune_remote($r, $one, $to, $policy, $pools, $label) : prune_target($r, $one, $policy, $pools, $label);
     } catch (RuntimeException $e) {
@@ -99,8 +109,22 @@ function run_repl($r, $key, $label) {
       $errors[] = $e->getMessage();
     }
   }
+  if ($sent) hold_bases(null, $rels, $to, $pools, $pool, $label);
   if ($errors) throw new RuntimeException(implode('; ', array_unique($errors)));
   return $dry ? counted(count($rels), $fs == 'zfs' ? 'dataset' : 'subvolume').' to replicate' : "$sent sent, $pruned pruned";
+}
+
+// hold_bases holds what the next sends of $rels build on (hold_base; for a
+// remote server scripts/replicate-remote does). $items null: listed again.
+function hold_bases($items, $rels, $to, $pools, $pool, $label) {
+  global $dry;
+  if ($dry || $to['server'] || !by_sanoid($pool, $pools)) return;
+  $items ??= list_pool($pools, $pool);
+  shares($items, $pools, $pool, 'zfs', "/mnt/$pool");
+  foreach ($rels as $rel) {
+    try { hold_base($items, $pools, $pool, $rel, $to['pool']); }
+    catch (RuntimeException $e) { say("$label: cannot hold the base of ".label($pool, $rel).': '.$e->getMessage()); }
+  }
 }
 
 // target: [server (as remote_send gives it, null for a pool here), pool].
@@ -131,7 +155,7 @@ function due($r, $key, $to, $items, $pools) {
     $snaps = $items[$r['rel']]['snaps'];
     $both = array_keys(array_filter($snaps, fn($sn) => in_array($to['pool'], $sn['peers'] ?? [], true)));
   }
-  foreach ($both as $n) if ((autosnap_parse($n)[0] ?? $snaps[$n]['created']) >= $since) return false;
+  foreach ($both as $n) if ((autosnap_parse($n, $snaps[$n]['taken'] ?? null)[0] ?? $snaps[$n]['created']) >= $since) return false;
   return true;
 }
 // shared_with asks a remote server for its copies of $rel: [those that
@@ -168,9 +192,12 @@ function send($r, $rel, $to, $pools, $label) {
 }
 
 function prune_source($r, $rel, $pools, $label) {
-  $expired = function($snaps, $kept) use ($r) {
+  $sanoid = by_sanoid($r['pool'], $pools);
+  $expired = function($snaps, $kept) use ($r, $sanoid) {
     $mine = array_filter(array_keys($snaps), fn($n) => empty($snaps[$n]['recv']) && (autosnap_parse($n)[1] ?? '') === $r['every']);
-    return autosnap_expired(keep_counts([]), $mine, $kept);
+    // Sanoid prunes all that are named as its own, a replication's too.
+    if ($sanoid) $mine = array_filter($mine, 'short_name');
+    return autosnap_expired(keep_counts([]), autosnap_times(array_intersect_key($snaps, array_flip($mine))), $kept);
   };
   return prune(list_pool($pools, $r['pool']), [$rel], $pools, $r['pool'], $expired, $label);
 }
@@ -179,7 +206,7 @@ function prune_source($r, $rel, $pools, $label) {
 function prune_target($r, $rel, $policy, $pools, $label) {
   $expired = function($snaps, $kept) use ($r, $policy) {
     $copies = array_filter(array_keys($snaps), fn($n) => !empty($snaps[$n]['recv']) && autosnap_parse($n));
-    if ($policy) return autosnap_expired($policy, $copies, $kept);
+    if ($policy) return autosnap_expired($policy, autosnap_times(array_intersect_key($snaps, array_flip($copies))), $kept);
     $still = array_filter($snaps, fn($sn) => in_array($r['pool'], $sn['peers'] ?? [], true));
     return $still ? array_filter($copies, fn($n) => !isset($still[$n]) && !isset($kept[$n])) : [];
   };
@@ -194,7 +221,9 @@ function prune_remote($r, $rel, $to, $policy, $pools, $label) {
   $still = array_flip($both);
   $kept = $names ? [end($names) => 1] : [];
   $copies = array_filter($names, 'autosnap_parse');
-  if ($policy) $expired = autosnap_expired($policy, $copies, $kept);
+  // Its answer has no times: a zfs one is in the order they were taken.
+  $times = $pools[$r['pool']]['fs'] == 'zfs' ? array_flip($copies) : autosnap_times(array_fill_keys($copies, []));
+  if ($policy) $expired = autosnap_expired($policy, $times, $kept);
   else $expired = $still ? array_filter($copies, fn($n) => !isset($still[$n]) && !isset($kept[$n])) : [];
   $pruned = 0;
   foreach ($expired as $snap) {

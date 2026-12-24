@@ -68,6 +68,22 @@
   opacity: 0.5;
 }
 
+/* Schedules of a pool left to sanoid: nothing here has any effect. */
+#sbs tr.sbs-rests {
+  pointer-events: none;
+}
+#sbs tr.sbs-rests > td:not(:last-child),
+#sbs tr.sbs-rests i.act {
+  opacity: 0.4;
+}
+/* The sign that says so, at the end of the row. */
+#sbs tr.sbs-rests > td:last-child .sb-warn {
+  margin-left: 6px;
+  color: #e6c200;
+  font-size: 1.25em;
+  pointer-events: auto;
+}
+
 /* A custom schedule's own counts, in its Keeps cell. */
 #sbs table.sbs-own td {
   padding: 0 4px;
@@ -91,6 +107,46 @@
 }
 #sbs table.sbs-addt input[type='button'] {
   margin: 0;
+}
+
+/* Sanoid. */
+#sbs input#sbz-conf {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+}
+
+/* Unraid's file picker opens right under the path. */
+#sbs #sbz-pick {
+  position: relative;
+  width: 28em;
+  max-width: 100%;
+}
+#sbs #sbz-pick .fileTree {
+  position: absolute;
+  top: 100% !important;
+  left: 0 !important;
+  width: 100%;
+  box-sizing: border-box;
+}
+#sbs input#sbz-cron {
+  width: 160px;
+}
+#sbs #sbz-editor {
+  margin: 14px 0 0;
+}
+#sbs #sbz-text {
+  width: 100%;
+  max-width: 900px;
+  height: 420px;
+  margin: 8px 0 0;
+}
+#sbs #sbz-text textarea.plain {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  margin: 0;
+  font-family: monospace;
 }
 
 /* Exclusions. */

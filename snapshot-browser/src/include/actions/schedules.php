@@ -20,6 +20,9 @@ if ($cmd == 'schedules') {
     sort($rels, SORT_NATURAL | SORT_FLAG_CASE);
     $can[$id] = ['fs' => $p['fs'], 'rels' => $rels, 'bad' => $its === null];
   }
+  $wrong = null;  // why sanoid.conf can't be used
+  try { sanoid_policies([]); }
+  catch (RuntimeException $e) { $wrong = $e->getMessage(); }
   uksort($can, fn($a, $b) => strnatcasecmp(basename($a), basename($b)));
   $log = @file('/var/log/snapshot-browser-autosnap.log', FILE_IGNORE_NEW_LINES) ?: [];
   // Replication results (scripts/autorepl), and the one running now.
@@ -30,7 +33,7 @@ if ($cmd == 'schedules') {
     $running = trim((string)@file_get_contents('/var/run/snapshot-browser-autorepl.running'));
   reply(schedules() + ['pools' => (object)$can,
     'defaults' => array_map('keep_counts', POLICIES), 'settings' => $set, 'log' => array_slice($log, -200),
-    'replstate' => (object)$replstate, 'replrunning' => $running,
+    'sanoidwrong' => $wrong, 'replstate' => (object)$replstate, 'replrunning' => $running,
     // Remote servers' pools by kind: remote:<server>:<pool> => <server>/<pool>.
     'remotes' => ['btrfs' => (object)remote_targets('btrfs'), 'zfs' => (object)remote_targets('zfs')]]);
 }
@@ -39,10 +42,58 @@ if ($cmd == 'saveschedules') {
   try { save_schedules(...$lists); } catch (RuntimeException $e) { fail($e->getMessage()); }
   reply(['ok' => true] + schedules());
 }
+if ($cmd == 'sanoid') {
+  // Which zfs pools leave their snapshots to sanoid, where its sanoid.conf is,
+  // and when it runs. One that isn't mounted now stays as it was.
+  $set = settings();
+  $conf = trim((string)($_POST['conf'] ?? '')) ?: SANOID_CONF;
+  if (!sanoid_conf_ok($conf)) fail('Give the full path of a file named sanoid.conf');
+  $cron = preg_replace('/\s+/', ' ', trim((string)($_POST['cron'] ?? '')));
+  if ($cron !== '' && !cron_ok($cron)) fail('Give the cron schedule as five fields of numbers, * / - and , such as '.SANOID_CRON);
+  $picked = array_filter((array)(json_decode($_POST['pools'] ?? '[]', true) ?: []), 'is_string');
+  foreach ($picked as $id) {
+    if (isset($pools[$id]) ? $pools[$id]['fs'] != 'zfs' : !in_array($id, $set['sanoid'], true)) fail("$id is not a zfs pool");
+  }
+  // Not without one: then nothing would take its snapshots.
+  if (array_diff($picked, $set['sanoid']) && !is_readable($conf)) fail("$conf is not there. Set up sanoid first");
+  if ($picked) {
+    try { $strays = sanoid_strays($conf, $picked, $pools); }
+    catch (RuntimeException $e) { fail($e->getMessage()); }
+    if ($strays) fail("$conf also covers ".implode(', ', $strays).'. Set it to sanoid too, or take it out of the file');
+  }
+  if (!save_settings(['sanoid' => array_values(array_unique($picked)), 'sanoid_conf' => $conf, 'sanoid_cron' => $cron] + $set)) fail('Cannot save settings');
+  if (!sanoid_cron_file()) fail('Cannot save the cron schedule');
+  run(['/usr/local/sbin/update_cron']);
+  // Back here: our own pruning keeps the bases, so their holds go.
+  foreach (array_diff($set['sanoid'], $picked) as $id) if (isset($pools[$id])) release_sent($pools[$id]['z'], '.');
+  reply(['ok' => true]);
+}
+if ($cmd == 'sanoidconf' || $cmd == 'savesanoidconf') {
+  // The editor of sanoid.conf (the saved path). was: the md5 of the text it was
+  // opened with, so a change made elsewhere since is not lost.
+  $conf = settings()['sanoid_conf'];
+  try {
+    $text = sanoid_read($conf);
+    if ($cmd == 'savesanoidconf') {
+      if (md5($text) !== ($_POST['was'] ?? '')) fail("$conf was changed since you opened it. Copy your changes, then open it again");
+      $text = rtrim(str_replace(["\r\n", "\r"], "\n", (string)($_POST['text'] ?? '')))."\n";
+      sanoid_check($text, $conf);
+      sanoid_write($conf, $text);
+    }
+  } catch (RuntimeException $e) { fail(($cmd == 'savesanoidconf' ? 'Not saved: ' : '').$e->getMessage()); }
+  reply(['text' => $text, 'md5' => md5($text), 'path' => $conf]);
+}
+if ($cmd == 'sanoidpreview') {
+  try { [$rc, $out] = sanoid_preview(settings()['sanoid_conf']); }
+  catch (RuntimeException $e) { fail($e->getMessage()); }
+  reply(['ok' => $rc == 0, 'out' => $out]);
+}
 if ($cmd == 'runschedule') {
   // Run now (or preview) one saved schedule; replies with what it did.
   $job = (string)($_POST['job'] ?? '');
   if (!in_array($job, array_map(fn($j) => label($j['pool'], $j['rel']), schedules()['jobs']), true)) fail("No saved schedule $job");
+  foreach (settings()['sanoid'] as $id)
+    if (by_sanoid($id, $pools) && ($job === $id || strpos($job, "$id/") === 0)) fail("sanoid takes the snapshots of $id");
   if (file_exists(STOPPING)) fail('The array is stopping');
   $argv = [SCRIPTS.'/autosnap', '--job', $job];
   if (!empty($_POST['dry'])) $argv[] = '--dry-run';

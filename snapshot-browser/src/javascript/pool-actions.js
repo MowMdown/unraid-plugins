@@ -159,10 +159,13 @@
     },
 
     releasesent(table, rel, snap) {
-      const to = sentTo(table.items[rel].snaps[snap]).join(', ');
-      const text = `<b>${esc(snap)}</b> is the last autosnap sent to <b>${esc(to)}</b>. The hold keeps it here until
-        the next one is sent, even while that server is off.<br><br>Once released, a schedule or you can delete it. If
-        it is gone at the next replication, that sends a full copy.`;
+      const sn = table.items[rel].snaps[snap];
+      const to = sentTo(sn).join(', ');
+      const here = sn.holds.some((h) => h.startsWith('snapshot-browser:./'));
+      const gone = here ? 'a replication to a pool here fails' : 'that sends a full copy';
+      const text = `<b>${esc(snap)}</b> is the last one sent to <b>${esc(to)}</b>. The hold keeps it here until the next
+        one is sent.<br><br>Once released, sanoid, a schedule or you can delete it. If it is gone at the next
+        replication, ${gone}.`;
       confirm('Release for replication?', text, () => table.post({ cmd: 'releasesent', rel, snap }, reload(table)));
     },
 

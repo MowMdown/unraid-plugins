@@ -44,6 +44,7 @@ lint_plugin() { # in a subshell, from the plugin's folder
     [ -n "$pkg_dir" ] || { echo "FAIL  $name/plugin.sh: pkg_dir not set"; exit 1; }
 
     # Files in the package split by what they are (by extension, or by shebang).
+    # ${x[@]+"${x[@]}"} below: the bash of macOS fails on an empty list.
     local php_files=() sh_files=(plugin.sh) page_files=() js_files=() f
     while IFS= read -r -d '' f; do
         case "$f" in
@@ -59,9 +60,9 @@ lint_plugin() { # in a subshell, from the plugin's folder
     for f in tests/*.sh; do [ -f "$f" ] && sh_files+=("$f"); done
 
     echo "== $name: PHP"
-    for f in "${php_files[@]}" "${page_files[@]}"; do check "$name/$f" php -l "$f"; done
+    for f in ${php_files[@]+"${php_files[@]}"} ${page_files[@]+"${page_files[@]}"}; do check "$name/$f" php -l "$f"; done
     # A page's Cond= line is a PHP expression that Unraid evals.
-    for f in "${page_files[@]}"; do
+    for f in ${page_files[@]+"${page_files[@]}"}; do
         cond=$(sed -n '/^---$/q; s/^Cond="\(.*\)"$/\1/p' "$f")
         [ -n "$cond" ] || continue
         printf '<?php return (%s);\n' "$cond" > "$tmp/cond.php"
@@ -72,8 +73,8 @@ lint_plugin() { # in a subshell, from the plugin's folder
     for f in "${sh_files[@]}"; do check "$name/$f" shellcheck -x "$f"; done
 
     echo "== $name: JavaScript"
-    for f in "${js_files[@]}"; do check "$name/$f" node --check "$f"; done
-    for f in "${page_files[@]}"; do
+    for f in ${js_files[@]+"${js_files[@]}"}; do check "$name/$f" node --check "$f"; done
+    for f in ${page_files[@]+"${page_files[@]}"}; do
         # Each <script> block on its own, with inline PHP (<?=...?>) as a placeholder.
         awk -v out="$tmp/$(basename "$f")" '
             /<script[ >]/ { n++; on=1; next }

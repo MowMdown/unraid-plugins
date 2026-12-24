@@ -106,16 +106,19 @@ size, date and owner (an `rsync` dry run), which takes longer.
 
 ### Schedules tab
 
-Scheduled `autosnap_YYYYMMDD-HHMMSS_<period>` (period `f`, `h`, `d`, `w`, `m` or `y`) snapshots, sanoid style. One cron
-check every 15 minutes (`scripts/autosnap`, installed via the plugin's .cron
-file) takes what is due for each enabled schedule and prunes the oldest past
-its keep counts: frequent (15 min), hourly, daily, weekly, monthly, yearly.
-Schedules are set per subvolume/dataset (optionally recursive; the closest
-schedule wins, on or off) and use a named policy (default, frequent, archive,
-your own) or custom counts. Only `autosnap_` snapshots are deleted by them, and
-the replication base is always kept. A **Quiet** schedule skips a pool while
-any of its hard drives is spun down (read without waking it), and takes what is
-due once it is awake.
+Scheduled `autosnap_` snapshots. On zfs they are named as sanoid does,
+`autosnap_YYYY-MM-DD_HH:MM:SS_hourly` (or `_frequently`, `_daily`, `_weekly`,
+`_monthly`, `_yearly`); on btrfs `autosnap_YYYYMMDD-HHMMSS_<period>` (period
+`f`, `h`, `d`, `w`, `m` or `y`). Zfs ones with a short name, from older
+versions, still count and are pruned the same. One cron check every 15 minutes
+(`scripts/autosnap`, installed via the plugin's .cron file) takes what is due
+for each enabled schedule and prunes the oldest past its keep counts: frequent
+(15 min), hourly, daily, weekly, monthly, yearly. Schedules are set per
+subvolume/dataset (optionally recursive; the closest schedule wins, on or off)
+and use a named policy (default, frequent, archive, your own) or custom counts.
+Only `autosnap_` snapshots are deleted by them, and the replication base is
+always kept. A **Quiet** schedule skips a pool while any of its hard drives is
+spun down (read without waking it), and takes what is due once it is awake.
 
 **Coming from sanoid and syncoid**: sanoid's snapshots
 (`autosnap_YYYY-MM-DD_HH:MM:SS_hourly`, `_frequently` and so on) count as this
@@ -123,6 +126,21 @@ plugin's own, so a schedule goes on from them and prunes them by its policy.
 Turn sanoid off first, or both will prune. Syncoid's (`syncoid_<host>_<time>`)
 show as Syncoid and can be the replication base, but no schedule sends or
 deletes them: delete them yourself once syncoid no longer runs.
+
+**Running alongside sanoid** (Policy Engine section, zfs pools only): set a
+pool's snapshots to be managed by sanoid and this plugin's schedules skip it,
+so the two never prune the same snapshots. Install sanoid yourself;
+`scripts/autosanoid` then runs it on the cron schedule given there (default
+every 15 minutes), or not at all with that field empty, for a script of your
+own to do it. It isn't run while `sanoid.conf` also covers a pool this plugin
+manages. The Snapshots column then shows what `sanoid.conf` keeps (default
+`/etc/sanoid/sanoid.conf`). Edit opens that file, and saves it only if sanoid
+could read it, and Preview asks sanoid what a run now would do (`--readonly`).
+Replication still sends sanoid's autosnaps and prunes its targets, so leave
+replicated copies out of `sanoid.conf`. Held snapshots can't be deleted by
+sanoid. That includes the last one sent by a scheduled replication, to a remote
+server or (`snapshot-browser:./<pool>`) another pool here, as the next send
+builds on it.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily or weekly, optionally
@@ -143,6 +161,7 @@ Apply and Reset. Log (its own tab):
 `/var/log/snapshot-browser-autosnap.log`; config:
 `/boot/config/plugins/snapshot-browser/schedules.json` (kept on uninstall).
 Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
+`scripts/autosanoid [--dry-run]`,
 `scripts/autorepl [--dry-run] [--job 'pool/name>target']`.
 
 ### Remote tab: remote servers
@@ -282,7 +301,7 @@ Where things are, in `src/`:
 | `include/actions.php`, `include/actions/` | what the pages post to, one file for each group of commands |
 | `include/lib.php` and the files it loads | pools, listings, replicated copies, holds, schedules, remote servers |
 | `include/checks.php` | what is asked before something in use is touched |
-| `include/cron.php`, `scripts/autosnap`, `scripts/autorepl` | the 15-minute checks |
+| `include/cron.php`, `scripts/autosnap`, `scripts/autosanoid`, `scripts/autorepl` | the scheduled runs |
 | `scripts/replicate`, `scripts/replicate-remote`, `scripts/restore-remote` | sending and fetching; `common` and `remote-ssh` are shared |
 | `scripts/remote-serve` | the one command a remote server may run here |
 | `event/`, `scripts/stop-runs`, `scripts/clean-incomplete` | array stop and start |
