@@ -384,7 +384,8 @@ Every push to the `next` branch builds a plugin of its own, snapshot-browser-nex
 (`next/build.sh`, `.github/workflows/snapshot-browser-next.yml`), and puts it on
 one prerelease in place of the build before. Install it with
 `https://github.com/mowmdown/unraid-plugins/releases/download/snapshot-browser-next/snapshot-browser-next.plg`.
-Its version is the build's number and commit (`00012-7eba796`). It has its own
+Its version is the build's number and commit (`00012-7eba796`), or only the
+commit when built locally. It has its own
 settings, which start as a copy of snapshot-browser's, and can't be installed
 together with it, as both would prune the same snapshots.
 

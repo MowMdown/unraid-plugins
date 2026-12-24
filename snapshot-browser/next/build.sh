@@ -2,17 +2,17 @@
 # Builds snapshot-browser-next: what is on the next branch, as a plugin of its
 # own, so it can be tried without a release of snapshot-browser.
 #   next/build.sh [<output folder>]     (default: the current one)
-# Makes <name>-<version>.tgz and <name>.plg. The version is <build>-<commit>:
-# Unraid only offers an update whose version sorts after the installed one, and
-# commit hashes alone are in no order. BUILD is the workflow's run number; it is 0
-# in a local build, so the next one from GitHub always updates that.
+# Makes <name>-<version>.tgz and <name>.plg. A local build's version is its commit.
+# One from GitHub is <build>-<commit>, BUILD being the workflow's run number: Unraid
+# only offers an update that sorts after the installed one, and commits are in no order.
 # It has its own folder and settings (install.xml has what else is different).
 set -euo pipefail
 out=$(cd "${1:-.}" && pwd)
 cd "$(dirname "$0")/.."
 name=snapshot-browser-next
 commit=$(git rev-parse --short=7 HEAD)
-version=$(printf '%05d-%s' "$((10#${BUILD:-0}))" "$commit")
+version=$commit
+if [ -n "${BUILD:-}" ]; then version=$(printf '%05d-%s' "$((10#$BUILD))" "$commit"); fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
