@@ -4,7 +4,7 @@ $(() => {
   const { esc, icon, option, poolName, two, later, info, success, ask, post } = sb;
 
   const PERIODS = ['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'];
-  const EVERY = { frequent: 'every 15 min', hourly: 'hourly', daily: 'daily', weekly: 'weekly', monthly: 'monthly', script: 'script' };
+  const EVERY = { frequent: 'frequently', hourly: 'hourly', daily: 'daily', weekly: 'weekly', monthly: 'monthly', script: 'script' };
   // A replication's interval is one of those (script: only by COMMAND), or a cron schedule.
   const everyText = (every) => EVERY[every] || `cron ${every}`;
   const COMMAND = '/usr/local/emhttp/plugins/snapshot-browser/scripts/autosnap replicate --job';
