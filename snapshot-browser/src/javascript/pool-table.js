@@ -13,8 +13,8 @@
   const PERIODS = { f: 'Frequent', h: 'Hourly', d: 'Daily', w: 'Weekly', m: 'Monthly', y: 'Yearly' };
   const LONG_PERIODS = { frequent: 'f', frequently: 'f', hourly: 'h', daily: 'd', weekly: 'w', monthly: 'm', yearly: 'y' };
 
-  // A base on btrfs: base_<time>_<period>_<pool>[+<pool>] (holds.php).
-  const BASE = /^base_\d{8}-\d{6}_([a-z]+)_(.+)$/;
+  // A base on btrfs: base_<time>_<period>_<pool>[+<pool>], hold_... while held (holds.php).
+  const BASE = /^(?:base|hold)_\d{8}-\d{6}_([a-z]+)_(.+)$/;
 
   function interval(snap) {
     if (/^syncoid_/.test(snap)) return 'Syncoid';

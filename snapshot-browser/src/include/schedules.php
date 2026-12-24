@@ -226,7 +226,7 @@ function short_name($name) { return (bool)preg_match('/^autosnap_\d{8}-\d{6}_[a-
 
 function autosnap_parse($name, $taken = null) {
   // A base on btrfs counts as the autosnap it is.
-  if (base_for($name)) $name = own_name($name);
+  $name = unbased($name);
   if (!preg_match('/^autosnap_'.STAMP.'_([a-z]+)$/', $name, $m)) return null;
   $p = $m[2] == 'frequently' ? 'frequent' : $m[2];
   if (!in_array($p, PERIODS, true)) $p = array_search($p, SUFFIX, true);

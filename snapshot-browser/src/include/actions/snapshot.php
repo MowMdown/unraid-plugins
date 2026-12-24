@@ -72,7 +72,7 @@ case 'releasesent':
   if ($fs == 'btrfs') {
     if ($cmd == 'releasesent') fail('Only zfs has holds for replication');
     if (is_held_name($snap) === ($cmd == 'hold')) fail($cmd == 'hold' ? "$snap is already held" : "$snap is not held");
-    $new = $cmd == 'hold' ? held_name($snap) : own_name($snap);
+    $new = $cmd == 'hold' ? held_name($snap) : released_name($snap);
     if (isset($items[$rel]['snaps'][$new])) fail("$new already exists");
     rename_btrfs($items[$rel]['snaps'][$snap]['path'], $new);
   } elseif ($cmd == 'hold') must(['zfs', 'hold', HOLD_TAG, "$ds@$snap"]);

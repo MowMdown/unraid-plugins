@@ -3,7 +3,7 @@
 // btrfs has none of its own: there a hold is a name that starts with hold_,
 // which only this plugin goes by. An autosnap_<time>_<period> becomes
 // hold_<time>_<period>, so no schedule counts or sends it; any other <name>
-// becomes hold_<name>.
+// becomes hold_<name>. A base (below) keeps its pools: hold_<time>_<period>_<pool>.
 // On zfs, whose a hold is shows in its tag:
 //   snapshot-browser:manual           the Hold action
 //   snapshot-browser:<server>/<pool>  scripts/replicate-remote, on the
@@ -20,11 +20,14 @@
 // autosnap it is, but is never pruned.
 const HOLD_TAG = 'snapshot-browser:manual';
 
-// held_name and own_name: a btrfs snapshot's name while held, and without the
-// hold or being a base (the same for any other).
-function held_name($snap) { return 'hold_'.preg_replace('/^autosnap_(?='.STAMP.'_[a-z]+$)/', '', own_name($snap)); }
+// held_name and released_name: a btrfs snapshot's name while held and after.
+// own_name is without the hold or being a base (the same for any other).
+function held_name($snap) {
+  return base_name('hold_'.preg_replace('/^autosnap_(?='.STAMP.'_[a-z]+$)/', '', own_name($snap)), base_for($snap));
+}
+function released_name($snap) { return base_name(own_name($snap), base_for($snap)); }
 function own_name($snap) {
-  if (base_for($snap)) return base_name($snap, []);
+  $snap = unbased($snap);
   if (!is_held_name($snap)) return $snap;
   $name = substr($snap, strlen('hold_'));
   return preg_match('/^'.STAMP.'_[a-z]+$/', $name) ? "autosnap_$name" : $name;
@@ -32,11 +35,15 @@ function own_name($snap) {
 function is_held_name($snap) { return (bool)preg_match('/^hold_[A-Za-z0-9_]/', $snap); }
 
 // base_for: the pools a btrfs snapshot's name says it is the base for, and
-// base_name is its name as the base for $pools.
-function base_for($snap) { return preg_match('/^base_'.STAMP.'_[a-z]+_(.+)$/D', $snap, $m) ? explode('+', $m[2]) : []; }
+// unbased is its name without them. base_name is its name as the base for $pools.
+function base_for($snap) { return preg_match('/^(?:base|hold)_'.STAMP.'_[a-z]+_(.+)$/D', $snap, $m) ? explode('+', $m[2]) : []; }
+function unbased($snap) {
+  if (!preg_match('/^(base|hold)_('.STAMP.'_[a-z]+)_.+$/D', $snap, $m)) return $snap;
+  return ($m[1] == 'base' ? 'autosnap' : 'hold')."_$m[2]";
+}
 function base_name($snap, $pools) {
-  preg_match('/^(?:autosnap|base)_('.STAMP.'_[a-z]+)/', $snap, $m);
-  return $pools ? "base_$m[1]_".implode('+', $pools) : "autosnap_$m[1]";
+  $name = unbased($snap);
+  return $pools ? preg_replace('/^autosnap_/', 'base_', $name).'_'.implode('+', $pools) : $name;
 }
 // base_tag is what marks a snapshot as the base for $target: the pool in its
 // name on btrfs, the tag of its hold on zfs. is_base: $sn, named $snap, has it.

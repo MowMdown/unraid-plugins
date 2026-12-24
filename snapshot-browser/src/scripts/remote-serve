@@ -340,7 +340,7 @@ function btrfs_recv($rel, $snap) {
   // Earlier tries that were cut off, finished or not (clean-incomplete
   // also takes received copies that were never committed).
   run([__DIR__.'/clean-incomplete', $top]);
-  foreach ([$snap, base_for($snap) ? own_name($snap) : $snap] as $name) if (file_exists("$dir/$name")) bail("$dir/$name already exists");
+  foreach ([$snap, unbased($snap)] as $name) if (file_exists("$dir/$name")) bail("$dir/$name already exists");
   // Held shared until this ends, as scripts/replicate does, so
   // clean-incomplete leaves this receive alone.
   $lock = fopen('/var/run/snapshot-browser-recv.lock', 'c');
@@ -449,7 +449,7 @@ function serve_commit($rel, $snap, $args) {
   if ($fs == 'zfs') must(['zfs', 'inherit', 'snapshot-browser:pending', ds($rel)."@$snap"]);
   else {
     // The sender names what others build on base_ (holds.php); not so here.
-    $own = base_for($snap) ? own_name($snap) : $snap;
+    $own = unbased($snap);
     if ($own !== $snap && !@rename(sdir($rel)."/$snap", sdir($rel)."/$own")) bail("cannot rename $rel@$snap to $own");
     if (!@unlink(mark($rel, $snap))) bail("cannot keep $rel@$snap: its mark can't be deleted");
     $snap = $own;
