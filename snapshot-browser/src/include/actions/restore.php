@@ -1,5 +1,5 @@
 <?php
-// Create here: a received or deleted subvolume/dataset, as a new one.
+// Import Subvolume, Clone Dataset: a received or deleted one, as a new one.
 // Included by actions.php, which has checked the pool and listed it ($items).
 switch ($cmd) {
 case 'restorevol':

@@ -4,7 +4,7 @@
 //   dataset or subvolume its snapshots, Take snapshot, Replicate, Roll back
 // - rows for received copies, and for deleted files still in a snapshot
 $(() => {
-  const { esc, icon, count, baseName, kindOf, notHere, trimSlash, size, day, stamp } = sb;
+  const { esc, icon, count, baseName, kindOf, notHere, createText, trimSlash, size, day, stamp } = sb;
   const { browseLink, later, success, ask, askSnapshot, askCreate, askReplicate, picker, picked, wirePicker } = sb;
   const { dayOptions, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
 
@@ -138,10 +138,10 @@ $(() => {
 
   // Those with only snapshots on this pool (received ones, or of a deleted btrfs
   // subvolume) and nothing writable at their place: a ghost row each, with
-  // Create here, named by its path from here (its own folder may not be there
-  // yet).
+  // Import Subvolume or Clone Dataset, named by its path from here (its own
+  // folder may not be there yet).
   // Where the browser already lists the folder (an empty zfs mountpoint), that
-  // row goes ghost instead and gets Create here in its Action menu.
+  // row goes ghost instead and gets it in its Action menu.
   function drawReceived() {
     const copies = Object.entries(browser.info.received || {}).filter(([, copy]) => copy.in == browser.here);
     const $foot = $('table.indexer tfoot'); // last on the list: it is loaded
@@ -165,7 +165,7 @@ $(() => {
     const name = path.slice(browser.here.length + 1);
     const here = copy.snaps.filter((x) => x.pool == browser.info.pool); // not those on other pools
     return $(`<tr class="sb-ghost sb-recv" title="${notHere(browser.info.fs)}"><td></td><td>${icon('database')}</td>
-      <td><a class="sb-recv-create" title="Create here">${icon('plus')}</a>
+      <td><a class="sb-recv-create" title="${createText(browser.info.fs)}">${icon('plus')}</a>
       <span>${esc(name)} <small>(not on this pool, ${count(here.length, 'snapshot')})</small></span></td>
       <td colspan="${Math.max(1, columns - 3)}"></td></tr>`).attr({
       'data-path': path,
@@ -211,7 +211,7 @@ $(() => {
         add('Roll back', 'fa-backward red-text', (p) => goTo(p, older, copies, false));
       if (prev?.[path]) add('Revert', 'fa-retweet red-text', revert);
     }
-    if (received?.[path]) add('Create here', 'fa-plus', createReceived);
+    if (received?.[path]) add(createText(browser.info.fs), 'fa-plus', createReceived);
     // A pool or drive's own folder opens the Snapshot Browser there.
     const pool = path.replace(/^\/mnt\//, '');
     if (pools?.includes(pool))

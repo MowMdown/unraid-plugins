@@ -7,16 +7,9 @@
 // the user deletes it, and the new one takes its name. Runs as a task.
 $kind = $fs == 'zfs' ? 'dataset' : 'subvolume';
 $name = $new;
-if (!$isItem || !empty($items[$rel]['recv']) || !$items[$rel]['mnt']) fail("Unknown $kind");
-if (file_exists(STOPPING)) fail('The array is stopping');
-if ($name === '' || strpos($name, '/') !== false || $name[0] == '.') fail('Bad folder name');
-$parent = $items[$rel]['mnt'];
-$folder = "$parent/$name";
-$child = $rel === '' ? $name : "$rel/$name";
-if (is_link($folder) || !is_dir($folder) || isset($items[$child]) || isset(child_kinds($parent)[$folder])) fail("$folder is not a plain folder");
+$folder = plain_folder($items, $rel, $name, $fs, $ds);
+$parent = dirname($folder);
 if ($fs == 'zfs' && !preg_match('/^[A-Za-z0-9_.: -]+$/', $name)) fail('zfs names take only letters, digits and _ . : - or space: rename the folder first');
-if ($inside = nested($folder, $fs, $fs == 'zfs' ? $ds : null))
-  fail("$folder holds other mounts, subvolumes or datasets (".implode(', ', array_slice($inside, 0, 5))."): move them out first.");
 $old = "$parent/.$name.old-".stamp();
 
 if (!TASK) {
@@ -46,9 +39,13 @@ $undo = function($why) use ($new, $delete) {
   fail($why);
 };
 
+if (!is_dir($tmp)) $undo("The new $kind is not mounted, nothing changed");
 if (!copy_into($folder, $tmp, $fs)) $undo('Copy failed, nothing changed');
 out("Setting owner and permissions from $folder\n");
-foreach (['chown', 'chmod'] as $c) run([$c, "--reference=$folder", $tmp]);
+foreach (['chown', 'chmod'] as $c) {
+  [$rc, , $err] = run([$c, "--reference=$folder", $tmp]);
+  if ($rc != 0) $undo('Cannot set owner and permissions, nothing changed: '.trim($err));
+}
 
 out("Renaming $folder to $old\n");
 if (!@rename($folder, $old)) $undo("Cannot rename $folder, nothing changed");
@@ -57,7 +54,7 @@ if ($fs == 'zfs') [$rc, , $err] = run(['zfs', 'rename', $new, "$ds/$name"]);
 else [$rc, $err] = @rename($tmp, $folder) ? [0, ''] : [1, "cannot rename $tmp"];
 if ($rc != 0) {
   out("Undoing: renaming $old back to $folder\n");
-  @rename($old, $folder);
+  if (!@rename($old, $folder)) $undo("Convert failed, and the folder is still at $old: ".trim($err));
   $undo('Convert failed, nothing changed: '.trim($err));
 }
 reply(['msg' => "Converted $name. The old folder is kept as ".basename($old).': delete it when you are happy.']);

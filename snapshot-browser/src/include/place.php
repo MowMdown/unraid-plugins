@@ -24,9 +24,14 @@ function snapdir($top, $rel) {
   return $dir;
 }
 
-// tidy drops the empty folder .snapshots/<rel>, and empty ones above it.
+// tidy drops the empty folder .snapshots/<rel>, and empty ones above it. The
+// note of where its copies came from goes with the last one, unless a
+// subvolume made from them is still there.
 function tidy($top, $rel) {
-  for ($d = "$top/.snapshots/$rel"; $d != "$top/.snapshots" && is_dir($d) && @rmdir($d); $d = dirname($d));
+  $d = "$top/.snapshots/$rel";
+  $note = '.snapshot-browser-from';
+  if (array_diff(@scandir($d) ?: [], ['.', '..']) == [2 => $note] && !file_exists("$top/$rel")) @unlink("$d/$note");
+  for (; $d != "$top/.snapshots" && is_dir($d) && @rmdir($d); $d = dirname($d));
 }
 
 // like gives folder $dir the mode, owner and group of $src (if it is there).
@@ -105,6 +110,7 @@ function slot($ds, $slot) {
 // when a step fails.
 function zswap($live, $in, $out, $rel) {
   $slot = ['canmount' => zprop($live, 'canmount'), 'mountpoint' => zprop($live, 'mountpoint')];
+  if (in_array('', array_column($slot, 0), true)) return 'Cannot read its mount settings, nothing changed';
   // Only what was mounted is unmounted, and mounted again.
   $mounted = zprop($live, 'mounted')[0] == 'yes';
   $remount = function() use ($live, $slot, $mounted) {
@@ -135,8 +141,13 @@ function zswap($live, $in, $out, $rel) {
   if (strpos(zprop($live, 'origin')[0], "$out@") === 0) run(['zfs', 'promote', $live]);
   run(['zfs', 'inherit', 'snapshot-browser:prev', $live]);
   slot($live, $slot);
-  if ($mounted && $slot['canmount'][0] != 'off') run(['zfs', 'mount', $live]);
-  run(['zfs', 'set', "snapshot-browser:prev=$rel", $out]);
+  $mount = $mounted && $slot['canmount'][0] != 'off';
+  if ($mount) [, , $err] = run(['zfs', 'mount', $live]);
+  must(['zfs', 'set', "snapshot-browser:prev=$rel", $out]);
+  // The swap itself is done, so this is not one to undo. (Setting its
+  // mountpoint can have mounted it already.)
+  if ($mount && zprop($live, 'mounted')[0] != 'yes')
+    fail("$rel is swapped, but the new version could not be mounted: ".trim($err).'. The version before is still there as '.basename($out));
   return '';
 }
 
@@ -146,7 +157,7 @@ function zswap($live, $in, $out, $rel) {
 function zclone_opts($ds) {
   $opt = ['-o', 'canmount=noauto'];
   $not = ['mountpoint', 'canmount', 'keylocation', 'keyformat', 'pbkdf2iters', 'encryption'];
-  [, $props] = run(['zfs', 'get', '-H', '-p', '-s', 'local', '-o', 'property,value', 'all', $ds]);
+  $props = must(['zfs', 'get', '-H', '-p', '-s', 'local', '-o', 'property,value', 'all', $ds]);
   foreach (array_filter(explode("\n", trim($props))) as $l) {
     [$p, $v] = explode("\t", $l) + ['', ''];
     if (in_array($p, $not) || strpos($p, 'snapshot-browser:') === 0) continue;

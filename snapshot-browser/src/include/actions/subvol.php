@@ -1,5 +1,5 @@
 <?php
-// Subvolumes/datasets: create, rename, delete, quota.
+// Subvolumes/datasets: create, rename, delete, quota; and delete a plain folder.
 // Included by actions.php, which has checked the pool and listed it ($items).
 switch ($cmd) {
 case 'create':
@@ -29,7 +29,7 @@ case 'rename':
     // Keep its snapshots with it.
     if (is_dir("$top/.snapshots/$rel")) {
       if (strpos($new, '/') !== false) snapdir($top, dirname($new));
-      @rename("$top/.snapshots/$rel", "$top/.snapshots/$new");
+      if (!@rename("$top/.snapshots/$rel", "$top/.snapshots/$new")) fail("Renamed, but its snapshots could not be moved: they are still in $top/.snapshots/$rel");
     }
   }
   break;
@@ -58,7 +58,7 @@ case 'delete':
     must(array_merge(['zfs', 'destroy'], $prev ? ['-r'] : [], [$ds]));
   } else {
     // btrfs snapshots in .snapshots/<rel> are subvolumes of their own and
-    // stay (Create here brings the subvolume back from them). Only subvolumes
+    // stay (Import Subvolume brings it back from them). Only subvolumes
     // inside this one stop it: btrfs won't delete a subvolume holding them.
     $inside = [];
     foreach ($items as $k => $it) {
@@ -70,6 +70,22 @@ case 'delete':
     tidy($top, $rel);
   }
   break;
+
+case 'deletefolder':
+  // With all that is in it, as a task unless it is empty.
+  if (!settings()['destructive']) fail('Turn on Destructive mode first');
+  $folder = plain_folder($items, $rel, $new, $fs, $ds);
+  if (!TASK) {
+    warn("$new is in use", in_use($folder, true), 'What uses it loses its files. Stop them first to be safe.');
+    if (@rmdir($folder)) break;  // only an empty one
+    task(['cmd' => 'deletefolder', 'pool' => $pool, 'rel' => $rel, 'name' => $new]);
+  }
+  out("Deleting $folder\n");
+  // Never into another subvolume, dataset or mount, even one made since the check.
+  $why = 'rm failed';
+  $rc = stream(['rm', '-rf', '--one-file-system', '--', $folder], function($line) use (&$why) { $why = trim($line); return $line; });
+  if ($rc != 0) fail("$folder is not deleted, or only in part: $why");
+  reply(['msg' => "Deleted $folder"]);
 
 case 'quota':
   // Turns on space accounting only (no limits); btrfs then rescans the pool.

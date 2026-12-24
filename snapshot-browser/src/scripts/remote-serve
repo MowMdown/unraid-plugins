@@ -39,6 +39,7 @@ function is_dataset($ds) { return run(['zfs', 'list', '-H', $ds])[0] == 0; }
 $peer = $argv[1] ?? '';
 $acc = remote_name_ok($peer) ? remote_accept($peer) : null;
 if (!$acc || !$acc['enabled']) bail('this server is not accepting copies from you');
+note_login($peer);
 if (file_exists(STOPPING)) bail('the array is stopping here; try again later');
 $pools = pools();
 $pool = $fs = $z = $top = '';  // the pool this request is for (use_pool)
@@ -158,7 +159,12 @@ function mine($rel) {
 function in_use($rel) {
   global $fs, $top, $peer;
   if ($fs == 'zfs') return is_dataset(ds($rel));
-  if (file_exists("$top/$peer/$rel")) return true;
+  return file_exists("$top/$peer/$rel") || holds_copies($rel);
+}
+// holds_copies: there are snapshots at rel. One that was cut off doesn't count.
+function holds_copies($rel) {
+  global $fs;
+  if ($fs == 'zfs') return is_dataset(ds($rel));
   foreach (@scandir(sdir($rel)) ?: [] as $e) {
     // A subvolume root is inode 256.
     if ($e[0] !== '.' && @fileinode(sdir($rel)."/$e") === 256 && !file_exists(mark($rel, $e))) return true;
@@ -199,8 +205,8 @@ function swap($rel, $snap) {
   must(['zfs', 'set', "snapshot-browser:from=".$from.substr($old, strlen($rel)), ds($rel)]);
   [$rc, , $err] = run(['zfs', 'rename', ds($rel), ds($old)]);
   if ($rc == 0) {
-    run(['zfs', 'set', "snapshot-browser:from=$from", stage($rel)]);
-    [$rc, , $err] = run(['zfs', 'rename', stage($rel), ds($rel)]);
+    [$rc, , $err] = run(['zfs', 'set', "snapshot-browser:from=$from", stage($rel)]);
+    if ($rc == 0) [$rc, , $err] = run(['zfs', 'rename', stage($rel), ds($rel)]);
     if ($rc != 0) run(['zfs', 'rename', ds($old), ds($rel)]);
   }
   if ($rc != 0) {
@@ -277,6 +283,7 @@ function serve_recv($rel, $snap, $args) {
   // never next to a share of this server's own, which would make these
   // copies its snapshots, nor among another source's copies.
   $tag = from($rel);
+  if ($tag !== $from && !holds_copies($rel)) $tag = ''; // its last copy is gone
   if ($tag !== '' && $tag !== $from) bail("$rel on $pool here holds copies of something else; send it to another pool there, or remove them on this server");
   if ($tag === '' && in_use($rel)) bail("$rel on $pool here is in use by this server (a share or its snapshots); send it to another pool there");
   // A copy left uncommitted by an earlier try that was cut off: the
@@ -289,7 +296,8 @@ function serve_recv($rel, $snap, $args) {
   if ($parent !== '' && !isset($have[$parent])) bail("$rel@$parent is not here, so changes since it cannot be received");
   $recv = $fs == 'zfs' ? zfs_recv($rel, $snap, $parent, $aside) : btrfs_recv($rel, $snap);
   [$size, $sum] = take_in($recv, $rel, $snap);
-  mark_pending($rel, $snap, "$size $sum", $from);
+  try { mark_pending($rel, $snap, "$size $sum", $from); }
+  catch (RuntimeException $e) { drop($rel, $snap); throw $e; }
   answer(['size' => $size, 'sha256' => $sum]);
 }
 // zfs_recv and btrfs_recv make ready for a receive and return its command.
@@ -332,21 +340,25 @@ function btrfs_recv($rel, $snap) {
   // clean-incomplete leaves this receive alone.
   $lock = fopen('/var/run/snapshot-browser-recv.lock', 'c');
   flock($lock, LOCK_SH);
-  file_put_contents(mark($rel, $snap), '');
+  if (@file_put_contents(mark($rel, $snap), '') === false) bail("cannot mark $dir/$snap as receiving");
   return ['btrfs', 'receive', '-q', $dir];
 }
 // take_in feeds the stream on stdin to $recv; returns its size and sha256.
 function take_in($recv, $rel, $snap) {
+  global $peer, $pool;
+  $went = moving($peer, label($pool, $rel), false);
   $p = proc_open($recv, [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => STDERR], $pipes);
   if (!is_resource($p)) bail("cannot run $recv[0]");
   // The sender gone (sshd hangs up) or the array stopping (stop-runs): stop
   // the receive and take back what it made.
-  on_hangup(function() use ($p, $pipes, $rel, $snap) {
+  on_hangup(function() use ($p, $pipes, $rel, $snap, $went) {
     @fclose($pipes[0]);
     proc_terminate($p);
     proc_close($p);
     drop($rel, $snap);
+    $went(0, 'failed');
     if (file_exists(STOPPING)) bail('its array is stopping');
+    notify_lost($rel, $snap, 'the sender stopped, or the connection was lost');
     exit(1);
   });
   $in = fopen('php://stdin', 'rb');
@@ -356,6 +368,7 @@ function take_in($recv, $rel, $snap) {
   while ($ok && !feof($in) && ($part = fread($in, 1 << 20)) !== false && $part !== '') {
     hash_update($hash, $part);
     $size += strlen($part);
+    $went(strlen($part));
     $ok = write_all($pipes[0], $part);
   }
   fclose($pipes[0]);
@@ -363,7 +376,13 @@ function take_in($recv, $rel, $snap) {
   // From here a hang-up must not take the copy away: its mark keeps it out
   // of use until the commit, and the next receive drops it.
   on_hangup(SIG_IGN);
-  if ($rc != 0 || !$ok || $size == 0) { drop($rel, $snap); bail("receiving $rel@$snap failed"); }
+  if ($rc != 0 || !$ok || $size == 0) {
+    drop($rel, $snap);
+    $went(0, 'failed');
+    notify_lost($rel, $snap, $size == 0 ? 'nothing arrived' : "$recv[0] failed");
+    bail("receiving $rel@$snap failed");
+  }
+  $went(0, 'ok');
   return [$size, hash_final($hash)];
 }
 function on_hangup($do) {
@@ -380,15 +399,15 @@ function write_all($to, $data) {
 function mark_pending($rel, $snap, $sum, $from) {
   global $fs, $staged, $top;
   if ($fs == 'btrfs') {
-    file_put_contents(mark($rel, $snap), $sum);
-    file_put_contents(sdir($rel).'/.snapshot-browser-from', "$from\n");
+    foreach ([mark($rel, $snap) => $sum, sdir($rel).'/.snapshot-browser-from' => "$from\n"] as $file => $text)
+      if (@file_put_contents($file, $text) === false) throw new RuntimeException("cannot write $file");
     // On disk before the sender hears it arrived (keep_copy in common).
     must(['btrfs', 'filesystem', 'sync', $top]);
     return;
   }
-  run(['zfs', 'set', "snapshot-browser:pending=$sum", ($staged ? stage($rel) : ds($rel))."@$snap"]);
+  must(['zfs', 'set', "snapshot-browser:pending=$sum", ($staged ? stage($rel) : ds($rel))."@$snap"]);
   // One that takes the old copy's place is tagged by swap.
-  if (!$staged) run(['zfs', 'set', "snapshot-browser:from=$from", ds($rel)]);
+  if (!$staged) must(['zfs', 'set', "snapshot-browser:from=$from", ds($rel)]);
 }
 
 // commit: $args are <size> <sha256>. Keeps the copy if that is what arrived.
@@ -402,14 +421,37 @@ function serve_commit($rel, $snap, $args) {
   } else $got = trim((string)@file_get_contents(mark($rel, $snap)));
   // A copy already committed is not waiting: a repeated commit leaves it be.
   if ($got === '') bail("$rel@$snap is not waiting for a commit");
-  if ($got !== $sum) { drop($rel, $snap); bail('the copy did not arrive whole'); }
-  if ($staged) answer(['ok' => true, 'aside' => swap($rel, $snap)]);
+  if ($got !== $sum) {
+    drop($rel, $snap);
+    notify_lost($rel, $snap, 'the copy did not arrive whole');
+    bail('the copy did not arrive whole');
+  }
+  if ($staged) {
+    $aside = swap($rel, $snap);
+    notify_kept($rel, $snap, (int)$sum);
+    answer(['ok' => true, 'aside' => $aside]);
+  }
   if ($fs == 'zfs') must(['zfs', 'inherit', 'snapshot-browser:pending', ds($rel)."@$snap"]);
   else {
-    unlink(mark($rel, $snap));
+    if (!@unlink(mark($rel, $snap))) bail("cannot keep $rel@$snap: its mark can't be deleted");
     must(['btrfs', 'filesystem', 'sync', $top]);
   }
+  notify_kept($rel, $snap, (int)$sum);
   answer(['ok' => true]);
+}
+// notify_lost is only a warning: the sender may have been stopped, and gives an
+// alert itself.
+function notify_lost($rel, $snap, $why) {
+  global $peer, $pool;
+  note("receiving $rel@$snap on $pool did not finish: $why");
+  notify_failed("recv:$peer:$pool/$rel", 'warning', 'Receive Failed', "$rel@$snap from $peer to $pool did not finish: $why");
+}
+function notify_kept($rel, $snap, $size) {
+  global $peer, $pool;
+  notify_worked("recv:$peer:$pool/$rel");
+  $size = size_text($size);
+  note("received $rel@$snap on $pool ($size)");
+  notify('normal', 'Snapshot Received', "$rel@$snap from $peer to $pool ($size)");
 }
 // pending: what a zfs copy waits to be committed with, '' when it doesn't.
 function pending($snap) {
@@ -419,19 +461,32 @@ function pending($snap) {
 
 // get: sends a copy back, as the changes since $parent when there is one.
 function serve_get($rel, $snap, $parent) {
-  global $fs;
+  global $fs, $peer, $pool;
   $have = sent_here($rel);
   foreach ([$snap, $parent] as $s) if ($s !== '' && !isset($have[$s])) bail("no copy $rel@$s here");
   // zfs: raw, so an encrypted copy goes back still encrypted.
   if ($fs == 'zfs') $send = ['zfs', 'send', '-w', ...($parent !== '' ? ['-i', "@$parent"] : []), ds($rel)."@$snap"];
   else $send = ['btrfs', 'send', '-q', ...($parent !== '' ? ['-p', sdir($rel)."/$parent"] : []), sdir($rel)."/$snap"];
-  $p = proc_open($send, [0 => ['file', '/dev/null', 'r'], 1 => STDOUT, 2 => STDERR], $pipes);
+  $p = proc_open($send, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => STDERR], $pipes);
   if (!is_resource($p)) bail("cannot run $send[0]");
-  // The send must not outlive this: it would keep the pool busy. Polled, as
-  // proc_close would hold a signal up until the send ends.
-  on_hangup(function() use ($p) { proc_terminate($p); exit(1); });
-  while (($status = proc_get_status($p))['running']) usleep(100000);
-  exit($status['exitcode'] == 0 ? 0 : 1);
+  $went = moving($peer, label($pool, $rel), true);
+  // The send must not outlive this: it would keep the pool busy.
+  on_hangup($stop = function() use ($p, $went) { proc_terminate($p); $went(0, 'failed'); exit(1); });
+  // Never held up in a write: a signal has to stop it also when the other end stalls.
+  stream_set_blocking(STDOUT, false);
+  while (($part = fread($pipes[1], 1 << 17)) !== false && $part !== '') {
+    $went(strlen($part));
+    while ($part !== '') {
+      $none = [];
+      $to = [STDOUT];
+      if (!@stream_select($none, $to, $none, 1)) continue;
+      if (($n = @fwrite(STDOUT, $part)) === false) $stop();
+      $part = substr($part, $n);
+    }
+  }
+  $rc = proc_close($p);
+  $went(0, $rc == 0 ? 'ok' : 'failed');
+  exit($rc == 0 ? 0 : 1);
 }
 // delete: pruning by the sender's schedule. Never the newest copy, which the
 // next send builds on.

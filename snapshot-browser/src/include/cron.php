@@ -20,6 +20,30 @@ function say($msg) {
   if (!$quiet) echo $line;
 }
 
+// Cron throws away what PHP prints, so what ends a run early goes in the log.
+$broke = false;
+// Each script has its own: one that works must not clear what another's failure noted.
+$run = 'run:'.basename($argv[0]);
+set_exception_handler(function($e) { broke($e->getMessage()); exit(1); });
+register_shutdown_function(function() {
+  $e = error_get_last();
+  if ($e && $e['type'] === E_ERROR) broke($e['message']);
+  elseif (!$GLOBALS['broke']) ended($GLOBALS['run'], '');
+});
+function broke($why) {
+  $GLOBALS['broke'] = true;
+  say("ERROR $why");
+  ended($GLOBALS['run'], 'Schedule Run', '', $why);
+}
+
+// ended notifies when what a run did failed ($why says how), but not when it was
+// told to stop.
+function ended($key, $what, $of = '', $why = null) {
+  if ($GLOBALS['dry'] || stopping()) return;
+  if ($why === null) notify_worked($key);
+  else notify_failed($key, level_of($why), "$what Failed", failed_at($of, $why));
+}
+
 // start takes the lock $name, held until the script ends ($busy is said when
 // another run has it), and makes signals stop it between steps, never in the
 // middle of one.
@@ -47,7 +71,7 @@ function wait_for($name, $busy) {
 }
 // stopping: the array is (event/stopping), or the plugin is being removed
 // (SIGTERM). go_on is called before each step and ends the run then.
-function stopping() { return $GLOBALS['stop'] || file_exists(STOPPING); }
+function stopping() { return !empty($GLOBALS['stop']) || file_exists(STOPPING); }
 class Stopped extends Exception {}
 function go_on() { if (stopping()) throw new Stopped('stopping, not finished'); }
 

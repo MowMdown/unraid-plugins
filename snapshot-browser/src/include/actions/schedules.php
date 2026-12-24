@@ -38,8 +38,10 @@ if ($cmd == 'schedules') {
     'remotes' => ['btrfs' => (object)remote_targets('btrfs'), 'zfs' => (object)remote_targets('zfs')]]);
 }
 if ($cmd == 'saveschedules') {
-  $lists = array_map(fn($k) => json_decode($_POST[$k] ?? '[]', true) ?: [], ['policies', 'jobs', 'repls']);
+  $lists = array_map('posted', ['policies', 'jobs', 'repls']);
+  $was = schedules()['repls'];
   try { save_schedules(...$lists); } catch (RuntimeException $e) { fail($e->getMessage()); }
+  release_bases($was, schedules()['repls'], $pools);
   reply(['ok' => true] + schedules());
 }
 if ($cmd == 'sanoid') {
@@ -50,7 +52,7 @@ if ($cmd == 'sanoid') {
   if (!sanoid_conf_ok($conf)) fail('Give the full path of a file named sanoid.conf');
   $cron = preg_replace('/\s+/', ' ', trim((string)($_POST['cron'] ?? '')));
   if ($cron !== '' && !cron_ok($cron)) fail('Give the cron schedule as five fields of numbers, * / - and , such as '.SANOID_CRON);
-  $picked = array_filter((array)(json_decode($_POST['pools'] ?? '[]', true) ?: []), 'is_string');
+  $picked = array_filter(posted('pools'), 'is_string');
   foreach ($picked as $id) {
     if (isset($pools[$id]) ? $pools[$id]['fs'] != 'zfs' : !in_array($id, $set['sanoid'], true)) fail("$id is not a zfs pool");
   }
@@ -64,8 +66,6 @@ if ($cmd == 'sanoid') {
   if (!save_settings(['sanoid' => array_values(array_unique($picked)), 'sanoid_conf' => $conf, 'sanoid_cron' => $cron] + $set)) fail('Cannot save settings');
   if (!sanoid_cron_file()) fail('Cannot save the cron schedule');
   run(['/usr/local/sbin/update_cron']);
-  // Back here: our own pruning keeps the bases, so their holds go.
-  foreach (array_diff($set['sanoid'], $picked) as $id) if (isset($pools[$id])) release_sent($pools[$id]['z'], '.');
   reply(['ok' => true]);
 }
 if ($cmd == 'sanoidconf' || $cmd == 'savesanoidconf') {

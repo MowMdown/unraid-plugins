@@ -9,8 +9,9 @@
 //   snapshot-browser:<server>/<pool>  scripts/replicate-remote, on the
 //       autosnap last sent there until the next one is sent, so it is still
 //       here to build on however long that server is off
-//   snapshot-browser:./<pool>         hold_base, on the replication base for
-//       another pool here, while sanoid prunes this one
+//   snapshot-browser:./<pool>         hold_base, on the base of a replication
+//       schedule to another pool here, so it is still here after that pool was
+//       away
 //   anything else                     not ours
 const HOLD_TAG = 'snapshot-browser:manual';
 
@@ -41,21 +42,40 @@ function sent_to($tag) { return preg_match('#^snapshot-browser:([^/]+/.+)$#', $t
 // release_sent releases the replication holds on the snapshots of $ds and
 // all in it: every one, or only $server's ('.': those for pools here).
 function release_sent($ds, $server = null) {
+  foreach (held_in($ds) as [$name, $tag]) {
+    $to = sent_to($tag);
+    if ($to !== null && ($server === null || strpos($to, "$server/") === 0)) run(['zfs', 'release', $tag, $name]);
+  }
+}
+// held_in lists the holds on the snapshots of $ds and all in it, as hold_tags.
+function held_in($ds) {
   $held = [];
   foreach (lines(run(['zfs', 'list', '-H', '-p', '-o', 'userrefs,name', '-t', 'snapshot', '-r', $ds])[1]) as $l) {
     [$holds, $name] = explode("\t", $l, 2);
     if ((int)$holds > 0) $held[] = $name;
   }
-  foreach (hold_tags($held) as [$name, $tag]) {
-    $to = sent_to($tag);
-    if ($to !== null && ($server === null || strpos($to, "$server/") === 0)) run(['zfs', 'release', $tag, $name]);
+  return hold_tags($held);
+}
+// release_bases releases the bases (hold_base) that no replication schedule needs
+// any more, off ones counting as schedules. $was, $now: the lists of them.
+function release_bases($was, $now, $pools) {
+  foreach ($was as ['pool' => $pool, 'rel' => $rel, 'target' => $target]) {
+    if (($pools[$pool]['fs'] ?? '') != 'zfs' || remote_target($target)) continue;
+    $z = $pools[$pool]['z'];
+    foreach (held_in(zname($z, $rel)) as [$name, $tag]) {
+      if ($tag !== "snapshot-browser:./$target") continue;
+      $of = rel_of($z, explode('@', $name)[0]);
+      $needs = fn($r) => $r['pool'] === $pool && $r['target'] === $target
+        && ($r['rel'] === $of || $r['recursive'] && ($r['rel'] === '' || strpos($of, "$r[rel]/") === 0));
+      if (!array_filter($now, $needs)) run(['zfs', 'release', $tag, $name]);
+    }
   }
 }
 // hold_base keeps what a replication to $target, another pool here, builds on
-// from sanoid, which doesn't know of it: holds the newest snapshot of $rel both
-// have, then lets go of the one before. $items: a listing after shares().
+// from being pruned (while that pool is away, pruning can't see that it has it):
+// holds the newest snapshot of $rel both have, then lets go of the one before.
+// $items: a listing after shares().
 function hold_base($items, $pools, $pool, $rel, $target) {
-  if (!by_sanoid($pool, $pools)) return;
   $tag = "snapshot-browser:./$target";
   $snaps = $items[$rel]['snaps'] ?? [];
   $shared = array_keys(array_filter($snaps, fn($sn) => in_array($target, $sn['peers'] ?? [], true)));

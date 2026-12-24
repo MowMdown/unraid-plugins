@@ -7,6 +7,8 @@ const SCRIPTS = '/usr/local/emhttp/plugins/snapshot-browser/scripts';
 // Set while the array is stopping (event/stopping), cleared once started.
 const STOPPING = '/var/run/snapshot-browser.stopping';
 
+require_once __DIR__.'/moving.php';     // what is sent and received, in the footer
+require_once __DIR__.'/notify.php';     // Unraid notifications
 require_once __DIR__.'/listing.php';    // what is on a pool
 require_once __DIR__.'/copies.php';     // snapshots that pools share
 require_once __DIR__.'/renames.php';    // older names of a file
@@ -30,7 +32,10 @@ function task($args) {
 }
 
 // The task window inserts what it gets as HTML, and file names end up in it.
-function out($s) { publish('plugins', htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), 1, false); }
+function out($s) {
+  if (strpos($s, 'FAILED: ') === 0) $GLOBALS['sb_said'] = trim(substr($s, 8));  // for notify_task
+  publish('plugins', htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), 1, false);
+}
 
 function reply($data) {
   // From the command line (scripts/autosnap), or while try_listing runs, an
@@ -39,8 +44,15 @@ function reply($data) {
     if (isset($data['error'])) throw new RuntimeException($data['error']);
     return;
   }
-  if (!TASK) { echo json_encode($data); exit; }
-  if (isset($data['error'])) { out("Error: {$data['error']}\n"); out('_ERROR_'); out('_DONE_'); exit(1); }
+  // File names can hold bytes that aren't UTF-8.
+  if (!TASK) { echo json_encode($data, JSON_INVALID_UTF8_SUBSTITUTE); exit; }
+  if (isset($data['error'])) {
+    out("Error: {$data['error']}\n");
+    notify_task($data['error']);
+    out('_ERROR_');
+    out('_DONE_');
+    exit(1);
+  }
   if (isset($data['msg'])) out($data['msg']."\n");
   out('_DONE_');
   exit(0);
@@ -54,10 +66,19 @@ function fail($msg) { reply(['error' => $msg]); }
 function run(array $argv) {
   $p = proc_open($argv, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
   if (!is_resource($p)) return [1, '', 'cannot run '.$argv[0]];
-  $out = stream_get_contents($pipes[1]);
-  $err = stream_get_contents($pipes[2]);
-  fclose($pipes[1]); fclose($pipes[2]);
-  return [proc_close($p), $out, $err];
+  // Both as they come: a command that fills one while the other is read to its
+  // end would never finish.
+  $said = [1 => '', 2 => ''];
+  while ($pipes) {
+    $ready = $pipes;
+    $none = null;
+    if (!@stream_select($ready, $none, $none, null)) continue;  // a signal came
+    foreach ($ready as $i => $pipe) {
+      $said[$i] .= fread($pipe, 65536);
+      if (feof($pipe)) { fclose($pipe); unset($pipes[$i]); }
+    }
+  }
+  return [proc_close($p), $said[1], $said[2]];
 }
 
 // stream runs argv with its output (stdout and stderr) going to the task
@@ -109,7 +130,7 @@ function lines($out) { return array_values(array_filter(explode("\n", $out), 'st
 // pools returns mounted btrfs/zfs filesystems as id => [fs, z: the zfs root
 // dataset], found from /proc/mounts, not Unraid's pool list, so pools, array
 // disks and Unassigned Devices drives all count. The id is the mountpoint
-// under /mnt ("cache", "disk2", "disks/recon"). btrfs counts only where its
+// under /mnt ("cache", "disk2", "disks/usb"). btrfs counts only where its
 // top level (subvolid=5) is mounted; zfs only a pool's root dataset.
 function pools() {
   $res = [];
@@ -188,7 +209,7 @@ function stamp() { return date('Ymd-His'); }
 const SETTINGS = CONFIG.'/settings.json';
 
 function settings() {
-  $s = @json_decode(@file_get_contents(SETTINGS), true);
+  $s = read_json(SETTINGS);
   $hide = array_filter(array_map('strval', (array)($s['hide'] ?? [])), 'strlen');
   // sanoid: the pools whose snapshots sanoid takes, its sanoid.conf, and when
   // it runs ('': not from here).
@@ -227,9 +248,22 @@ function hidden($rel, $set) {
   return false;
 }
 
+// read_json gives what save_json saved, [] when there is no file yet. One that
+// can't be read is an error, not "nothing saved": the next save would wipe it.
+function read_json($file) {
+  if (!file_exists($file)) return [];
+  $data = json_decode((string)@file_get_contents($file), true);
+  if (!is_array($data)) throw new RuntimeException("$file is damaged: put back a copy of it, or delete it to start over");
+  return $data;
+}
 // save_json writes $data to $file in one step; false when it can't.
 function save_json($file, $data) {
   @mkdir(dirname($file), 0755, true);
-  $json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n";
-  return @file_put_contents("$file.tmp", $json) !== false && @rename("$file.tmp", $file);
+  $json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+  return $json !== false && @file_put_contents("$file.tmp", "$json\n") !== false && @rename("$file.tmp", $file);
+}
+// posted reads a list the page sends as JSON.
+function posted($field) {
+  $list = json_decode($_POST[$field] ?? '', true);
+  return is_array($list) ? $list : fail("Bad request: no $field");
 }

@@ -55,9 +55,10 @@ function container_mounts() {
   [$rc, $ids] = run(['docker', 'ps', '-q']);
   if ($rc != 0 || trim($ids) === '') return [];
   $format = '{{.Name}}{{range .Mounts}}|{{.Source}}>{{.Propagation}}{{end}}';
-  [$rc, $out] = run(['docker', 'inspect', '--format', $format, ...preg_split('/\s+/', trim($ids))]);
+  [, $out] = run(['docker', 'inspect', '--format', $format, ...preg_split('/\s+/', trim($ids))]);
   $res = [];
-  foreach ($rc == 0 ? lines($out) : [] as $line) {
+  // It fails when one has just stopped, and still lists the others.
+  foreach (lines($out) as $line) {
     $mounts = explode('|', $line);
     $name = ltrim(array_shift($mounts), '/');
     $res[$name] = array_map(fn($m) => explode('>', $m) + [1 => ''], $mounts);
@@ -117,6 +118,20 @@ function nested($dir, $fs, $z = null) {
     foreach (explode("\n", trim($out)) as $p) if (strpos($p, "$dir/") === 0) $res[$p] = 1;
   }
   return array_keys($res);
+}
+// plain_folder is the folder $name in the item $rel, to convert or delete,
+// checked: nothing else is mounted or kept in it.
+function plain_folder($items, $rel, $name, $fs, $ds) {
+  $it = $items[$rel] ?? [];
+  if (!empty($it['orphan']) || !empty($it['recv']) || empty($it['mnt'])) fail('Unknown '.($fs == 'zfs' ? 'dataset' : 'subvolume'));
+  if (file_exists(STOPPING)) fail('The array is stopping');
+  if ($name === '' || strpos($name, '/') !== false || $name[0] == '.') fail('Bad folder name');
+  $folder = "$it[mnt]/$name";
+  $child = $rel === '' ? $name : "$rel/$name";
+  if (is_link($folder) || !is_dir($folder) || isset($items[$child]) || isset(child_kinds($it['mnt'])[$folder])) fail("$folder is not a plain folder");
+  if ($inside = nested($folder, $fs, $fs == 'zfs' ? $ds : null))
+    fail("$folder holds other mounts, subvolumes or datasets (".implode(', ', array_slice($inside, 0, 5))."): move them out first.");
+  return $folder;
 }
 // bclone: zfs block cloning works on this pool, so copies take no space.
 function bclone($z) {

@@ -55,15 +55,19 @@ function key_name($s) {
 const AUTH_BEGIN = '# BEGIN snapshot-browser paired servers (managed by the plugin: Snapshot Browser > Remote)';
 const AUTH_END = '# END snapshot-browser paired servers';
 // sync_authorized_keys rewrites our block in root's authorized_keys to
-// hold exactly the enabled servers; lines outside it are kept.
+// hold exactly the enabled servers; lines outside it are kept. A server whose
+// line changed or went is logged out: an open login keeps the old line's rights.
 function sync_authorized_keys($accept = null) {
-  $old = (string)@file_get_contents(AUTH_KEYS);
-  $keys = [];
+  // Not read is not empty: root's other keys would be lost.
+  $old = file_exists(AUTH_KEYS) ? @file_get_contents(AUTH_KEYS) : '';
+  if ($old === false) return false;
+  $keys = $was = [];
   $ours = false;
   foreach (explode("\n", rtrim($old, "\n")) as $line) {
     if ($line === AUTH_BEGIN) $ours = true;
     elseif ($line === AUTH_END) $ours = false;
-    elseif (!$ours && $line !== '') $keys[] = $line;
+    elseif ($ours) $was[] = $line;
+    elseif ($line !== '') $keys[] = $line;
   }
   $block = array_filter(array_map('auth_line', $accept ?? remotes()['accept']));
   if ($block) $keys = [...$keys, AUTH_BEGIN, ...array_values($block), AUTH_END];
@@ -77,7 +81,54 @@ function sync_authorized_keys($accept = null) {
   $tmp = $file.'.sb.tmp';
   if (@file_put_contents($tmp, $new) === false) return false;
   @chmod($tmp, 0600);
-  return @rename($tmp, $file);
+  if (!@rename($tmp, $file)) return false;
+  // After the new lines are in place, so the next login goes by them.
+  $gone = array_map(fn($line) => preg_match('/ snapshot-browser:(\S+)$/', $line, $m) ? $m[1] : '', array_diff($was, $block));
+  end_logins(array_filter($gone, 'strlen'));
+  return true;
+}
+
+// ---- Open logins ----
+
+// A remote server keeps its login open between requests (SHARED_LOGIN), and sshd
+// doesn't say whose it is. So remote-serve notes the sshd process each came by:
+// LOGINS<pid> holds "<server> <start time>", as a pid can be used again.
+const LOGINS = '/var/run/snapshot-browser-remote-login-';
+
+// proc_info gives [name, parent, start time] of a process, null when it is gone.
+function proc_info($pid) {
+  $stat = (string)@file_get_contents("/proc/$pid/stat");
+  $end = strrpos($stat, ')');  // the name can hold spaces and brackets
+  if ($end === false) return null;
+  $f = explode(' ', substr($stat, $end + 2));
+  return [substr($stat, strpos($stat, '(') + 1, $end - strpos($stat, '(') - 1), (int)$f[1], $f[19]];
+}
+function is_sshd($info) { return $info && strpos($info[0], 'sshd') === 0; }
+// note_login notes the login this process was started by as server $name's.
+function note_login($name) {
+  foreach (glob(LOGINS.'*') ?: [] as $file) if (!login_of($file)) @unlink($file);
+  for ($pid = getmypid(); $pid > 1 && ($info = proc_info($pid)); $pid = $info[1]) {
+    if (is_sshd($info)) {
+      // Once: another request over it may be reading this now.
+      if (login_of(LOGINS.$pid) !== $name) @file_put_contents(LOGINS.$pid, "$name $info[2]");
+      return;
+    }
+  }
+}
+// login_of: the server a noted login is of, null when it is no longer open.
+function login_of($file) {
+  [$name, $start] = explode(' ', (string)@file_get_contents($file)) + ['', ''];
+  $info = proc_info((int)substr($file, strlen(LOGINS)));
+  return is_sshd($info) && $info[2] === $start ? $name : null;
+}
+// end_logins closes the open logins of these servers.
+function end_logins($names) {
+  foreach (glob(LOGINS.'*') ?: [] as $file) {
+    $name = login_of($file);
+    if ($name !== null && !in_array($name, $names, true)) continue;
+    if ($name !== null) run(['kill', substr($file, strlen(LOGINS))]);
+    @unlink($file);
+  }
 }
 
 // auth_line lets the key of accept entry $a run remote-serve as that server

@@ -4,12 +4,15 @@
 // pool. Part of lib.php; remote servers are in remote.php.
 
 // btrfs_ids: every subvolume on $top by path => [uuid, received_uuid].
+// A script that can't list them stops: it would prune a base as not shared.
 function btrfs_ids($top) {
-  return array_map(fn($sv) => [$sv['uuid'], $sv['received_uuid']], btrfs_subvols($top, ['-u', '-R'], false));
+  return array_map(fn($sv) => [$sv['uuid'], $sv['received_uuid']], btrfs_subvols($top, ['-u', '-R'], defined('SNAPSHOT_BROWSER_CLI')));
 }
-// zfs_guids: rel => [snapshot => guid] for every snapshot on $z.
+// zfs_guids: rel => [snapshot => guid] for every snapshot on $z. A script stops
+// when it can't list them, as in btrfs_ids.
 function zfs_guids($z) {
-  [$rc, $out] = run(['zfs', 'list', '-H', '-p', '-o', 'name,guid', '-t', 'snapshot', '-r', $z]);
+  $argv = ['zfs', 'list', '-H', '-p', '-o', 'name,guid', '-t', 'snapshot', '-r', $z];
+  [$rc, $out] = defined('SNAPSHOT_BROWSER_CLI') ? [0, must($argv)] : run($argv);
   $guids = [];
   foreach ($rc == 0 ? lines($out) : [] as $l)
     if (preg_match('/^([^@\t]+)@([^\t]+)\t(\d+)$/', $l, $m)) $guids[rel_of($z, $m[1])][$m[2]] = $m[3];
