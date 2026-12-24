@@ -58,17 +58,22 @@ func newRun(command string, args []string) *runner {
 
 // run does it. Cron throws away what is printed, so whatever ends it early goes in the log.
 func (r *runner) run(do func(*runner) int) (code int) {
+	const what = "Schedule Run"
 	defer func() {
 		if wrong := recover(); wrong != nil {
 			r.say("ERROR %v", wrong)
+			r.ended("run", what, "", fmt.Errorf("%v", wrong))
 			code = 1
 		}
 	}()
 	if err := checkSaved(); err != nil {
 		r.say("ERROR %v", err)
+		r.ended("run", what, "", err)
 		return 1
 	}
-	return do(r)
+	code = do(r)
+	r.ended("run", "", "", nil)
+	return code
 }
 
 func plugin(command string, args []string) error {
@@ -85,6 +90,10 @@ func plugin(command string, args []string) error {
 		return runRequest(string(form))
 	case "task":
 		if err := runTask(arg); err != nil {
+			if !stopping() {
+				what, of := taskName(arg)
+				report(unraid.Message{What: what + " Failed", More: failedAt(of, err), End: unraid.Failed})
+			}
 			return fmt.Errorf("Error: %w", err)
 		}
 		return nil
@@ -312,6 +321,26 @@ func (q *request) asTask(fields ...string) any {
 }
 
 var tasks = []string{"restore", "replicate", "restorevol", "rollback", "convert", "restoreremote", "deletefolder"}
+
+// taskName says what a task does and to what, for a notification.
+func taskName(arg string) (what, of string) {
+	raw, _ := base64.RawURLEncoding.DecodeString(arg)
+	v, _ := url.ParseQuery(string(raw))
+	what = map[string]string{"replicate": "Replication", "rollback": "Rollback", "convert": "Convert", "deletefolder": "Delete"}[v.Get("cmd")]
+	if what == "" {
+		what = "Restore"
+	}
+	if of = v.Get("path"); v.Get("rel") != "" {
+		of = label(v.Get("pool"), v.Get("rel"))
+	}
+	if to := v.Get("target"); v.Get("cmd") == "replicate" && to != "" {
+		if m := remoteRe.FindStringSubmatch(to); m != nil {
+			to = m[1] + "/" + m[2]
+		}
+		of += " to " + to
+	}
+	return what, of
+}
 
 // runTask does one, and says how it ended as its last line.
 func runTask(arg string) error {

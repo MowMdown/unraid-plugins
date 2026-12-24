@@ -581,6 +581,17 @@ func (r *runner) say(format string, args ...any) {
 	}
 }
 
+// ended lets Unraid know how what a run did ended, but not when it was told to stop. The log has it.
+func (r *runner) ended(key, what, of string, err error) {
+	switch {
+	case r.dry || stopping():
+	case err == nil:
+		unraid.Heard(unraid.Message{Key: key})
+	default:
+		unraid.Heard(unraid.Message{Key: key, What: what + " Failed", More: failedAt(of, err), End: unraid.Failed})
+	}
+}
+
 // start takes the lock of a kind of run, of which there is one at a time. It says
 // so when another is going, and returns false.
 func (r *runner) start(lock, busy string) (done func(), ok bool) {
@@ -659,6 +670,7 @@ func (r *runner) snapshots() int {
 			r.say("%s: ERROR %v", name, err)
 			failed = true
 		}
+		r.ended("snap:"+name, "Snapshot", name, err)
 	}
 	if r.only != "" && !found {
 		r.say("no schedule %s", r.only)

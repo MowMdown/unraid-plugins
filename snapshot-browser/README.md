@@ -222,6 +222,10 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   around it are sshd's own; with `LogLevel VERBOSE` it writes two per request.
   At the end of its `sshd_config`, `Match Address <the other server>` with
   `LogLevel INFO` under it leaves only the logins.
+- **Notifications**: Unraid shows one for each snapshot received here, and when a
+  scheduled snapshot, a replication, a receive or a task fails: a warning when a
+  pool or server is not there or a receive was cut off, an alert for the rest. A
+  schedule that keeps failing gives one until it works again.
 - **Scheduled replication** (Schedules tab) can target `server/pool` too, with
   the same Mirror source or retention policy pruning as a local target. The
   copies there are pruned through the same forced command, which deletes only

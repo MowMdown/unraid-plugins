@@ -3,12 +3,14 @@
 package unraid
 
 import (
+	"crypto/md5"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -31,9 +33,11 @@ const (
 	// Log is what the Log tab shows.
 	Log = "/var/log/snapshot-browser-autosnap.log"
 
-	stopping  = "/var/run/snapshot-browser.stopping"
-	disksINI  = "/var/local/emhttp/disks.ini"
-	dockerCFG = "/boot/config/docker.cfg" // Settings > Docker
+	stopping     = "/var/run/snapshot-browser.stopping"
+	disksINI     = "/var/local/emhttp/disks.ini"
+	varINI       = "/var/local/emhttp/var.ini"
+	notifyScript = "/usr/local/emhttp/webGui/scripts/notify"
+	dockerCFG    = "/boot/config/docker.cfg" // Settings > Docker
 )
 
 // Stopping says whether the array is stopping.
@@ -79,6 +83,80 @@ func Publish(channel, message string) error {
 		_, err = web.Read(make([]byte, 512)) // it is in once there is an answer
 	}
 	return err
+}
+
+// ---- Notifications ----
+
+// Message is how something ended. The engine logs it, and Heard makes a notification of it.
+type Message struct {
+	Key  string // what it is about: a failure shows once until that works again, "" for every time
+	What string // in a few words, "" when it only has to be known that it works
+	More string // about what, and why it failed or what came of it
+	End  End
+}
+
+type End int
+
+const (
+	Worked End = iota
+	Failed
+	CutOff // failed, maybe because it was stopped: never more than a warning
+)
+
+// Heard shows a notification when m needs one. On a system that isn't Unraid it does nothing, nor
+// for what fails while the array is not started.
+func Heard(m Message) {
+	if _, err := os.Stat(notifyScript); err != nil {
+		return
+	}
+	note := Run(fmt.Sprintf("notified-%x", md5.Sum([]byte(m.Key))))
+	if m.End == Worked {
+		_ = os.Remove(note)
+		if m.What != "" {
+			notify("normal", m.What, m.More)
+		}
+		return
+	}
+	vars, err := os.ReadFile(varINI)
+	if Stopping() || err == nil && !strings.Contains(string(vars), `fsState="Started"`) {
+		return
+	}
+	level := "warning"
+	if m.End == Failed {
+		level = levelOf(m.More)
+	}
+	if m.Key != "" {
+		// Again only when a warning becomes an alert.
+		if was, _ := os.ReadFile(note); string(was) == level || string(was) == "alert" {
+			return
+		}
+		_ = os.WriteFile(note, []byte(level), 0o644)
+	}
+	notify(level, m.What, m.More)
+}
+
+// awayRe matches a pool or server that is not there now, which is a warning. Any other failure is
+// an alert.
+var awayRe = regexp.MustCompile(`not mounted($| here| there)|pool offered by|[Tt]imed out|Connection (refused|reset|closed)|` +
+	`No route to host|Network is (unreachable|down)|Host is down|Could not resolve|connection was lost|client_loop|` +
+	`array is stopping|try again later`)
+
+func levelOf(why string) string {
+	for _, one := range strings.Split(why, "; ") {
+		if !awayRe.MatchString(one) {
+			return "alert"
+		}
+	}
+	return "warning"
+}
+
+// notify doesn't wait for it. Unraid loses the second of two in one second, so they go one by one.
+func notify(level, subject, description string) {
+	plain := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+	cmd := exec.Command("flock", Run("notify.lock"), "sh", "-c", `"$@"; sleep 1.1`, "sh", notifyScript, "-e", "Snapshot Browser",
+		"-s", plain.Replace(subject), "-d", plain.Replace(description), "-i", level, "-l", "/Settings/SnapshotManager")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	_ = cmd.Start()
 }
 
 // LikeShare gives a folder the owner and mode of a share's, so that SMB users can

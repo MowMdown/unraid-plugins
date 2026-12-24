@@ -316,12 +316,12 @@ func TestKeys(t *testing.T) {
 
 func TestAuthorizedKeys(t *testing.T) {
 	mine := "# mine\nssh-rsa AAAA me\n"
-	accept := []AcceptFrom{{Name: "box", Key: aKey, From: "10.0.0.0/8,!10.0.0.9", Enabled: true}, {Name: "off", Key: aKey},
+	accept := []AcceptFrom{{Name: "box", Key: aKey, From: "192.0.2.0/24,!192.0.2.9", Enabled: true}, {Name: "off", Key: aKey},
 		{Name: "bad", Key: aKey, From: `x" y`, Enabled: true}, {Name: `a" b`, Key: aKey, Enabled: true}}
 	now := withKeys(mine, accept)
 	block, _ := strings.CutPrefix(now, mine)
 	l := lines(block)
-	if len(l) != 3 || l[0] != authBegin || l[2] != authEnd || !strings.HasPrefix(l[1], `command="/usr/local/emhttp/plugins/snapshot-browser/scripts/autosnap serve box",restrict,from="10.0.0.0/8,!10.0.0.9" `+aKey) {
+	if len(l) != 3 || l[0] != authBegin || l[2] != authEnd || !strings.HasPrefix(l[1], `command="/usr/local/emhttp/plugins/snapshot-browser/scripts/autosnap serve box",restrict,from="192.0.2.0/24,!192.0.2.9" `+aKey) {
 		t.Errorf("block:\n%s", block)
 	}
 	same(t, "again", withKeys(now+"after\n", accept), mine+"after\n"+block)
@@ -330,10 +330,10 @@ func TestAuthorizedKeys(t *testing.T) {
 }
 
 func TestRemotesFile(t *testing.T) {
-	r := parseRemotes([]byte(`{"servers":[{"name":"nas","key":"k","host":"10.0.0.2","port":2222},{"name":"in","key":"j"}],
+	r := parseRemotes([]byte(`{"servers":[{"name":"nas","key":"k","host":"192.0.2.2","port":2222},{"name":"in","key":"j"}],
 		"send":[{"name":"nas","pools":{"tank":"zfs","disks/a":"btrfs"}},{"name":"in"},{"name":"gone"}],
 		"accept":[{"name":"in","pools":["cache"],"enabled":true}]}`))
-	same(t, "send", r.Send, []SendTo{{"nas", "10.0.0.2", 2222, byName[string]{"tank": "zfs", "disks/a": "btrfs"}}})
+	same(t, "send", r.Send, []SendTo{{"nas", "192.0.2.2", 2222, byName[string]{"tank": "zfs", "disks/a": "btrfs"}}})
 	same(t, "accept", r.Accept, []AcceptFrom{{Name: "in", Key: "j", Pools: []string{"cache"}, Enabled: true}})
 	same(t, "targets", r.targets("btrfs"), byName[string]{"remote:nas:disks/a": "nas:a"})
 	same(t, "nothing", len(parseRemotes(nil).Servers), 0)

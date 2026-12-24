@@ -507,8 +507,10 @@ func (r *runner) replicate() int {
 		one.policy, one.hasPolicy = schedules.Policies.get(s.Dst)
 		msg, err := one.run()
 		if errors.Is(err, errNotNow) {
+			r.ended("repl:"+key, "", "", nil)
 			continue
 		}
+		r.ended("repl:"+key, "Replication", strings.Replace(name, " -> ", " to ", 1), err)
 		if err != nil {
 			msg, code = err.Error(), 1
 			r.say("%s: ERROR %s", name, msg)

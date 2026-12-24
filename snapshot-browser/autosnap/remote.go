@@ -1620,6 +1620,7 @@ func (s *server) receive(kind, parent, from, aside string) error {
 	done(err)
 	if err != nil {
 		s.drop(s.snap)
+		s.lost(err)
 		if unraid.Stopping() {
 			return errors.New("its array is stopping")
 		}
@@ -1826,13 +1827,16 @@ func (s *server) commit(sum string) error {
 	}
 	if got != sum {
 		s.drop(s.snap)
-		return errors.New("the copy did not arrive whole")
+		err := errors.New("the copy did not arrive whole")
+		s.lost(err)
+		return err
 	}
 	if s.staged {
 		old, err := s.swap()
 		if err != nil {
 			return err
 		}
+		s.kept(got)
 		return answer(object{"ok": true, "aside": old})
 	}
 	var err error
@@ -1844,8 +1848,29 @@ func (s *server) commit(sum string) error {
 	if err != nil {
 		return err
 	}
+	s.kept(got)
 	return answer(object{"ok": true})
 }
+
+// lost and kept say how a receive ended. Lost is only a warning: the sender may have been stopped,
+// and gives an alert itself.
+func (s *server) lost(err error) {
+	if told.Err() != nil {
+		err = errors.New("the sender stopped, or the connection was lost")
+	}
+	report(unraid.Message{Key: s.key(), What: "Receive Failed", End: unraid.CutOff,
+		More: fmt.Sprintf("%s@%s from %s to %s did not finish: %v", s.rel, s.snap, s.peer, s.ID, err)})
+}
+
+// sum starts with the size.
+func (s *server) kept(sum string) {
+	bytes, _, _ := strings.Cut(sum, " ")
+	n, _ := strconv.ParseInt(bytes, 10, 64)
+	report(unraid.Message{Key: s.key(), What: "Snapshot Received",
+		More: fmt.Sprintf("%s@%s from %s to %s (%s)", s.rel, s.snap, s.peer, s.ID, size(n))})
+}
+
+func (s *server) key() string { return "recv:" + s.peer + ":" + label(s.ID, s.rel) }
 
 // swap puts the full copy received at stage() in rel's place and returns the old one's new name,
 // <rel>.old-<time>. Copies of datasets inside rel stay.

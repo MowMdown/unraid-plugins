@@ -24,7 +24,7 @@ import (
 // The pools here. What is on one is in common.go.
 
 // Pool is a mounted btrfs or zfs filesystem: a pool, an array disk or an Unassigned Devices
-// drive. ID is Unraid's name for it ("cache", "disk2", "disks/recon").
+// drive. ID is Unraid's name for it ("cache", "disk2", "disks/usb").
 type Pool struct {
 	ID   string
 	FS   string // btrfs or zfs

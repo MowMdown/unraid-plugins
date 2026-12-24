@@ -536,6 +536,7 @@ func (r *runner) sanoid() int {
 			err = fmt.Errorf("not run: %s %w, which snapshot-browser manages", set.SanoidConf, err)
 		}
 		r.say("sanoid: ERROR %v", err)
+		r.ended("sanoid", "Sanoid", "", err)
 		return 1
 	}
 	do := runSanoid
@@ -548,8 +549,10 @@ func (r *runner) sanoid() int {
 	}
 	if err != nil {
 		r.say("sanoid: ERROR %v", err)
+		r.ended("sanoid", "Sanoid", "", err)
 		return 1
 	}
+	r.ended("sanoid", "", "", nil)
 	if !r.quiet {
 		r.say("sanoid: ok")
 	}

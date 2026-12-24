@@ -679,6 +679,20 @@ func syslog(format string, args ...any) {
 	_, _ = run("logger", "-t", "snapshot-browser", "--", fmt.Sprintf(format, args...))
 }
 
+// failedAt is what a message says of a failure: "cache/data failed: why".
+func failedAt(of string, err error) string {
+	if of == "" {
+		return err.Error()
+	}
+	return of + " failed: " + err.Error()
+}
+
+// report logs how something ended, and lets Unraid know.
+func report(m unraid.Message) {
+	syslog("%s: %s", m.What, m.More)
+	unraid.Heard(m)
+}
+
 // ---- Files ----
 
 func exists(path string) bool {
