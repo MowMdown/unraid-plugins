@@ -100,6 +100,13 @@ function cron_last($when, $t) {
   }
   return 0;
 }
+// cron_too_often: it comes again within 15 minutes, and there is one check in those.
+function cron_too_often($when) {
+  [$minutes, $hours] = cron_times($when);
+  for ($i = 1; $i < count($minutes); $i++) if ($minutes[$i] - $minutes[$i - 1] < 15) return true;
+  // From one hour into the next.
+  return 60 + $minutes[0] - end($minutes) < 15 && array_filter($hours, fn($h) => in_array(($h + 1) % 24, $hours, true));
+}
 // cron_period is the period closest to how often it comes.
 function cron_period($when) {
   [$minutes, $hours, $dates, , $weekdays] = cron_times($when);

@@ -51,10 +51,28 @@
   min-width: 0;
   margin: 0;
 }
-#sbs input.cron {
-  width: 9em;
+#sbs .cron {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 2px;
+}
+#sbs .cron label {
+  font-size: 0.85em;
+}
+#sbs .cron input {
+  display: block;
+  width: 5em;
   min-width: 0;
-  margin: 0 0 0 6px;
+  margin: 0;
+}
+#sbs .sbs-when {
+  max-width: 24em;
+  white-space: normal;
+  opacity: 0.7;
+  font-size: 0.9em;
+}
+#sbs .sbs-when span.sb-warn {
+  margin-left: 0;
 }
 #sbs input.pn {
   width: 10em;

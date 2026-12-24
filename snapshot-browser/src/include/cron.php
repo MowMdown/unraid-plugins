@@ -44,26 +44,32 @@ function ended($key, $what, $of = '', $why = null) {
   else notify_failed($key, level_of($why), "$what Failed", failed_at($of, $why));
 }
 
+// skipped ends a run that did nothing: who asked for one schedule has to know.
+function skipped() { exit($GLOBALS['only'] === null ? 0 : 1); }
+
 // start takes the lock $name, held until the script ends ($busy is said when
 // another run has it), and makes signals stop it between steps, never in the
-// middle of one.
-function start($name, $busy) {
+// middle of one. $wait: for that other run, instead of ending.
+function start($name, $busy, $wait = false) {
   global $lock, $stop;
   $lock = fopen("/var/run/$name.lock", 'c');
-  if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) { say($busy); exit(0); }
+  while (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+    if (!$lock || !$wait) { say($busy); skipped(); }
+    wait_for($name, 'waiting for the run that is still going');
+  }
   $stop = false;
   if (function_exists('pcntl_async_signals')) {
     pcntl_async_signals(true);
     foreach ([SIGTERM, SIGINT, SIGHUP] as $sig) pcntl_signal($sig, function() { $GLOBALS['stop'] = true; });
   }
-  if (stopping()) { say('the array is stopping; skipping'); exit(0); }
+  if (stopping()) { say('the array is stopping; skipping'); skipped(); }
 }
 // wait_for waits until no run has the lock $name ($busy is said when one does).
 function wait_for($name, $busy) {
   $other = fopen("/var/run/$name.lock", 'c');
   if (!$other) return;
   for ($said = false; !flock($other, LOCK_SH | LOCK_NB); sleep(1)) {
-    if (stopping()) { say('stopping; skipping'); exit(0); }
+    if (stopping()) { say('stopping; skipping'); skipped(); }
     if (!$said) say($busy);
     $said = true;
   }

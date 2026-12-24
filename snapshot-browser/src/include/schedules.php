@@ -11,11 +11,12 @@ const SCHEDULES = CONFIG.'/schedules.json';
 
 const PERIODS = ['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'];
 
-// How often a replication schedule may run, or it has a cron schedule.
-const EVERY = ['frequent', 'hourly', 'daily', 'weekly', 'monthly'];
+// How often a replication schedule may run, or it has a cron schedule. script:
+// only a script of the user runs it, with --job.
+const EVERY = ['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'script'];
 function every_ok($every) { return in_array($every, EVERY, true) || is_string($every) && cron_ok($every); }
 // every_period is what the autosnaps it takes are marked with.
-function every_period($every) { return cron_ok($every) ? cron_period($every) : $every; }
+function every_period($every) { return cron_ok($every) ? cron_period($every) : ($every === 'script' ? 'daily' : $every); }
 // every_since is when it last had to run, up to $t.
 function every_since($every, $t) { return cron_ok($every) ? cron_last($every, $t) : period_start($every, $t); }
 
@@ -116,6 +117,7 @@ function repl_checked($r, $policies) {
     : valid_pool($r['target']) && $r['target'] !== $r['pool'];
   if (!valid_pool($r['pool']) || !valid_rel($r['rel']) || !$target) throw new RuntimeException("Bad replication: $label");
   if ($r['every'] !== $every || !every_since($every, time())) throw new RuntimeException("Bad period for $label: ".(is_string($every) ? $every : ''));
+  if (cron_ok($every) && cron_too_often($every)) throw new RuntimeException("$label: $every cannot run more than every 15 minutes");
   if ($r['dst'] !== 'mirror' && !isset($policies[$r['dst']]))
     throw new RuntimeException("$label keeps policy $r[dst] on the target, which does not exist");
   return $r;

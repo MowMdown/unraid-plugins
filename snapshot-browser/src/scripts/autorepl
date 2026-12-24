@@ -19,7 +19,7 @@
 // holds up the scheduled snapshots; a run still going makes the next one skip.
 require_once __DIR__.'/../include/cron.php';
 
-start('snapshot-browser-autorepl', 'a replication run is still going; skipping');
+start('snapshot-browser-autorepl', 'a replication run is still going; skipping', $only !== null && !$dry);
 wait_for('snapshot-browser-autosnap', 'waiting for the snapshot run to finish');
 wait_for('snapshot-browser-autosanoid', 'waiting for sanoid to finish');
 
@@ -35,11 +35,11 @@ $found = false;
 $failed = false;
 foreach ($schedules['repls'] as $r) {
   $key = repl_key($r);
-  if ($only === null ? !$r['enabled'] : $key !== $only) continue;
+  if ($only === null ? !$r['enabled'] || $r['every'] === 'script' : $key !== $only) continue;
   $found = true;
   $remote = remote_target($r['target']);
   $label = label($r['pool'], $r['rel']).' -> '.($remote ? implode('/', $remote) : $r['target']);
-  if (stopping()) { say("stopping: $label and the rest skipped"); break; }
+  if (stopping()) { say("stopping: $label and the rest skipped"); $failed = $failed || $only !== null; break; }
   @file_put_contents(RUNNING, $key);
   $start = time();
   try {
