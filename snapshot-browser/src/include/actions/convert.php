@@ -1,7 +1,8 @@
 <?php
 // Convert a plain folder into a subvolume/dataset of the same name.
 // Included by actions.php, which has checked the pool and listed it ($items).
-// btrfs: a new subvolume, filled with cp --reflink (no extra space). zfs: a
+// btrfs: a new subvolume, filled with cp --reflink (no extra space, but where
+// only some files have copy-on-write off). zfs: a
 // new dataset, filled with cp (free space as big as the folder, unless the
 // pool has block cloning). Then the folder becomes .<name>.old-<time>, kept until
 // the user deletes it, and the new one takes its name. Runs as a task.
@@ -30,6 +31,8 @@ if ($fs == 'zfs') {
 } else {
   $new = $tmp = stage_path($parent);
   must(['btrfs', 'subvolume', 'create', $tmp]);
+  // Copy-on-write off: only the same can share its data.
+  if (strpos(explode(' ', run(['lsattr', '-d', $folder])[1])[0], 'C') !== false) run(['chattr', '+C', $tmp]);
   $delete = ['btrfs', 'subvolume', 'delete', $tmp];
 }
 out("Created $kind $new\n");
@@ -40,7 +43,13 @@ $undo = function($why) use ($new, $delete) {
 };
 
 if (!is_dir($tmp)) $undo("The new $kind is not mounted, nothing changed");
-if (!copy_into($folder, $tmp, $fs)) $undo('Copy failed, nothing changed');
+if (!copy_into($folder, $tmp, $fs)) {
+  if ($fs == 'zfs') $undo('Copy failed, nothing changed');
+  // Files with copy-on-write on and off: a real copy of what can't be shared.
+  out("btrfs can't share all of its data, so it is copied\n");
+  if (!fits($folder, disk_free_space($top) - (1 << 30))) $undo('Not enough free space to convert, free up space first.');
+  if (!copy_into($folder, $tmp, 'any')) $undo('Copy failed, nothing changed');
+}
 out("Setting owner and permissions from $folder\n");
 foreach (['chown', 'chmod'] as $c) {
   [$rc, , $err] = run([$c, "--reference=$folder", $tmp]);
@@ -75,12 +84,14 @@ function convert_risks($folder) {
 function check_space($folder, $fs, $ds) {
   if ($fs == 'btrfs') { out("Space: reflink copy, no extra space needed\n"); return; }
   if (bclone($ds)) { out("Space: block cloning is on, no extra space needed\n"); return; }
+  if (!fits($folder, (int)zprop($ds, 'available')[0])) fail('Not enough free space, nothing changed');
+}
+// fits: a real copy of $folder takes no more than $free bytes.
+function fits($folder, $free) {
   out("Space: measuring $folder...\n");
-  [, $du] = run(['du', '-sxB1', $folder]);
-  $need = (int)$du;
-  $free = (int)zprop($ds, 'available')[0];
+  $need = (int)run(['du', '-sxB1', $folder])[1];
   out(sprintf("Space: needs %.1f GB, %.1f GB free\n", $need / 1e9, $free / 1e9));
-  if ($need > $free) fail('Not enough free space, nothing changed');
+  return $need <= $free;
 }
 
 // copy_into copies what is in $folder into $dest, with a progress bar. cp -v

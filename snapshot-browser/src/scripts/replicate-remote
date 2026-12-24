@@ -72,10 +72,11 @@ send_one() {
     touch /var/run/snapshot-browser-remote-sent
     showing=""
     "$moving" $$ "$server" "$name" ok "$size"
-    say "  received $1 on $server ($(numfmt --to=iec "$size" 2>/dev/null || echo "$size bytes"))"
+    say "  received $(own_name "$1") on $server ($(numfmt --to=iec "$size" 2>/dev/null || echo "$size bytes"))"
 }
 # hold_sent <snapshot>: holds the autosnap just sent, then lets go of the one
-# before, so there is always one. Holds with other tags are left alone.
+# before, so there is always one. Holds with other tags are left alone. On btrfs
+# its name says so (mark_base).
 hold_sent() {
     [ "$fs" = zfs ] && [[ $1 == autosnap_* ]] || return 0
     local tag="snapshot-browser:$to" holds snap
@@ -125,7 +126,7 @@ fi
 pick_snaps "$to"
 for n in "${after[@]}"; do
     for taken in "${have[@]}"; do
-        [ "$n" != "$taken" ] || fail "$server already has a different snapshot named $n (not a copy of this one). Rename or delete one of them"
+        [ "$(own_name "$n")" != "$taken" ] || fail "$server already has a different snapshot named $n (not a copy of this one). Rename or delete one of them"
     done
 done
 [ ${#after[@]} -gt 0 ] || take_autosnap "$sfx"
@@ -133,6 +134,7 @@ done
 prev=$base  # its name on the server, $there, may differ (renamed since)
 sent=0
 for n in "${after[@]}"; do
+    n=$(name_now "$n")
     skip_deleted "$n" && continue
     if [ -n "$prev" ]; then
         say "Sending $n (changes since $prev)"
@@ -144,8 +146,9 @@ for n in "${after[@]}"; do
     sent=$((sent + 1))
     if [ -n "$aside" ]; then say "  the old copy is kept on $server as $(field aside <<<"$answer")"; aside=""; fi
     hold_sent "$n"
+    mark_base "$n" "$prev" "$rpool"
     [ "${made##*[@/]}" = "$n" ] && made=""
-    prev=$n there=$n
+    prev=$n there=$(own_name "$n")
 done
 rm -rf "$tmp"
 say "Done: $name to $server ($sent sent)"

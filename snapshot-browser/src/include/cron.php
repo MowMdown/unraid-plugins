@@ -8,10 +8,20 @@ define('SNAPSHOT_BROWSER_CLI', 1);
 require_once __DIR__.'/lib.php';
 
 const LOG = '/var/log/snapshot-browser-autosnap.log';
-$opt = getopt('n', ['dry-run', 'job:', 'quiet']);
-$dry = isset($opt['n']) || isset($opt['dry-run']);
-$only = $opt['job'] ?? null;
-$quiet = isset($opt['quiet']);
+$dry = $quiet = false;
+$only = null;
+// A mistake must not pass for a run of cron: a script goes by the exit code.
+for ($i = 1; $i < count($argv); $i++) {
+  if ($argv[$i] === '-n' || $argv[$i] === '--dry-run') $dry = true;
+  elseif ($argv[$i] === '--quiet') $quiet = true;
+  elseif ($argv[$i] === '--job') $only = $argv[++$i] ?? '';
+  elseif (strpos($argv[$i], '--job=') === 0) $only = substr($argv[$i], 6);
+  elseif ($argv[$i] !== '--cron-file' || basename($argv[0]) != 'autosanoid') $only = '';
+  if ($only === '') {
+    fwrite(STDERR, 'Use --job '.(basename($argv[0]) == 'autorepl' ? "'POOL/NAME>TARGET'" : "'POOL/NAME'")."\n");
+    exit(1);
+  }
+}
 
 function say($msg) {
   global $dry, $quiet;
@@ -44,8 +54,12 @@ function ended($key, $what, $of = '', $why = null) {
   else notify_failed($key, level_of($why), "$what Failed", failed_at($of, $why));
 }
 
-// skipped ends a run that did nothing: who asked for one schedule has to know.
-function skipped() { exit($GLOBALS['only'] === null ? 0 : 1); }
+// skipped ends a run that did nothing: who asked for one schedule has to know,
+// and it doesn't show that anything works again.
+function skipped() {
+  $GLOBALS['broke'] = true;
+  exit($GLOBALS['only'] === null ? 0 : 1);
+}
 
 // start takes the lock $name, held until the script ends ($busy is said when
 // another run has it), and makes signals stop it between steps, never in the
@@ -95,26 +109,27 @@ function left_asleep($key, $label, $pools, $ids) {
 
 // prune deletes the snapshots of $rels on $pool that $expired names, given
 // the snapshots of one and the names it must keep (replication bases and
-// held ones). $items is the listing they are in. Returns how many went.
-function prune($items, $rels, $pools, $pool, $expired, $label) {
+// held ones). $items is the listing they are in. $source: the pool they are
+// copies from, null for a pool's own. Returns how many went, and how many could
+// not be deleted.
+function prune($items, $rels, $pools, $pool, $expired, $label, $source = null) {
   global $dry;
   ['fs' => $fs, 'z' => $z] = $pools[$pool];
-  shares($items, $pools, $pool, $fs, "/mnt/$pool");
+  if ($source === null) mark_received($items, $fs, "/mnt/$pool");
+  else shares($items, [$source => $pools[$source]], $pool, $fs, "/mnt/$pool");
   $list = function() use (&$items, $rels, $expired) {
     $go = [];
     foreach ($rels as $rel) {
       $snaps = $items[$rel]['snaps'] ?? [];
-      $keep = array_filter($snaps, fn($sn) => !empty($sn['base']) || !empty($sn['holds']));
+      $keep = array_filter($snaps, fn($sn, $n) => !empty($sn['base']) || !empty($sn['holds'])
+        || empty($sn['recv']) && base_for((string)$n), ARRAY_FILTER_USE_BOTH);
       foreach ($expired($snaps, $keep) as $snap) $go[] = [$rel, $snap];
     }
     return $go;
   };
-  // Remote servers are asked for their bases only when there is something to
-  // prune. One that is off never holds it up: zfs has the last autosnap sent
-  // there held, and btrfs falls back to a full send.
-  if (!$list()) return 0;
-  remote_shares($items, $pool, $fs, "/mnt/$pool");
-  $pruned = 0;
+  if (!$list()) return [0, 0];
+  if ($source === null) find_bases($items, $rels, $pools, $pool);
+  $pruned = $left = 0;
   foreach ($list() as [$rel, $snap]) {
     $of = label($pool, $rel);
     say("$label: prune ".($of === $label ? '' : "$of @ ").$snap);
@@ -122,7 +137,30 @@ function prune($items, $rels, $pools, $pool, $expired, $label) {
     go_on();
     [$rc, , $err] = run(delete_snap($fs, $z, $rel, $snap, $items[$rel]['snaps'][$snap]));
     if ($rc == 0) $pruned++;
-    else say("$label: prune $snap: ".trim($err));
+    else {
+      say("$label: prune $snap: ".trim($err));
+      $left++;
+    }
   }
-  return $pruned;
+  return [$pruned, $left];
+}
+// find_bases marks the bases of $rels that nothing on them says are one yet: sent
+// by an older version, or the hold was released. All others are known by their name
+// or hold (holds.php), so no other pool is read nor server asked.
+function find_bases(&$items, $rels, $pools, $pool) {
+  $fs = $pools[$pool]['fs'];
+  $ask = [];
+  $servers = false;
+  foreach (schedules()['repls'] as $r) {
+    $tag = base_tag($fs, $r['target']);
+    foreach ($rels as $rel) {
+      $snaps = $items[$rel]['snaps'] ?? [];
+      if (!$snaps || !repl_covers($r, $pool, $rel)) continue;
+      foreach ($snaps as $n => $sn) if (is_base($fs, (string)$n, $sn, $tag)) continue 2;
+      if (remote_target($r['target'])) $servers = true;
+      elseif (isset($pools[$r['target']])) $ask[$r['target']] = $pools[$r['target']];
+    }
+  }
+  if ($ask) shares($items, $ask, $pool, $fs, "/mnt/$pool");
+  if ($servers) remote_shares($items, $pool, $fs, "/mnt/$pool");
 }

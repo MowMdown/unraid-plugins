@@ -161,7 +161,7 @@ $(() => {
     return warning(
       job
         ? `The snapshot schedule of ${name} is off: replication still takes and sends an autosnap each time, and none are deleted on the source until it is on again`
-        : `No snapshot schedule covers ${name}: the source keeps only the newest autosnap the target has`,
+        : 'No snapshot schedule for this source, so its autosnaps are never pruned.',
     );
   }
   function lastRun(repl) {
@@ -357,7 +357,7 @@ $(() => {
   }
   function showCommand(repl) {
     const text = `<pre class="sb-output">${esc(`${COMMAND} '${replKey(repl)}'`)}</pre>
-      It waits for a replication that is still running, and exits with 0 only when everything was sent.`;
+      It waits for a replication that is still running, and exits with 0 only when everything was sent and pruned.`;
     swal({ title: 'Send from a user script', html: true, text });
   }
   [
@@ -455,7 +455,7 @@ $(() => {
     });
     const text = `${lines.join('<br>') || 'none'}<br><br>The next check (every 15 minutes) takes what is due, then
       deletes autosnap_ snapshots past these counts, never a replication base.`;
-    // Removing the schedule of a source that is still replicated deletes.
+    // Nothing prunes a source that is still replicated without one.
     const lost = next.repls.filter((r) => r.enabled && scheduleOf(saved.jobs, r) && !scheduleOf(next.jobs, r));
     return {
       title: 'Apply scheduled snapshots?',
@@ -464,13 +464,9 @@ $(() => {
     };
   }
   function lostWarning(repls) {
-    const lines = repls.map((repl) => {
-      const mirrors = repl.dst == 'mirror' ? ', and the target mirrors that' : '';
-      return `<b>${esc(label(repl))}</b> → <b>${esc(targetName(repl.target))}</b>: the next replication deletes its
-        ${repl.every == 'script' ? 'daily' : EVERY[repl.every] || 'own'} autosnaps on the source but the newest one sent${mirrors}`;
-    });
-    return `<br><br><b>These are still replicated, with no snapshot schedule left:</b><br>${lines.join('<br>')}<br>
-      To keep them, press Cancel, then Reset, and turn the schedule off instead of removing it.`;
+    const lines = repls.map((repl) => `<b>${esc(label(repl))}</b> → <b>${esc(targetName(repl.target))}</b>`);
+    return `<br><br><b>These are still replicated, with no snapshot schedule left, so their autosnaps are never
+      pruned on the source:</b><br>${lines.join('<br>')}`;
   }
 
   function applyRepls(next) {

@@ -50,6 +50,8 @@ function notify_task($why) {
   if (strpos($why, 'stopped before it finished') === 0) return;
   $what = ['replicate' => 'Replication', 'rollback' => 'Rollback', 'convert' => 'Convert', 'deletefolder' => 'Delete'][$_POST['cmd'] ?? ''] ?? 'Restore';
   $rel = $_POST['rel'] ?? '';
+  // The folder to convert or delete, in rel.
+  if (in_array($_POST['cmd'] ?? '', ['convert', 'deletefolder'], true)) $rel = ltrim("$rel/".($_POST['name'] ?? ''), '/');
   $of = $rel === '' ? $_POST['path'] ?? '' : label($_POST['pool'] ?? '', $rel);
   $to = $_POST['target'] ?? '';
   if (($_POST['cmd'] ?? '') === 'replicate' && $to !== '') $of .= ' to '.implode('/', remote_target($to) ?? [$to]);

@@ -3,7 +3,7 @@
 // Included by actions.php, which has checked the pool and listed it ($items).
 switch ($cmd) {
 case 'create':
-  if (!valid_rel($new)) fail('Bad name');
+  if (!valid_rel($new)) fail(NAME_RULE);
   // A new subvolume may take an orphan's name: those snapshots become its own.
   if (isset($items[$new]) && empty($items[$new]['orphan'])) fail("$new already exists");
   // Left as made it belongs to root, and SMB users can't write to it.
@@ -20,7 +20,7 @@ case 'create':
 
 case 'rename':
   if (!$isItem || $rel === '') fail('Unknown item');
-  if (!valid_rel($new)) fail('Bad name');
+  if (!valid_rel($new)) fail(NAME_RULE);
   if ($h = taken($items, $new)) fail($h);
   if ($fs == 'zfs') must(['zfs', 'rename', $ds, "$z/$new"]);
   else {

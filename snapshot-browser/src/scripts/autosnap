@@ -40,6 +40,7 @@ exit($failed ? 1 : 0);
 function run_job($j, $label) {
   global $pools, $jobs, $now, $dry, $quiet;
   ['pool' => $pool, 'rel' => $rel, 'keep' => $keep] = $j;
+  if ($j['gone']) throw new RuntimeException("policy $j[policy] does not exist; nothing taken or pruned");
   if (!isset($pools[$pool])) throw new RuntimeException('pool not mounted');
   if ($j['quiet'] && left_asleep("snap:$label", $label, $pools, [$pool])) return;
   ['fs' => $fs, 'z' => $z] = $pools[$pool];
@@ -50,14 +51,22 @@ function run_job($j, $label) {
   // would stop replication into them.
   $rels = [$rel];
   if ($j['recursive'])
-    foreach (nested_in($items, $rel, settings()) as $k) if (schedule_of($jobs, $pool, $k)['rel'] === $rel) $rels[] = $k;
+    foreach (nested_in($items, $rel, settings() + ['docker' => docker_dir($pool)]) as $k) if (schedule_of($jobs, $pool, $k)['rel'] === $rel) $rels[] = $k;
 
   // What is due on the one named is taken of all of them, under one name.
   $due = autosnap_due($keep, $items[$rel]['snaps'], $now);
+  if (clock_went_back($now) && ($keep['frequent'] > 0 || $keep['hourly'] > 0)) {
+    $due = array_diff($due, ['frequent', 'hourly']);
+    $skip = 'Snapshot skipped due to daylight saving/standard time shift';
+    say("$label: $skip");
+    // Once for that hour.
+    if (!$dry) notify_failed('clock:'.date('YmdH', $now), 'warning', 'Snapshot Skipped', $skip);
+  }
   $missed = 0;
   foreach ($due as $period) {
     $name = autosnap_name($now, $period, $fs);
     $todo = array_values(array_filter($rels, fn($r) => !isset($items[$r]['snaps'][$name])));
+    if (!$todo) continue;
     say("$label: take $name".(count($todo) > 1 ? ' ('.count($todo).' '.($fs == 'zfs' ? 'datasets' : 'subvolumes').')' : ''));
     if (!$dry) $missed += take($name, $todo, $pool, $label);
     // A dry run counts it as taken for the prune below.
@@ -67,8 +76,11 @@ function run_job($j, $label) {
   if ($due && !$dry) $items = listing("/mnt/$pool", $z, $fs, false);
   // Received copies are their replication schedule's to prune.
   $expired = fn($snaps, $kept) => autosnap_expired($keep, autosnap_times(array_filter($snaps, fn($sn) => empty($sn['recv']))), $kept);
-  $pruned = prune($items, $rels, $pools, $pool, $expired, $label);
-  if ($missed) throw new RuntimeException(counted($missed, 'snapshot').' could not be taken');
+  [$pruned, $left] = prune($items, $rels, $pools, $pool, $expired, $label);
+  $wrong = [];
+  if ($missed) $wrong[] = counted($missed, 'snapshot').' could not be taken';
+  if ($left) $wrong[] = counted($left, 'snapshot').' could not be pruned';
+  if ($wrong) throw new RuntimeException(implode('; ', $wrong));
   if (!$quiet || $due || $pruned) say("$label: ok, ".count($due)." taken, $pruned pruned");
 }
 
@@ -79,8 +91,10 @@ function take($name, $rels, $pool, $label) {
   ['fs' => $fs, 'z' => $z] = $pools[$pool];
   go_on();
   if ($fs == 'zfs') {
-    must(array_merge(['zfs', 'snapshot'], array_map(fn($rel) => zname($z, $rel)."@$name", $rels)));
-    return 0;
+    [$rc, , $err] = run(array_merge(['zfs', 'snapshot'], array_map(fn($rel) => zname($z, $rel)."@$name", $rels)));
+    if ($rc == 0) return 0;
+    if (strpos($err, 'out of space') !== false) $err = 'Pool is full, no snapshots taken. Free up space or delete snapshots';
+    throw new RuntimeException(trim($err) ?: 'zfs snapshot failed');
   }
   $missed = 0;
   foreach ($rels as $rel) {

@@ -3,7 +3,7 @@
 # unmount: autosnap, autosanoid and replicate runs, restores from remote
 # servers and receives for them, and tasks (a convert, a restore).
 # SIGTERM first: autosnap stops between steps and replicate takes back its
-# half-received copy. A task only has the command it is running stopped, and
+# half-received copy. A task (or a Diff) only has the command it is running stopped, and
 # then undoes what it did, as when any command fails. Whatever is still going
 # after the given seconds (default 20) is killed, so this never holds up
 # stopping the array for longer than that.
@@ -22,7 +22,7 @@ trap close_logins EXIT
 
 dir='plugins/snapshot-browser/(include/[.][.]/)?scripts/'
 runs="$dir(autosnap|autosanoid|autorepl|replicate|restore-remote|remote-serve)"
-task="${dir}snapshot-browser-task"
+task="${dir}(snapshot-browser-task|diff-run)"
 
 # procs: "<pid> <1 when it gets the SIGTERM>" for each of them and everything
 # under them (btrfs send, zfs recv, cp).
