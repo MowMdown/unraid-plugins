@@ -44,12 +44,14 @@ foreach ($schedules['repls'] as $r) {
   $start = time();
   try {
     $msg = run_repl($r, $key, $label);
+    ended("repl:$key", '');
     if ($msg === null) continue;
     say("$label: ok, $msg");
     $ok = true;
   } catch (Throwable $e) {
     $msg = $e->getMessage();
     say("$label: ERROR $msg");
+    ended("repl:$key", 'Replication', str_replace(' -> ', ' to ', $label), $msg);
     $ok = false;
     $failed = true;
   }
@@ -76,7 +78,7 @@ function run_repl($r, $key, $label) {
   if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
   // Each one inside it is sent on its own.
   $rels = array_merge([$rel], $r['recursive'] ? nested_in($items, $rel, settings()) : []);
-  // Before what is due: sanoid must not prune the base between two sends.
+  // Before what is due: nothing may prune the base between two sends.
   hold_bases($items, $rels, $to, $pools, $pool, $label);
   if ($only === null && !due($r, $key, $to, $items, $pools)) return null;
 
@@ -118,7 +120,7 @@ function run_repl($r, $key, $label) {
 // remote server scripts/replicate-remote does). $items null: listed again.
 function hold_bases($items, $rels, $to, $pools, $pool, $label) {
   global $dry;
-  if ($dry || $to['server'] || !by_sanoid($pool, $pools)) return;
+  if ($dry || $to['server'] || $pools[$pool]['fs'] != 'zfs') return;
   $items ??= list_pool($pools, $pool);
   shares($items, $pools, $pool, 'zfs', "/mnt/$pool");
   foreach ($rels as $rel) {
@@ -185,7 +187,7 @@ function send($r, $rel, $to, $pools, $label) {
   preg_match_all('/^  received (\S+) on /m', $out, $m);
   $of = $rel === $r['rel'] ? '' : label($r['pool'], $rel).' @ ';
   foreach ($m[1] as $snap) say("$label: sent $of$snap");
-  preg_match_all('/^  (skipped .+)$/m', $out, $m2);
+  preg_match_all('/^(?:  )?(skipped .+|Could not hold .+)$/m', $out, $m2);
   foreach ($m2[1] as $msg) say("$label: $of$msg");
   if ($rc != 0) throw new RuntimeException(trim(preg_replace('/^.*FAILED: /s', '', trim("$out\n$err"))));
   return $m[1];

@@ -30,7 +30,7 @@ const REMOTES = CONFIG.'/remotes.json';
 // In the file send and accept only name the server; its host, port and key
 // are filled in here.
 function remotes() {
-  $saved = @json_decode(@file_get_contents(REMOTES), true) ?: [];
+  $saved = read_json(REMOTES);
   $rows = fn($list) => array_filter((array)($saved[$list] ?? []), 'is_array');
   $servers = [];
   // Files from before the server list have the host in send and the key in

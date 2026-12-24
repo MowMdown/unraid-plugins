@@ -13,7 +13,7 @@ case 'remotes':
   reply(remotes() + ['key' => $key, 'host' => gethostname(), 'pools' => (object)$fs]);
 
 case 'saveremotes':
-  $lists = array_map(fn($k) => json_decode($_POST[$k] ?? '[]', true) ?: [], ['servers', 'send', 'accept']);
+  $lists = array_map('posted', ['servers', 'send', 'accept']);
   try { $saved = save_remotes(...$lists, pools: $pools); } catch (RuntimeException $e) { fail($e->getMessage()); }
   reply(['ok' => true] + $saved);
 

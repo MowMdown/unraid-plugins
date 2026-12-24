@@ -38,7 +38,8 @@ check_server() {
 # stream <snapshot>: the send itself. Each part's exit code goes to a file, as
 # a failed send still ends the stream cleanly.
 stream() {
-    "${send[@]}" 2>"$tmp/send.err" | tee >(sha256sum >"$tmp/sum") |
+    # The footer counts a copy; were that to end early, cat takes the rest.
+    "${send[@]}" 2>"$tmp/send.err" | tee >(sha256sum >"$tmp/sum") >({ "$moving" $$ "$server" "$name"; cat; } >/dev/null 2>&1) |
         remote recv "$rpool" "$rel" "$1" "$fs" "${there:--}" "$name" $aside >"$tmp/got" 2>"$tmp/err"
     echo "${PIPESTATUS[*]}" >"$tmp/st"
 }
@@ -51,10 +52,11 @@ send_one() {
     if [ "$fs" = zfs ]; then send=(zfs send "${raw[@]}" ${prev:+-i "@$prev"} "$src@$1")
     else send=(btrfs send -q ${prev:+-p "$(path_now "$prev")"} "$sdir/$1"); fi
     rm -f "$tmp/sum"
+    showing=yes
     in_background stream "$1"
     grep -v '^At subvol' "$tmp/send.err"
     read -ra st <"$tmp/st"
-    if [ "${st[0]:-1}" != 0 ] && skip_deleted "$1"; then return 1; fi
+    if [ "${st[0]:-1}" != 0 ] && skip_deleted "$1"; then showing=""; return 1; fi
     # The server's reason first: a refused receive also stops the send.
     [ "${st[2]:-1}" = 0 ] || fail "$server could not receive $1: $(why "$tmp/err")"
     [ "${st[0]:-1}" = 0 ] || fail "${send[0]} send of $1 failed"
@@ -68,6 +70,8 @@ send_one() {
     touch /var/run/snapshot-browser-remote-sent
     ask commit "$rpool" "$rel" "$1" "$size" "$sum"
     touch /var/run/snapshot-browser-remote-sent
+    showing=""
+    "$moving" $$ "$server" "$name" ok "$size"
     say "  received $1 on $server ($(numfmt --to=iec "$size" 2>/dev/null || echo "$size bytes"))"
 }
 # hold_sent <snapshot>: holds the autosnap just sent, then lets go of the one
@@ -81,6 +85,10 @@ hold_sent() {
         if [ "$holds" != 0 ] && [ "$snap" != "$src@$1" ] && held "$snap"; then zfs release "$tag" "$snap"; fi
     done < <(zfs list -H -p -o userrefs,name -t snapshot -d 1 "$src")
 }
+
+# What it sends shows in the footer of Unraid's pages, also when it failed.
+moving=$(dirname "$0")/moving showing=""
+trap '[ -z "$showing" ] || "$moving" $$ "$server" "$name" failed' EXIT
 
 say "Replicating $name to $to ($host)"
 # One at a time per source and target (a scheduled run and one started by

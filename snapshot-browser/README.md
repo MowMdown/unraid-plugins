@@ -21,8 +21,9 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
     the old name back. Only this plugin goes by it: `btrfs subvolume delete`
     still works. A held one takes none of the policy's counts, and once released
     the schedule prunes it as any other. One not replicated yet isn't sent while
-    held. Deleting the subvolume leaves it, and Create here can use it
+    held. Deleting the subvolume leaves it, and Import Subvolume can use it
 - **Destructive mode** (switch above the table, off by default) shows Delete,
+  also for the plain folders of Show folders (with all that is in them),
   and on each snapshot **Rollback**. zfs keeps what the dataset was as
   `<name>_rollback_<time>` beside it (not mounted, so it isn't a share),
   with its newer snapshots, and **Revert** puts it back and deletes the rolled
@@ -57,9 +58,9 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   base**, is blue with a link icon, and Prune keeps it unless you tick *Also
   delete replication bases*
 - Snapshots received from another pool or server, or left by a deleted btrfs
-  subvolume, show as a ghost row with **Create here**, which makes a
-  writable subvolume (btrfs) or a clone (zfs) from one of them. The row is only
-  on the pools that hold such snapshots
+  subvolume, show as a ghost row with **Import Subvolume** (btrfs) or
+  **Clone Dataset** (zfs), which makes a writable one from one of them. The row
+  is only on the pools that hold such snapshots
 
 ## Snapshot Browser (Settings → User Utilities)
 
@@ -77,7 +78,7 @@ Under each pool's disks, **Datasets and snapshots** (btrfs: **Subvolumes and
 snapshots**) opens that pool's tree, with the same icons on its rows as in the
 Snapshot Browser and, beside the line, **Add Dataset** (btrfs: **Add
 Subvolume**). The Snapshot Browser's Show folders, Relative and Destructive mode
-count here too: folders have Convert, and Destructive mode adds Delete, Rollback
+count here too: folders have Convert, and Destructive mode adds Delete (folders too), Rollback
 and Revert. The icon beside the line opens the Snapshot Browser, for ticking
 several rows at once. It starts collapsed, and nothing is read from a pool
 until you open it. Used and Free show as bars or text, as Unraid's own rows do
@@ -140,7 +141,8 @@ Replication still sends sanoid's autosnaps and prunes its targets, so leave
 replicated copies out of `sanoid.conf`. Held snapshots can't be deleted by
 sanoid. That includes the last one sent by a scheduled replication, to a remote
 server or (`snapshot-browser:./<pool>`) another pool here, as the next send
-builds on it.
+builds on it. Without sanoid it is held too, so it is still there after the
+other pool was away; deleting the replication schedule to that pool releases it.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily or weekly, optionally
@@ -221,6 +223,12 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   around it are sshd's own; with `LogLevel VERBOSE` it writes two per request.
   At the end of its `sshd_config`, `Match Address <the other server>` with
   `LogLevel INFO` under it leaves only the logins.
+- **Footer**: on every page of Unraid, what is being sent to a remote server or
+  received from one, with its size and speed.
+- **Notifications**: Unraid shows one for each snapshot received here, and when a
+  scheduled snapshot, a replication, a receive or a task fails: a warning when a
+  pool or server is not there or a receive was cut off, an alert for the rest. A
+  schedule that keeps failing gives one until it works again.
 - **Scheduled replication** (Schedules tab) can target `server/pool` too, with
   the same Mirror source or retention policy pruning as a local target. The
   copies there are pruned through the same forced command, which deletes only
@@ -264,8 +272,9 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - Deleted files and folders still in a snapshot show as gray rows where they
   were, and can be restored in place (newest 50 snapshots checked); a deleted
   folder opens its copy in the snapshot
-- The same ghost rows as in the Snapshot Browser, with **Create here**, in the
-  folder they would be in; one from a remote server shows as `<server>/<rel>`
+- The same ghost rows as in the Snapshot Browser, with **Import Subvolume** or
+  **Clone Dataset**, in the folder they would be in; one from a remote server
+  shows as `<server>/<rel>`
 
 Restores and replicates run as Unraid background tasks, so they can't time out.
 

@@ -39,7 +39,7 @@ function policy_name_ok($n) {
 //             its own counts; keep holds the counts that apply.
 //   repls     the replication schedules (see repl_job)
 function schedules() {
-  $saved = @json_decode(@file_get_contents(SCHEDULES), true);
+  $saved = read_json(SCHEDULES);
   $policies = [];
   foreach ((array)($saved['policies'] ?? POLICIES) as $n => $k) {
     if (!is_array($k) || !policy_name_ok((string)$n)) continue;

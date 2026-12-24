@@ -1,0 +1,10 @@
+#!/usr/bin/php -q
+<?php
+// moving <id> <server> <name> [ok|failed <bytes>]
+// For scripts/replicate-remote: reads a copy of what it sends and shows in the
+// footer how much went, or with ok or failed how it ended.
+require_once __DIR__.'/../include/moving.php';
+[, $id, $server, $name] = $argv;
+if (isset($argv[4])) { say_moving($id, $server, $name, true, (int)($argv[5] ?? 0), 0, $argv[4]); exit(0); }
+$went = moving($server, $name, true, $id);
+while (($part = fread(STDIN, 1 << 20)) !== false && $part !== '') $went(strlen($part));

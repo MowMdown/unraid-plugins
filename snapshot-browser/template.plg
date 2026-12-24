@@ -55,7 +55,7 @@ rm -f /boot/config/plugins/&name;/&name;.cron /boot/config/plugins/&name;/sanoid
 [ -x &emhttp;/scripts/stop-runs ] &amp;&amp; &emhttp;/scripts/stop-runs 20
 # Remote servers can no longer log in; the list stays in remotes.json.
 [ -x &emhttp;/scripts/remote-keys ] &amp;&amp; &emhttp;/scripts/remote-keys --remove
-rm -rf &emhttp; /var/run/snapshot-browser.stopping /var/run/snapshot-browser-auto* /var/run/snapshot-browser-remote*
+rm -rf &emhttp; /var/run/snapshot-browser.stopping /var/run/snapshot-browser-auto* /var/run/snapshot-browser-remote* /var/run/snapshot-browser-notif*
 # Settings, schedules, remote servers (*.json) and the ssh key
 # stay on the flash for a reinstall.
 rm -f /boot/config/plugins/&name;/&name;-*.tgz

@@ -27,8 +27,10 @@ foreach ($jobs as $j) {
   if (stopping()) { say("stopping: $label and the rest skipped"); break; }
   try {
     run_job($j, $label);
+    ended("snap:$label", '');
   } catch (Throwable $e) {
     say("$label: ERROR ".$e->getMessage());
+    ended("snap:$label", 'Snapshot', $label, $e->getMessage());
     $failed = true;
   }
 }
@@ -52,11 +54,12 @@ function run_job($j, $label) {
 
   // What is due on the one named is taken of all of them, under one name.
   $due = autosnap_due($keep, $items[$rel]['snaps'], $now);
+  $missed = 0;
   foreach ($due as $period) {
     $name = autosnap_name($now, $period, $fs);
     $todo = array_values(array_filter($rels, fn($r) => !isset($items[$r]['snaps'][$name])));
     say("$label: take $name".(count($todo) > 1 ? ' ('.count($todo).' '.($fs == 'zfs' ? 'datasets' : 'subvolumes').')' : ''));
-    if (!$dry) take($name, $todo, $pool, $label);
+    if (!$dry) $missed += take($name, $todo, $pool, $label);
     // A dry run counts it as taken for the prune below.
     else foreach ($todo as $r) $items[$r]['snaps'][$name] = [];
   }
@@ -65,22 +68,27 @@ function run_job($j, $label) {
   // Received copies are their replication schedule's to prune.
   $expired = fn($snaps, $kept) => autosnap_expired($keep, autosnap_times(array_filter($snaps, fn($sn) => empty($sn['recv']))), $kept);
   $pruned = prune($items, $rels, $pools, $pool, $expired, $label);
+  if ($missed) throw new RuntimeException(counted($missed, 'snapshot').' could not be taken');
   if (!$quiet || $due || $pruned) say("$label: ok, ".count($due)." taken, $pruned pruned");
 }
 
 // take makes snapshot $name of each of $rels: on zfs all at once, like zfs
-// snapshot -r but without received copies.
+// snapshot -r but without received copies. Returns how many failed.
 function take($name, $rels, $pool, $label) {
   global $pools;
   ['fs' => $fs, 'z' => $z] = $pools[$pool];
   go_on();
   if ($fs == 'zfs') {
     must(array_merge(['zfs', 'snapshot'], array_map(fn($rel) => zname($z, $rel)."@$name", $rels)));
-    return;
+    return 0;
   }
+  $missed = 0;
   foreach ($rels as $rel) {
     go_on();
     [$rc, , $err] = run(['btrfs', 'subvolume', 'snapshot', '-r', rtrim("/mnt/$pool/$rel", '/'), snapdir("/mnt/$pool", $rel)."/$name"]);
-    if ($rc != 0) say("$label: take $name of ".label($pool, $rel).': '.trim($err));
+    if ($rc == 0) continue;
+    say("$label: take $name of ".label($pool, $rel).': '.trim($err));
+    $missed++;
   }
+  return $missed;
 }

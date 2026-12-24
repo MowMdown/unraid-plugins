@@ -5,6 +5,8 @@
 header('Content-Type: application/json');
 require_once __DIR__.'/lib.php';
 require_once __DIR__.'/checks.php';
+// Whatever goes wrong is said on the page, and ends the task window.
+set_exception_handler(fn($e) => fail($e->getMessage()));
 
 // Which file in actions/ does a command. Those of settings, schedules and
 // remote need no pool; a file that returns goes on here.
@@ -16,7 +18,7 @@ const ACTIONS = [
   'browse'    => ['history', 'versions', 'download', 'restore'],
   'list'      => ['list'],
   'diff'      => ['diff'],
-  'subvol'    => ['create', 'rename', 'delete', 'quota'],
+  'subvol'    => ['create', 'rename', 'delete', 'deletefolder', 'quota'],
   'snapshot'  => ['snapshot', 'snapshots', 'renamesnap', 'hold', 'release', 'releasesent', 'deletesnap', 'deletesnaps'],
   'restore'   => ['restorevol'],
   'rollback'  => ['rollback', 'revert'],

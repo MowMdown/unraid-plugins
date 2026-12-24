@@ -18,9 +18,11 @@ try {
   [$rc, $said] = $dry ? sanoid_preview($conf) : sanoid_run($conf);
 } catch (Throwable $e) {
   say('sanoid: ERROR '.$e->getMessage());
+  ended('sanoid', 'Sanoid', '', $e->getMessage());
   exit(1);
 }
 foreach (lines($said) as $l) say("sanoid: $l");
 if ($rc != 0) say("sanoid: ERROR it ended with code $rc");
 elseif (!$quiet) say('sanoid: ok');
+ended('sanoid', 'Sanoid', '', $rc ? "it ended with code $rc" : null);
 exit($rc ? 1 : 0);

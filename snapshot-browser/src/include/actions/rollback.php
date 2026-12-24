@@ -10,7 +10,7 @@ switch ($cmd) {
 case 'rollback':
   if (!$isItem || (!$isSnap && !$aw)) fail('Unknown snapshot');
   $it = $items[$rel];
-  if (!empty($it['recv'])) fail('This is a received copy: use Create here instead');
+  if (!empty($it['recv'])) fail('This is a received copy: use '.($fs == 'zfs' ? 'Clone Dataset' : 'Import Subvolume').' instead');
   if (isset($it['prev'])) fail('Revert it first');
   $label = $rel === '' ? $pool : $rel;
   if ($it['mnt']) busy($it['mnt'], $label, ROLLBACK_RISK, $rel !== '');
@@ -73,9 +73,9 @@ function roll_btrfs($path, $from, $dir) {
     fail("Cannot move $path aside");
   }
   if (!@rename($tmp, $path)) {
-    @rename($old, $path);
+    $back = @rename($old, $path);
     $drop($tmp);
-    fail('Rollback failed, nothing changed');
+    fail('Rollback failed, '.($back ? 'nothing changed' : "and the subvolume is still at $old"));
   }
   $saved = '';
   if ($dir !== null) {
