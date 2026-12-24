@@ -144,34 +144,35 @@ func TestSchedulesFile(t *testing.T) {
 		t.Fatalf("no file: %v %v", s, err)
 	}
 	send := func(raw string) error {
-		var l lists
-		if err := json.Unmarshal([]byte(raw), &l); err != nil {
+		s := &Schedules{}
+		if err := json.Unmarshal([]byte(raw), s); err != nil {
 			t.Fatal(err)
 		}
-		return saveSchedules(l)
+		return s.save()
 	}
-	if err := send(`{"policies":{"z":{"hourly":"3"},"a":{"daily":99999}},
-		"jobs":[{"pool":"cache","rel":"/app/","enabled":1,"policy":"z"},{"pool":"cache","rel":"","policy":"custom","keep":{"daily":2}}],
-		"repls":[{"pool":"cache","rel":"app","target":"remote:nas:tank","every":"never","dst":"a"}]}`); err != nil {
+	if err := send(`{"policies":{"z":{"hourly":3},"a":{"daily":9}},
+		"jobs":[{"pool":"cache","rel":"/app/","enabled":true,"policy":"z"},{"pool":"cache","rel":"","policy":"custom","keep":{"daily":2}}],
+		"repls":[{"pool":"cache","rel":"app","target":"remote:nas:tank","every":"daily","dst":"a"}]}`); err != nil {
 		t.Fatal(err)
 	}
 	if s, err = loadSchedules(); err != nil {
 		t.Fatal(err)
 	}
-	same(t, "policies, in their order", s.Policies, Policies{{"z", Keep{Hourly: 3}}, {"a", Keep{Daily: 10000}}})
+	same(t, "policies, in their order", s.Policies, Policies{{"z", Keep{Hourly: 3}}, {"a", Keep{Daily: 9}}})
 	same(t, "jobs", s.Jobs, []Job{{Pool: "cache", Rel: "app", Enabled: true, Policy: "z", Keep: Keep{Hourly: 3}},
 		{Pool: "cache", Policy: "custom", Own: Keep{Daily: 2}, Keep: Keep{Daily: 2}}})
 	same(t, "replications", s.Repls, []Repl{{Pool: "cache", Rel: "app", Target: "remote:nas:tank", Every: "daily", Dst: "a"}})
 
 	before, _ := os.ReadFile(schedulesFile)
 	for raw, want := range map[string]string{
-		`{"policies":{"custom":{}}}`:                                                                       "Bad policy name: custom",
-		`{"jobs":[{"pool":"c","rel":"a","policy":"gone"}]}`:                                                "c/a uses policy gone, which does not exist",
-		`{"jobs":[{"pool":"c","rel":"../a"}]}`:                                                             "Bad schedule: c/../a",
-		`{"jobs":[{"pool":"c","rel":"a"},{"pool":"c","rel":"a/"}]}`:                                        "c/a has two schedules",
-		`{"repls":[{"pool":"c","rel":"a","target":"c"}]}`:                                                  "Bad replication: c/a to c",
-		`{"repls":[{"pool":"c","rel":"a","target":"d","dst":"gone"}]}`:                                     "c/a to d keeps policy gone on the target, which does not exist",
-		`{"repls":[{"pool":"c","rel":"a","target":"d"},{"pool":"c","rel":"a","target":"d","quiet":true}]}`: "c/a to d is there twice",
+		`{"policies":{"custom":{}}}`:                        "Bad policy name: custom",
+		`{"jobs":[{"pool":"c","rel":"a","policy":"gone"}]}`: "c/a uses policy gone, which does not exist",
+		`{"jobs":[{"pool":"c","rel":"../a"}]}`:              "Bad schedule: c/../a",
+		`{"jobs":[{"pool":"c","rel":"a","policy":"custom"},{"pool":"c","rel":"a/","policy":"custom"}]}`:                        "c/a has two schedules",
+		`{"repls":[{"pool":"c","rel":"a","target":"c"}]}`:                                                                      "Bad replication: c/a to c",
+		`{"repls":[{"pool":"c","rel":"a","target":"d"}]}`:                                                                      "Bad period for c/a to d: ",
+		`{"repls":[{"pool":"c","rel":"a","target":"d","every":"daily","dst":"gone"}]}`:                                         "c/a to d keeps policy gone on the target, which does not exist",
+		`{"repls":[{"pool":"c","rel":"a","target":"d","every":"daily"},{"pool":"c","rel":"a","target":"d","every":"weekly"}]}`: "c/a to d is there twice",
 	} {
 		if err := send(raw); err == nil || err.Error() != want {
 			t.Errorf("%s:\n got %v\nwant %s", raw, err, want)
@@ -180,8 +181,8 @@ func TestSchedulesFile(t *testing.T) {
 	after, _ := os.ReadFile(schedulesFile)
 	same(t, "a refused save changes nothing", string(after), string(before))
 
-	// As PHP wrote an empty object, and a list with a gap.
-	_ = os.WriteFile(schedulesFile, []byte(`{"policies":[],"jobs":{"1":{"pool":"c","rel":"a","policy":"gone"}}}`), 0o644)
+	// As PHP wrote it: an empty object as a list, and no counts but custom ones.
+	_ = os.WriteFile(schedulesFile, []byte(`{"policies":[],"jobs":[{"pool":"c","rel":"a","policy":"gone"}]}`), 0o644)
 	s, err = loadSchedules()
 	if err != nil || len(s.Policies) != 0 || len(s.Jobs) != 1 || s.Jobs[0].Keep != (Keep{}) {
 		t.Errorf("from PHP: %+v %v", s, err)

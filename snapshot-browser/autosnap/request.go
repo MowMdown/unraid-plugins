@@ -103,12 +103,15 @@ func message(format string, args ...any) object { return object{"msg": fmt.Sprin
 // on: a tick, or any field that isn't empty or 0.
 func (q *request) on(field string) bool { return q.Get(field) != "" && q.Get(field) != "0" }
 
-// json is a field that holds JSON.
-func (q *request) json(field string) json.RawMessage {
-	if v := q.Get(field); json.Valid([]byte(v)) {
-		return json.RawMessage(v)
+// read reads fields that hold JSON: each name, then what to read it into.
+func (q *request) read(fields ...any) error {
+	for i := 0; i < len(fields); i += 2 {
+		name := fields[i].(string)
+		if err := json.Unmarshal([]byte(q.Get(name)), fields[i+1]); err != nil {
+			return fmt.Errorf("Bad %s: %w", name, err)
+		}
 	}
-	return json.RawMessage("[]")
+	return nil
 }
 
 // say writes a line to the task window.

@@ -310,12 +310,7 @@ func restoreFile(q *request) (any, error) {
 	// Before anything is replaced. When that fails, nothing is.
 	if q.on("first") && !copy {
 		name := "manual_" + stamp()
-		if q.pool.FS == "zfs" {
-			_, err = run("zfs", "snapshot", q.pool.dataset(at.in.Rel)+"@"+name)
-		} else {
-			err = q.pool.snapshot(at.in.Rel, name, true)
-		}
-		if err != nil {
+		if err := q.pool.snapshot(at.in.Rel, name, true); err != nil {
 			return nil, err
 		}
 		q.say("Took snapshot %s of %s", name, q.called(at.in.Rel))

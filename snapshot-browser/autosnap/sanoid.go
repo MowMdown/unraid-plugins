@@ -387,15 +387,20 @@ func (c conf) resolve(defaults section, datasets []string) map[string]*policy {
 			continue
 		}
 		prune := yes(now.set["autoprune"])
-		counts := object{"frequent": now.set["frequently"]}
-		for _, p := range periods[1:] {
-			counts[p] = now.set[p]
+		var keep Keep
+		for _, p := range periods {
+			key := p
+			if p == "frequent" {
+				key = "frequently"
+			}
+			n, _ := strconv.Atoi(now.set[key])
+			*keep.count(p) = max(0, n)
 		}
 		name := now.template
 		if name == "" {
 			name = "sanoid.conf"
 		}
-		policies[ds] = &policy{Name: name, Keep: keepOf(counts), Off: !now.taken && !prune, Prune: &prune, By: "sanoid"}
+		policies[ds] = &policy{Name: name, Keep: keep, Off: !now.taken && !prune, Prune: &prune, By: "sanoid"}
 	}
 	return policies
 }
@@ -562,7 +567,10 @@ func (r *runner) sanoid() int {
 func setSanoid(q *request) (any, error) {
 	set := loadSettings()
 	was := set.Sanoid
-	set.Sanoid = textsOf(decode(q.json("pools")))
+	set.Sanoid = []string{}
+	if err := q.read("pools", &set.Sanoid); err != nil {
+		return nil, err
+	}
 	if set.SanoidConf = strings.TrimSpace(q.Get("conf")); set.SanoidConf == "" {
 		set.SanoidConf = sanoidConfFile
 	}

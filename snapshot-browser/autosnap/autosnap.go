@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -313,7 +312,7 @@ func takeOne(q *request) (any, error) { return q.takeSnapshots([]string{q.rel}) 
 
 func takeMany(q *request) (any, error) {
 	var rels []string
-	if json.Unmarshal(q.json("rels"), &rels) != nil || len(rels) == 0 {
+	if q.read("rels", &rels) != nil || len(rels) == 0 {
 		return nil, errors.New("Nothing selected")
 	}
 	return q.takeSnapshots(rels)
@@ -399,8 +398,13 @@ func (it *Item) noSnapshot() string {
 	return ""
 }
 
-// snapshot takes one on btrfs. That of the top level leaves out the subvolumes in it.
+// snapshot takes one. On btrfs that of the top level leaves out the subvolumes in it;
+// zfs ones are always read-only.
 func (p Pool) snapshot(rel, name string, readonly bool) error {
+	if p.FS == "zfs" {
+		_, err := run("zfs", "snapshot", p.dataset(rel)+"@"+name)
+		return err
+	}
 	dir, err := snapDir(p.top(), rel, p.top())
 	if err != nil {
 		return err
@@ -508,13 +512,13 @@ func deleteSnap(q *request) (any, error) {
 
 // deleteSnaps deletes many: failures are reported and the rest still go.
 func deleteSnaps(q *request) (any, error) {
-	list := objects(q.json("list"))
-	if len(list) == 0 {
+	var list []struct{ Rel, Snap string }
+	if q.read("list", &list) != nil || len(list) == 0 {
 		return nil, errors.New("Nothing selected")
 	}
 	failed := []string{}
-	for _, o := range list {
-		rel, snap := text(o["rel"], ""), text(o["snap"], "")
+	for _, one := range list {
+		rel, snap := one.Rel, one.Snap
 		why, it := "unknown snapshot", q.items.get(rel)
 		if it != nil {
 			if s := it.Snaps.get(snap); s != nil {

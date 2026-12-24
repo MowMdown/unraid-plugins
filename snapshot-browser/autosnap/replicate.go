@@ -296,13 +296,7 @@ func (r *replication) now(snap string) string {
 // take takes an autosnap now, to be sent.
 func (r *replication) take() error {
 	name := autosnapName(time.Now(), r.every, r.from.FS)
-	var err error
-	if r.from.FS == "btrfs" {
-		err = r.from.snapshot(r.rel, name, true)
-	} else {
-		_, err = run("zfs", "snapshot", r.at(name))
-	}
-	if err != nil {
+	if err := r.from.snapshot(r.rel, name, true); err != nil {
 		return fmt.Errorf("snapshot %s: %w", r.at(name), err)
 	}
 	r.made = name

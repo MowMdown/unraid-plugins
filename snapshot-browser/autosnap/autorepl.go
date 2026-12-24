@@ -144,7 +144,7 @@ func (s *scheduled) run() (string, error) {
 	quiet := []Pool{s.from}
 	switch to := to.(type) {
 	case *there: // only the disks here can be seen
-		if s.remote = to; to.Offers.fs(to.pool) != s.from.FS {
+		if s.remote = to; to.Offers[to.pool] != s.from.FS {
 			return "", fmt.Errorf("%s is not a %s pool offered by %s (test it on the Remote tab)", to.name(), s.from.FS, to.Name)
 		}
 	case *here:

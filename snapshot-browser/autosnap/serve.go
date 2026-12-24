@@ -12,7 +12,6 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/mowmdown/unraid-plugins/snapshot-browser/unraid"
@@ -114,7 +113,7 @@ func serve(peer, request string) error {
 		if err != nil {
 			return err
 		}
-		return answer(object{"fs": s.FS, "snaps": have.names(), "ids": have})
+		return answer(inventoryCopy{Snaps: have.names(), IDs: have})
 	}
 	if s.snap, err = snapArg(next()); err != nil {
 		return err
@@ -189,14 +188,7 @@ func (s *server) mark() string { return markOf(s.dir() + "/" + s.snap) }
 // sender can ask for, and not a copy of anything until its commit.
 func (s *server) stage() string { return path.Dir(s.ds()) + "/." + path.Base(s.ds()) + ".receiving" }
 
-// received are the finished copies of one, oldest first. In JSON: snapshot => id.
-type received []known
-
-func (r received) MarshalJSON() ([]byte, error) {
-	return inOrder(r, func(k known) (string, any) { return k.name, k.ids[0] })
-}
-
-func (r received) names() []string {
+func (r copyIDs) names() []string {
 	names := []string{}
 	for _, k := range r {
 		names = append(names, k.name)
@@ -204,7 +196,7 @@ func (r received) names() []string {
 	return names
 }
 
-func (r received) has(snap string) bool {
+func (r copyIDs) has(snap string) bool {
 	return slices.ContainsFunc(r, func(k known) bool { return k.name == snap })
 }
 
@@ -213,8 +205,8 @@ func (r received) has(snap string) bool {
 // the very end) and no longer marked; on zfs once it has no
 // snapshot-browser:pending. The id is that of the sender's snapshot it copies. A
 // listing that fails is an error, not "none": the sender prunes by what is here.
-func (s *server) received() (map[string]received, error) {
-	copies := map[string]received{}
+func (s *server) received() (map[string]copyIDs, error) {
+	copies := map[string]copyIDs{}
 	if s.FS == "zfs" {
 		from := s.Root + "/" + s.peer
 		if !isDataset(from) {
@@ -252,16 +244,16 @@ func (s *server) from(rel string) string {
 // mine lists the finished copies of rel, if they are the sender's; none when rel
 // here is something else (a share of this server, or another's copies), so the
 // sender never builds on, fetches or prunes what is not its own.
-func (s *server) mine() (received, error) {
+func (s *server) mine() (copyIDs, error) {
 	if !strings.HasPrefix(s.from(s.rel), s.peer+":") {
-		return received{}, nil
+		return copyIDs{}, nil
 	}
 	copies, err := s.received()
-	return append(received{}, copies[s.rel]...), err
+	return append(copyIDs{}, copies[s.rel]...), err
 }
 
 // sentHere is mine, for requests that make no sense for anything else.
-func (s *server) sentHere() (received, error) {
+func (s *server) sentHere() (copyIDs, error) {
 	if !strings.HasPrefix(s.from(s.rel), s.peer+":") {
 		return nil, fmt.Errorf("%s here did not come from you", s.rel)
 	}
@@ -338,51 +330,38 @@ func (s *server) dropStage() {
 
 func (s *server) info() any {
 	host, _ := os.Hostname()
-	offered := object{}
+	pools := byName[offered]{}
 	for _, id := range s.acc.Pools {
 		if p, ok := findPool(s.pools, id); ok {
-			offered[id] = object{"fs": p.FS, "free": freeSpace(p.top())}
+			pools[id] = offered{p.FS, float64(freeSpace(p.top()))}
 		}
 	}
-	return object{"protocol": protocol, "you": s.peer, "host": host, "pools": offered}
+	return serverInfo{protocol, s.peer, host, pools}
 }
 
-// inventory is what the sender has here, pool by pool. missing: pools offered but
-// not mounted now, so their copies are unknown.
+// inventory is what the sender has here, pool by pool.
 func (s *server) inventory() (any, error) {
-	type copy struct {
-		rel, From string
-		snaps     received
-	}
-	all, missing := object{}, []string{}
+	all := inventory{protocol, byName[inventoryPool]{}, []string{}}
 	for _, id := range s.acc.Pools {
 		if s.usePool(id) != nil {
-			missing = append(missing, id)
+			all.Missing = append(all.Missing, id)
 			continue
 		}
 		have, err := s.received()
 		if err != nil {
 			return nil, err
 		}
-		copies := []copy{}
+		copies := byName[inventoryCopy]{}
 		for rel, snaps := range have {
 			if from, ok := strings.CutPrefix(s.from(rel), s.peer+":"); ok {
-				copies = append(copies, copy{rel, from, snaps})
+				copies[rel] = inventoryCopy{from, snaps.names(), snaps}
 			}
 		}
-		sort.Slice(copies, func(i, j int) bool { return natural(copies[i].rel, copies[j].rel) < 0 })
-		if len(copies) == 0 {
-			continue
+		if len(copies) > 0 {
+			all.Pools[id] = inventoryPool{s.FS, copies}
 		}
-		list, err := inOrder(copies, func(c copy) (string, any) {
-			return c.rel, object{"from": c.From, "snaps": c.snaps.names(), "ids": c.snaps}
-		})
-		if err != nil {
-			return nil, err
-		}
-		all[id] = object{"fs": s.FS, "copies": json.RawMessage(list)}
 	}
-	return object{"protocol": protocol, "pools": all, "missing": missing}, nil
+	return all, nil
 }
 
 // receive takes a copy in while its sha256 is worked out. It counts only after a

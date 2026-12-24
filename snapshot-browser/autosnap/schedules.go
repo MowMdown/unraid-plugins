@@ -27,7 +27,7 @@ type Policy struct {
 type Policies []Policy
 
 // Job is a snapshot schedule. It names a policy, or "custom" with counts of
-// its own; Keep holds the counts that apply.
+// its own (Own); Keep holds the counts that apply.
 type Job struct {
 	Pool      string `json:"pool"`
 	Rel       string `json:"rel"`
@@ -81,14 +81,12 @@ func (p Policies) MarshalJSON() ([]byte, error) {
 	return inOrder(p, func(one Policy) (string, any) { return one.Name, one.Keep })
 }
 
-// ---- Reading ----
-
-// lists is schedules.json, or what the page sends, before it is read further.
-type lists struct {
-	Policies json.RawMessage `json:"policies"`
-	Jobs     json.RawMessage `json:"jobs"`
-	Repls    json.RawMessage `json:"repls"`
+func (p *Policies) UnmarshalJSON(raw []byte) error {
+	*p = Policies{}
+	return readInOrder(raw, func(name string, keep Keep) { *p = append(*p, Policy{name, keep}) })
 }
+
+// ---- Reading ----
 
 var schedulesFile = unraid.Config("schedules.json")
 
@@ -96,70 +94,40 @@ var schedulesFile = unraid.Config("schedules.json")
 // can't be read gives no schedules either, so the tab can save new ones, and
 // the error, for the log.
 func loadSchedules() (*Schedules, error) {
+	s := &Schedules{Policies: defaultPolicies}
 	raw, err := os.ReadFile(schedulesFile)
-	if errors.Is(err, os.ErrNotExist) {
-		return readSchedules(lists{}), nil
-	}
-	var l lists
 	if err == nil {
-		err = json.Unmarshal(raw, &l)
+		err = json.Unmarshal(raw, s)
 	}
 	if err != nil {
-		return readSchedules(lists{}), fmt.Errorf("%s cannot be read: %w", schedulesFile, err)
+		s = &Schedules{Policies: defaultPolicies}
 	}
-	return readSchedules(l), nil
+	s.fill()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return s, fmt.Errorf("%s cannot be read: %w", schedulesFile, err)
+	}
+	return s, nil
 }
 
-func readSchedules(l lists) *Schedules {
-	s := &Schedules{Policies: defaultPolicies, Jobs: []Job{}, Repls: []Repl{}}
-	if len(l.Policies) > 0 && string(l.Policies) != "null" {
-		s.Policies = Policies{}
-		for _, m := range members(l.Policies) {
-			// Anything but an object is no policy; [] is PHP's empty one.
-			if v := decode(m.value); policyNameOK(m.name) && isMap(v) {
-				s.Policies = append(s.Policies, Policy{m.name, keepOf(v)})
-			}
-		}
-	}
-	for _, o := range objects(l.Jobs) {
-		j := jobOf(o)
-		j.Keep = j.Own
-		if j.Policy != "custom" {
+// fill puts in what is left out in the file, or by the page, and the counts that apply.
+func (s *Schedules) fill() {
+	s.Jobs, s.Repls = append([]Job{}, s.Jobs...), append([]Repl{}, s.Repls...)
+	for i := range s.Jobs {
+		j := &s.Jobs[i]
+		j.Rel, j.Own = strings.Trim(j.Rel, "/"), Keep{}
+		if j.Policy == "custom" {
+			j.Own = j.Keep
+		} else {
 			j.Keep, _ = s.Policies.get(j.Policy)
 		}
-		s.Jobs = append(s.Jobs, j)
 	}
-	for _, o := range objects(l.Repls) {
-		s.Repls = append(s.Repls, replOf(o))
+	for i := range s.Repls {
+		r := &s.Repls[i]
+		r.Rel = strings.Trim(r.Rel, "/")
+		if r.Dst == "" {
+			r.Dst = "mirror"
+		}
 	}
-	return s
-}
-
-func isMap(v any) bool {
-	_, isObject := v.(object)
-	_, isList := v.([]any)
-	return isObject || isList
-}
-
-func jobOf(o object) Job {
-	return Job{Pool: text(o["pool"], ""), Rel: strings.Trim(text(o["rel"], ""), "/"),
-		Enabled: truthy(o["enabled"]), Recursive: truthy(o["recursive"]), Quiet: truthy(o["quiet"]),
-		Policy: text(o["policy"], "custom"), Own: keepOf(o["keep"])}
-}
-
-func replOf(o object) Repl {
-	r := Repl{Pool: text(o["pool"], ""), Rel: strings.Trim(text(o["rel"], ""), "/"), Target: text(o["target"], ""),
-		Enabled: truthy(o["enabled"]), Recursive: truthy(o["recursive"]), Quiet: truthy(o["quiet"]),
-		Every: text(o["every"], ""), Dst: text(o["dst"], "mirror")}
-	switch r.Every {
-	case "frequent", "hourly", "daily", "weekly":
-	default:
-		r.Every = "daily"
-	}
-	if !policyNameOK(r.Dst) {
-		r.Dst = "mirror"
-	}
-	return r
 }
 
 // ---- Saving ----
@@ -195,62 +163,44 @@ func (r Repl) check(p Policies) error {
 	if !poolRe.MatchString(r.Pool) || !relRe.MatchString(r.Rel) || !target {
 		return fmt.Errorf("Bad replication: %s", name)
 	}
+	if !slices.Contains([]string{"frequent", "hourly", "daily", "weekly"}, r.Every) {
+		return fmt.Errorf("Bad period for %s: %s", name, r.Every)
+	}
 	if _, ok := p.get(r.Dst); !ok && r.Dst != "mirror" {
 		return fmt.Errorf("%s keeps policy %s on the target, which does not exist", name, r.Dst)
 	}
 	return nil
 }
 
-// saveSchedules checks what the Schedules tab sent and saves it.
-func saveSchedules(l lists) error {
-	for _, m := range members(l.Policies) {
-		if !policyNameOK(m.name) {
-			return fmt.Errorf("Bad policy name: %s", m.name)
+// save checks what the Schedules tab sent and saves it.
+func (s *Schedules) save() error {
+	for _, p := range s.Policies {
+		if !policyNameOK(p.Name) {
+			return fmt.Errorf("Bad policy name: %s", p.Name)
 		}
 	}
-	if len(l.Policies) == 0 {
-		l.Policies = json.RawMessage("{}")
-	}
-	s := readSchedules(l)
-
-	type savedJob struct {
-		Pool      string `json:"pool"`
-		Rel       string `json:"rel"`
-		Enabled   bool   `json:"enabled"`
-		Recursive bool   `json:"recursive"`
-		Quiet     bool   `json:"quiet"`
-		Policy    string `json:"policy"`
-		Keep      *Keep  `json:"keep,omitempty"` // custom only
-	}
-	jobs := []savedJob{}
-	seen := map[string]bool{}  // the jobs
-	twice := map[string]bool{} // the replications
+	s.fill()
+	seen := map[string]bool{}
 	for _, j := range s.Jobs {
+		name := label(j.Pool, j.Rel)
 		if err := j.check(s.Policies); err != nil {
 			return err
 		}
-		name := label(j.Pool, j.Rel)
 		if seen[name] {
 			return fmt.Errorf("%s has two schedules", name)
 		}
 		seen[name] = true
-		saved := savedJob{j.Pool, j.Rel, j.Enabled, j.Recursive, j.Quiet, j.Policy, nil}
-		if j.Policy == "custom" {
-			saved.Keep = &j.Own
-		}
-		jobs = append(jobs, saved)
 	}
 	for _, r := range s.Repls {
 		if err := r.check(s.Policies); err != nil {
 			return err
 		}
-		name := label(r.Pool, r.Rel) + " to " + r.Target
-		if twice[name] {
-			return fmt.Errorf("%s is there twice", name)
+		if seen[r.key()] {
+			return fmt.Errorf("%s to %s is there twice", label(r.Pool, r.Rel), r.Target)
 		}
-		twice[name] = true
+		seen[r.key()] = true
 	}
-	if err := writeJSON(schedulesFile, object{"policies": s.Policies, "jobs": jobs, "repls": s.Repls}); err != nil {
+	if err := writeJSON(schedulesFile, s); err != nil {
 		return fmt.Errorf("Cannot save schedules: %w", err)
 	}
 	return nil
@@ -268,13 +218,8 @@ type canSchedule struct {
 // pool (not received copies or excluded ones), the settings and the end of the log.
 func schedulesTab(q *request) (any, error) {
 	set := loadSettings()
-	can := []struct {
-		id string
-		canSchedule
-	}{}
-	pools := slices.Clone(q.pools)
-	slices.SortFunc(pools, func(a, b Pool) int { return natural(unraid.DriveName(a.ID), unraid.DriveName(b.ID)) })
-	for _, p := range pools {
+	can := byName[canSchedule]{}
+	for _, p := range q.pools {
 		items, err := p.list()
 		one := canSchedule{p.FS, []string{}, err != nil}
 		for _, it := range items {
@@ -283,19 +228,7 @@ func schedulesTab(q *request) (any, error) {
 			}
 		}
 		slices.SortFunc(one.Rels, natural)
-		can = append(can, struct {
-			id string
-			canSchedule
-		}{p.ID, one})
-	}
-	poolsJSON, err := inOrder(can, func(c struct {
-		id string
-		canSchedule
-	}) (string, any) {
-		return c.id, c.canSchedule
-	})
-	if err != nil {
-		return nil, err
+		can[p.ID] = one
 	}
 	raw, _ := os.ReadFile(unraid.Log)
 	log := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
@@ -317,15 +250,15 @@ func schedulesTab(q *request) (any, error) {
 	remotes := loadRemotes()
 	return struct {
 		savedSchedules
-		Pools       json.RawMessage        `json:"pools"`
+		Pools       byName[canSchedule]    `json:"pools"`
 		Settings    Settings               `json:"settings"`
 		Log         []string               `json:"log"`
 		SanoidWrong nullable               `json:"sanoidwrong"`
 		ReplState   map[string]*replResult `json:"replstate"`
 		ReplRunning string                 `json:"replrunning"`
-		Remotes     map[string]targetList  `json:"remotes"`
-	}{savedSchedules{schedules, defaultPolicies}, poolsJSON, set, log[max(0, len(log)-200):], wrong, loadResults(), running,
-		map[string]targetList{"btrfs": remotes.targets("btrfs"), "zfs": remotes.targets("zfs")}}, nil
+		Remotes     object                 `json:"remotes"`
+	}{savedSchedules{schedules, defaultPolicies}, can, set, log[max(0, len(log)-200):], wrong, loadResults(), running,
+		object{"btrfs": remotes.targets("btrfs"), "zfs": remotes.targets("zfs")}}, nil
 }
 
 type savedSchedules struct {
@@ -334,15 +267,17 @@ type savedSchedules struct {
 }
 
 func setSchedules(q *request) (any, error) {
-	policies := q.json("policies")
-	if err := saveSchedules(lists{policies, q.json("jobs"), q.json("repls")}); err != nil {
+	s := &Schedules{}
+	if err := q.read("policies", &s.Policies, "jobs", &s.Jobs, "repls", &s.Repls); err != nil {
 		return nil, err
 	}
-	s, err := loadSchedules()
+	if err := s.save(); err != nil {
+		return nil, err
+	}
 	return struct {
 		OK bool `json:"ok"`
 		savedSchedules
-	}{true, savedSchedules{s, defaultPolicies}}, err
+	}{true, savedSchedules{s, defaultPolicies}}, nil
 }
 
 // runSchedule runs one saved schedule now, or with dry says what that would do.

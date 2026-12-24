@@ -3,114 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
+	"slices"
 )
 
 // Reading and writing JSON.
 
-// ---- Loosely typed JSON ----
-// The file may be from an older version or edited by hand, and the page sends
-// what its fields hold: a count can be a string, a tick 1 or true.
-
 type object = map[string]any
-
-func text(v any, none string) string {
-	switch v := v.(type) {
-	case string:
-		return v
-	case json.Number:
-		return v.String()
-	case bool:
-		if v {
-			return "1"
-		}
-		return ""
-	}
-	return none
-}
-
-func truthy(v any) bool {
-	switch v := v.(type) {
-	case bool:
-		return v
-	case string:
-		return v != "" && v != "0"
-	case json.Number:
-		f, _ := v.Float64()
-		return f != 0
-	case []any:
-		return len(v) > 0
-	case object:
-		return len(v) > 0
-	}
-	return false
-}
-
-func keepOf(v any) Keep {
-	var keep Keep
-	counts, _ := v.(object)
-	for _, p := range periods {
-		n, _ := strconv.ParseFloat(strings.TrimSpace(text(counts[p], "0")), 64)
-		*keep.count(p) = int(max(0, min(10000, n)))
-	}
-	return keep
-}
-
-// objects gives the objects in a list. PHP writes a list with gaps, and some
-// lists with one entry, as an object: then those in it, in their order.
-func objects(raw json.RawMessage) []object {
-	list := []object{}
-	for _, m := range members(raw) {
-		if o, ok := decode(m.value).(object); ok {
-			list = append(list, o)
-		}
-	}
-	return list
-}
-
-type member struct {
-	name  string
-	value json.RawMessage
-}
-
-// members lists what is in a JSON object, in its order (a map would lose it),
-// or in a list, named by place: PHP writes an empty object as [].
-func members(raw json.RawMessage) []member {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	open, _ := d.Token()
-	if open != json.Delim('{') && open != json.Delim('[') {
-		return nil
-	}
-	list := []member{}
-	for i := 0; d.More(); i++ {
-		m := member{name: strconv.Itoa(i)}
-		if open == json.Delim('{') {
-			t, err := d.Token()
-			if err != nil {
-				break
-			}
-			m.name, _ = t.(string)
-		}
-		if d.Decode(&m.value) != nil {
-			break
-		}
-		list = append(list, m)
-	}
-	return list
-}
-
-func decode(raw json.RawMessage) any {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	var v any
-	_ = d.Decode(&v)
-	return v
-}
-
-// ---- In order ----
 
 // inOrder writes a list as a JSON object, in its order (a map would lose it).
 func inOrder[T any](list []T, entry func(T) (key string, value any)) ([]byte, error) {
@@ -133,6 +34,41 @@ func inOrder[T any](list []T, entry func(T) (key string, value any)) ([]byte, er
 	}
 	b.WriteByte('}')
 	return b.Bytes(), nil
+}
+
+// readInOrder reads one back, giving each entry to add. PHP, as older versions were
+// written in, has [] for an empty one.
+func readInOrder[T any](raw []byte, add func(key string, value T)) error {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if open, err := d.Token(); err != nil || open != json.Delim('{') {
+		return err
+	}
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return err
+		}
+		var value T
+		if err := d.Decode(&value); err != nil {
+			return err
+		}
+		add(key.(string), value)
+	}
+	return nil
+}
+
+// byName is a JSON object the pages show in the order people sort names.
+type byName[T any] map[string]T
+
+func (m byName[T]) sorted() []string { return slices.SortedFunc(maps.Keys(m), natural) }
+
+func (m byName[T]) MarshalJSON() ([]byte, error) {
+	return inOrder(m.sorted(), func(name string) (string, any) { return name, m[name] })
+}
+
+func (m *byName[T]) UnmarshalJSON(raw []byte) error {
+	*m = byName[T]{}
+	return readInOrder(raw, func(name string, value T) { (*m)[name] = value })
 }
 
 // nullable is a text that is null in JSON when it is empty: where something is

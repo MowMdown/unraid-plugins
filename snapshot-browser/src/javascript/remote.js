@@ -251,7 +251,7 @@ $(() => {
       if (accepts?.accept || accepts?.pools.length)
         accept.push({ server: i, pools: accepts.pools, from: trimmed(accepts.from), enabled: accepts.accept });
     });
-    const servers = list.map((row) => ({ key: row.key, host: trimmed(row.host), port: row.port }));
+    const servers = list.map((row) => ({ key: row.key, host: trimmed(row.host), port: Number(row.port) || 22 }));
     const json = JSON.stringify;
     const args = { cmd: 'saveremotes', servers: json(servers), send: json(send), accept: json(accept) };
     post(args, (reply) => {

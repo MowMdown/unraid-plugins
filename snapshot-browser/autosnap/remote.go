@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -42,10 +43,10 @@ type Server struct {
 // SendTo is one this server replicates to. Offers is what it offered last: its
 // pools, name => btrfs or zfs.
 type SendTo struct {
-	Name   string `json:"name"`
-	Host   string `json:"host"`
-	Port   int    `json:"port"`
-	Offers offers `json:"pools"`
+	Name   string         `json:"name"`
+	Host   string         `json:"host"`
+	Port   int            `json:"port"`
+	Offers byName[string] `json:"pools"`
 }
 
 // AcceptFrom is one that may send here, to the pools picked.
@@ -57,44 +58,11 @@ type AcceptFrom struct {
 	Enabled bool     `json:"enabled"`
 }
 
-// Remotes is all of it. In the file Send and Accept only name the server.
+// Remotes is all of it. Send and Accept go by what Servers says of one.
 type Remotes struct {
 	Servers []Server     `json:"servers"`
 	Send    []SendTo     `json:"send"`
 	Accept  []AcceptFrom `json:"accept"`
-}
-
-// offers are in the order the server gave them.
-type offers []offer
-
-type offer struct{ pool, fs string }
-
-func (o offers) MarshalJSON() ([]byte, error) {
-	return inOrder(o, func(one offer) (string, any) { return one.pool, one.fs })
-}
-
-func (o *offers) UnmarshalJSON(raw []byte) error {
-	*o = offersOf(raw)
-	return nil
-}
-
-func (o offers) fs(pool string) string {
-	for _, one := range o {
-		if one.pool == pool {
-			return one.fs
-		}
-	}
-	return ""
-}
-
-func offersOf(raw json.RawMessage) offers {
-	list := offers{}
-	for _, m := range members(raw) {
-		if fs := text(decode(m.value), ""); fs == "btrfs" || fs == "zfs" {
-			list = append(list, offer{m.name, fs})
-		}
-	}
-	return list
 }
 
 func (r *Remotes) sendTo(name string) *SendTo {
@@ -132,75 +100,21 @@ func loadRemotes() *Remotes {
 }
 
 func parseRemotes(raw []byte) *Remotes {
-	r := &Remotes{Servers: []Server{}, Send: []SendTo{}, Accept: []AcceptFrom{}}
-	var saved struct{ Servers, Send, Accept json.RawMessage }
+	var saved Remotes
 	_ = json.Unmarshal(raw, &saved)
-	rows := objects(saved.Servers)
-	if saved.Servers == nil {
-		// From before the list of servers: the host is in send, the key in accept.
-		rows = append(objects(saved.Send), objects(saved.Accept)...)
-	}
-	for _, o := range rows {
-		name := text(o["name"], "")
-		if name == "" {
-			continue
-		}
-		s := r.server(name)
-		if s == nil {
-			r.Servers = append(r.Servers, Server{Name: name, Port: 22})
-			s = &r.Servers[len(r.Servers)-1]
-		}
-		if key := text(o["key"], ""); key != "" {
-			s.Key = key
-		}
-		if host := text(o["host"], ""); host != "" {
-			s.Host, s.Port = host, portOf(o["port"])
+	r := &Remotes{append([]Server{}, saved.Servers...), []SendTo{}, []AcceptFrom{}}
+	for _, to := range saved.Send {
+		if s := r.server(to.Name); s != nil && s.Host != "" {
+			r.Send = append(r.Send, SendTo{s.Name, s.Host, s.Port, to.Offers})
 		}
 	}
-	for _, m := range members(saved.Send) {
-		var row struct{ Name, Pools json.RawMessage }
-		_ = json.Unmarshal(m.value, &row)
-		if s := r.server(text(decode(row.Name), "")); s != nil && s.Host != "" {
-			r.Send = append(r.Send, SendTo{s.Name, s.Host, s.Port, offersOf(row.Pools)})
+	for _, a := range saved.Accept {
+		if s := r.server(a.Name); s != nil {
+			a.Key = s.Key
+			r.Accept = append(r.Accept, a)
 		}
-	}
-	for _, o := range objects(saved.Accept) {
-		s := r.server(text(o["name"], ""))
-		if s == nil {
-			continue
-		}
-		pools := o["pools"]
-		if pools == nil && o["pool"] != nil { // one pool, as the first version had it
-			pools = []any{o["pool"]}
-		}
-		r.Accept = append(r.Accept, AcceptFrom{s.Name, s.Key, textsOf(pools), text(o["from"], ""), truthy(o["enabled"])})
 	}
 	return r
-}
-
-func portOf(v any) int {
-	if n, _ := strconv.Atoi(strings.TrimSpace(text(v, ""))); n != 0 {
-		return n
-	}
-	return 22
-}
-
-// textsOf lists the texts in a JSON list, each once.
-func textsOf(v any) []string {
-	texts := []string{}
-	values, _ := v.([]any)
-	if keyed, ok := v.(object); ok { // a PHP list with gaps
-		for _, one := range keyed {
-			values = append(values, one)
-		}
-		slices.SortFunc(values, func(a, b any) int { return strings.Compare(text(a, ""), text(b, "")) })
-	}
-	for _, one := range values {
-		if s := text(one, ""); s != "" && !slices.Contains(texts, s) {
-			texts = append(texts, s)
-		}
-	}
-	return texts
 }
 
 // changeRemotes runs change under a lock: saving the lists, and keeping what a
@@ -215,24 +129,17 @@ func changeRemotes(change func(r *Remotes) error) error {
 }
 
 func (r *Remotes) write() error {
-	send, accept := []object{}, []object{}
-	for _, s := range r.Send {
-		send = append(send, object{"name": s.Name, "pools": s.Offers})
-	}
-	for _, a := range r.Accept {
-		accept = append(accept, object{"name": a.Name, "pools": a.Pools, "from": a.From, "enabled": a.Enabled})
-	}
-	if err := writeJSON(remotesFile, object{"servers": r.Servers, "send": send, "accept": accept}); err != nil {
+	if err := writeJSON(remotesFile, r); err != nil {
 		return fmt.Errorf("Cannot save the remote servers: %w", err)
 	}
 	return nil
 }
 
 // learn keeps the pools a server offers, for the Replicate targets.
-func learn(name string, offered offers) {
+func learn(name string, offered byName[string]) {
 	_ = changeRemotes(func(r *Remotes) error {
 		s := r.sendTo(name)
-		if s == nil || slices.Equal(s.Offers, offered) {
+		if s == nil || maps.Equal(s.Offers, offered) {
 			return nil
 		}
 		s.Offers = offered
@@ -242,22 +149,16 @@ func learn(name string, offered offers) {
 
 // targets lists the pools of a kind on remote servers, as Replicate has them:
 // remote:<server>:<pool> => how it shows.
-func (r *Remotes) targets(fs string) targetList {
-	list := targetList{}
+func (r *Remotes) targets(fs string) byName[string] {
+	list := byName[string]{}
 	for _, s := range r.Send {
-		for _, o := range s.Offers {
-			if o.fs == fs {
-				list = append(list, [2]string{"remote:" + s.Name + ":" + o.pool, s.Name + ":" + unraid.DriveName(o.pool)})
+		for pool, kind := range s.Offers {
+			if kind == fs {
+				list["remote:"+s.Name+":"+pool] = s.Name + ":" + unraid.DriveName(pool)
 			}
 		}
 	}
 	return list
-}
-
-type targetList [][2]string
-
-func (t targetList) MarshalJSON() ([]byte, error) {
-	return inOrder(t, func(one [2]string) (string, any) { return one[0], one[1] })
 }
 
 // ---- Saving what the Remote tab sends ----
@@ -270,22 +171,42 @@ var (
 	fromRe = regexp.MustCompile(`^(!?[A-Za-z0-9.:*?/-]+(,!?[A-Za-z0-9.:*?/-]+)*)?$`)
 )
 
-// saveRemotes checks and saves the lists, then rewrites authorized_keys: servers
-// [{key, host, port}], send [row of servers] and accept [{server (its row), pools,
-// from, enabled}].
-func saveRemotes(servers, send, accept json.RawMessage) error {
+// setServers checks and saves the lists, then rewrites authorized_keys. Send has rows
+// of the server list, as names come from the keys, which may just have changed; so does
+// accept, with the rest of it.
+func setServers(q *request) (any, error) {
+	var servers []Server
+	var send []int
+	var accept []acceptRow
+	if err := q.read("servers", &servers, "send", &send, "accept", &accept); err != nil {
+		return nil, err
+	}
+	if err := saveRemotes(servers, send, accept, q.pools); err != nil {
+		return nil, err
+	}
+	return struct {
+		OK bool `json:"ok"`
+		*Remotes
+	}{true, loadRemotes()}, nil
+}
+
+type acceptRow struct {
+	Server int `json:"server"`
+	AcceptFrom
+}
+
+func saveRemotes(servers []Server, send []int, accept []acceptRow, pools []Pool) error {
 	return changeRemotes(func(old *Remotes) error {
 		r := &Remotes{}
-		pools := mountedPools()
 		mine, err := ownKey()
 		if err == nil {
-			err = r.setServers(objects(servers), old, parseKey(mine))
+			err = r.setServers(servers, old, parseKey(mine))
 		}
 		if err == nil {
-			err = r.setSend(members(send), old)
+			err = r.setSend(send, old)
 		}
 		if err == nil {
-			err = r.setAccept(objects(accept), old, pools)
+			err = r.setAccept(accept, old, pools)
 		}
 		if err == nil {
 			err = r.write()
@@ -316,7 +237,7 @@ func saveRemotes(servers, send, accept json.RawMessage) error {
 
 // setServers: each is named by the comment of its key; one saved before without a
 // comment keeps its name.
-func (r *Remotes) setServers(rows []object, old *Remotes, mine string) error {
+func (r *Remotes) setServers(rows []Server, old *Remotes, mine string) error {
 	named, taken := map[string]string{}, map[string]string{} // by key
 	for _, s := range old.Servers {
 		if key := parseKey(s.Key); key != "" {
@@ -324,13 +245,12 @@ func (r *Remotes) setServers(rows []object, old *Remotes, mine string) error {
 		}
 	}
 	r.Servers = []Server{}
-	for i, o := range rows {
-		row, pasted := fmt.Sprintf("Server %d", i+1), text(o["key"], "")
-		key, name := parseKey(pasted), keyName(pasted)
+	for i, s := range rows {
+		row, key, name := fmt.Sprintf("Server %d", i+1), parseKey(s.Key), keyName(s.Key)
 		if name == "" {
 			name = named[key]
 		}
-		s := Server{Name: name, Key: key, Host: strings.TrimSpace(text(o["host"], "")), Port: portOf(o["port"])}
+		s.Name, s.Key = name, key
 		switch {
 		case key == "":
 			return fmt.Errorf("%s: the key is not an SSH public key (paste the whole line from the other server's Remote tab, ssh-ed25519 AAAA... snapshot-browser@name)", row)
@@ -355,28 +275,18 @@ func (r *Remotes) setServers(rows []object, old *Remotes, mine string) error {
 	return nil
 }
 
-// row is the server in a row of the list: its name comes from the key, which may
-// just have changed.
-func (r *Remotes) row(v any) *Server {
-	i, err := strconv.Atoi(text(v, ""))
-	if err != nil || i < 0 || i >= len(r.Servers) {
-		return nil
-	}
-	return &r.Servers[i]
-}
-
-func (r *Remotes) setSend(rows []member, old *Remotes) error {
+func (r *Remotes) setSend(rows []int, old *Remotes) error {
 	r.Send = []SendTo{}
-	for _, m := range rows {
-		s := r.row(decode(m.value))
-		if s == nil || r.sendTo(s.Name) != nil {
-			continue
+	for _, i := range rows {
+		if i < 0 || i >= len(r.Servers) {
+			return errNoServer
 		}
+		s := r.Servers[i]
 		if s.Host == "" {
 			return fmt.Errorf("Give %s a host to send to it", s.Name)
 		}
 		// What it offers stays known until the next login says otherwise.
-		to := SendTo{s.Name, s.Host, s.Port, offers{}}
+		to := SendTo{s.Name, s.Host, s.Port, nil}
 		if was := old.sendTo(s.Name); was != nil {
 			to.Offers = was.Offers
 		}
@@ -385,16 +295,14 @@ func (r *Remotes) setSend(rows []member, old *Remotes) error {
 	return nil
 }
 
-func (r *Remotes) setAccept(rows []object, old *Remotes, pools []Pool) error {
+func (r *Remotes) setAccept(rows []acceptRow, old *Remotes, pools []Pool) error {
 	r.Accept = []AcceptFrom{}
-	seen := map[string]bool{}
-	for _, o := range rows {
-		s := r.row(o["server"])
-		if s == nil || seen[s.Name] {
-			continue
+	for _, row := range rows {
+		if row.Server < 0 || row.Server >= len(r.Servers) {
+			return errNoServer
 		}
-		seen[s.Name] = true
-		a := AcceptFrom{s.Name, s.Key, textsOf(o["pools"]), strings.Join(strings.Fields(text(o["from"], "")), ""), truthy(o["enabled"])}
+		s, a := r.Servers[row.Server], row.AcceptFrom
+		a.Name, a.Key, a.From = s.Name, s.Key, strings.Join(strings.Fields(a.From), "")
 		if len(a.Pools) == 0 {
 			if !a.Enabled {
 				continue
@@ -633,7 +541,12 @@ type serverInfo struct {
 	Protocol int             `json:"protocol"`
 	You      string          `json:"you"`
 	Host     string          `json:"host"`
-	Pools    json.RawMessage `json:"pools"` // name => {fs, free}
+	Pools    byName[offered] `json:"pools"`
+}
+
+type offered struct {
+	FS   string  `json:"fs"`
+	Free float64 `json:"free"` // bytes, 0 when not known
 }
 
 // info asks for it. The pools become the Replicate targets there.
@@ -645,26 +558,12 @@ func (s *SendTo) info(wait int) (*serverInfo, error) {
 	if info.Protocol != protocol {
 		return nil, fmt.Errorf("%s %s", s.Name, otherVersion)
 	}
-	s.Offers = offers{}
-	for _, m := range members(info.Pools) {
-		o, _ := decode(m.value).(object)
-		if fs := text(o["fs"], ""); fs == "btrfs" || fs == "zfs" {
-			s.Offers = append(s.Offers, offer{m.name, fs})
-		}
+	s.Offers = byName[string]{}
+	for pool, o := range info.Pools {
+		s.Offers[pool] = o.FS
 	}
 	learn(s.Name, s.Offers)
 	return &info, nil
-}
-
-// free is the space on a pool it offers, 0 when not known.
-func (i *serverInfo) free(pool string) int64 {
-	for _, m := range members(i.Pools) {
-		if o, _ := decode(m.value).(object); m.name == pool {
-			n, _ := strconv.ParseFloat(text(o["free"], ""), 64)
-			return int64(n)
-		}
-	}
-	return 0
 }
 
 // forgetHost takes a server's host key out of known_hosts, so the next login takes
@@ -726,14 +625,14 @@ func (t *there) open(r *replication) ([]known, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch kind := t.Offers.fs(t.pool); kind {
+	switch kind := t.Offers[t.pool]; kind {
 	case r.from.FS:
 	case "":
 		return nil, fmt.Errorf("%s does not offer %s to this server (or it is not mounted there)", t.Name, unraid.Mountpoint(t.pool))
 	default:
 		return nil, fmt.Errorf("%s on %s is %s, not %s", unraid.Mountpoint(t.pool), t.Name, kind, r.from.FS)
 	}
-	t.space = info.free(t.pool)
+	t.space = int64(info.Pools[t.pool].Free)
 	if r.from.FS == "zfs" {
 		if encrypted, _ := zfsGet(r.place(), "encryption"); encrypted != "off" && encrypted != "-" && encrypted != "" {
 			r.raw = []string{"-w"}
@@ -760,25 +659,14 @@ func (t *there) newestGone(r *replication, newest string) error {
 // copiesOn asks for the copies of rel there, oldest first. A copy goes by the id of
 // the snapshot here it was sent from.
 func (s *SendTo) copiesOn(pool, rel string) ([]known, error) {
-	var answer struct {
-		IDs json.RawMessage `json:"ids"`
-	}
+	var answer inventoryCopy
 	if err := s.ask(&answer, "list", pool, rel); err != nil {
 		return nil, err
 	}
 	if answer.IDs == nil {
 		return nil, fmt.Errorf("%s %s", s.Name, otherVersion)
 	}
-	return knownIn(answer.IDs), nil
-}
-
-// knownIn reads name => id.
-func knownIn(ids json.RawMessage) []known {
-	list := []known{}
-	for _, m := range members(ids) {
-		list = append(list, known{m.name, []string{text(decode(m.value), "")}})
-	}
-	return list
+	return answer.IDs, nil
 }
 
 func (t *there) receive(r *replication, send []string, snap string) error {
@@ -912,9 +800,9 @@ type copiesThere struct {
 
 // copied: the copies of <pool>/<rel> on <server>/<its pool>, snapshot => id.
 type copied struct {
-	Of  string          `json:"of"`
-	On  string          `json:"on"`
-	IDs json.RawMessage `json:"ids"`
+	Of  string  `json:"of"`
+	On  string  `json:"on"`
+	IDs copyIDs `json:"ids"`
 }
 
 // silent is a server that did not answer, or not for every pool.
@@ -924,35 +812,36 @@ type silent struct {
 	Kinds []string `json:"kinds"` // of its pools
 }
 
-// inventory is a server's answer to that.
+// inventory is a server's answer to that: pool => what it holds. Missing: pools it offers
+// that are not mounted there now, so their copies are unknown.
 type inventory struct {
-	Protocol int             `json:"protocol"`
-	Pools    json.RawMessage `json:"pools"` // name => inventoryPool
-	Missing  []string        `json:"missing"`
+	Protocol int                   `json:"protocol"`
+	Pools    byName[inventoryPool] `json:"pools"`
+	Missing  []string              `json:"missing"`
 }
 
 type inventoryPool struct {
-	FS     string          `json:"fs"`
-	Copies json.RawMessage `json:"copies"` // rel => inventoryCopy
+	FS     string                `json:"fs"`
+	Copies byName[inventoryCopy] `json:"copies"` // rel => its copies
 }
 
 type inventoryCopy struct {
-	From string          `json:"from"`
-	IDs  json.RawMessage `json:"ids"`
+	From  string   `json:"from,omitempty"`
+	Snaps []string `json:"snaps"`
+	IDs   copyIDs  `json:"ids"`
 }
 
-// each goes through all the copies on a server.
-func (i *inventory) each(do func(pool, fs, rel string, c inventoryCopy)) {
-	for _, m := range members(i.Pools) {
-		var p inventoryPool
-		_ = json.Unmarshal(m.value, &p)
-		for _, one := range members(p.Copies) {
-			var c inventoryCopy
-			if json.Unmarshal(one.value, &c) == nil && c.From != "" {
-				do(m.name, p.FS, one.name, c)
-			}
-		}
-	}
+// copyIDs are the copies of one, oldest first. In JSON: snapshot => the id of the one it
+// was sent from.
+type copyIDs []known
+
+func (c copyIDs) MarshalJSON() ([]byte, error) {
+	return inOrder(c, func(k known) (string, any) { return k.name, k.ids[0] })
+}
+
+func (c *copyIDs) UnmarshalJSON(raw []byte) error {
+	*c = copyIDs{}
+	return readInOrder(raw, func(name, id string) { *c = append(*c, known{name, []string{id}}) })
 }
 
 var (
@@ -986,16 +875,16 @@ func askCopies(why string) *copiesThere {
 		}
 		if quiet.Why != "" {
 			if quiet.Kinds == nil {
-				for _, o := range s.Offers {
-					quiet.Kinds = append(quiet.Kinds, o.fs)
-				}
+				quiet.Kinds = slices.Collect(maps.Values(s.Offers))
 			}
 			got.Unknown = append(got.Unknown, quiet)
 		}
 		if err == nil && there.Protocol == protocol {
-			there.each(func(pool, _, _ string, c inventoryCopy) {
-				got.Copies = append(got.Copies, copied{c.From, s.Name + "/" + pool, c.IDs})
-			})
+			for pool, p := range there.Pools {
+				for _, c := range p.Copies {
+					got.Copies = append(got.Copies, copied{c.From, s.Name + "/" + pool, c.IDs})
+				}
+			}
 		}
 	}
 	got.at = time.Now()
@@ -1032,7 +921,7 @@ func (c *copiesThere) markBases(items Items, p Pool) {
 		if !ok || it == nil {
 			continue
 		}
-		both := sharedWith(it.Snaps, knownIn(one.IDs))
+		both := sharedWith(it.Snaps, one.IDs)
 		if len(both) == 0 {
 			continue
 		}
@@ -1205,37 +1094,33 @@ func remoteCopies(q *request) (any, error) {
 	// Bases: <pool>/<rel> => its pool there => the base, the newest copy its source
 	// here still has. Live: pool => which of the copies are live here, so the popup
 	// offers what fits.
-	bases, live := map[string]map[string]string{}, map[string][]string{}
-	for _, p := range q.pools {
-		var items Items
-		tried, is := false, []string{}
-		there.each(func(pool, fs, rel string, c inventoryCopy) {
-			if fs != p.FS {
-				return
+	bases, live, lists := map[string]map[string]string{}, map[string][]string{}, map[string]Items{}
+	for pool, held := range there.Pools {
+		for _, p := range q.pools {
+			if p.FS != held.FS {
+				continue
 			}
-			if !tried {
-				items, _ = p.list()
-				tried = true
+			if live[p.ID] == nil {
+				lists[p.ID], _ = p.list()
+				live[p.ID] = []string{}
 			}
-			if it := items.get(rel); it.isLive() && !slices.Contains(is, rel) {
-				is = append(is, rel)
-			}
-			of, ok := strings.CutPrefix(c.From, p.ID+"/")
-			if it := items.get(of); ok && it != nil {
-				if both := sharedWith(it.Snaps, knownIn(c.IDs)); len(both) > 0 {
+			for rel, c := range held.Copies {
+				if lists[p.ID].get(rel).isLive() && !slices.Contains(live[p.ID], rel) {
+					live[p.ID] = append(live[p.ID], rel)
+				}
+				of, ok := strings.CutPrefix(c.From, p.ID+"/")
+				it := lists[p.ID].get(of)
+				if !ok || it == nil {
+					continue
+				}
+				if both := sharedWith(it.Snaps, c.IDs); len(both) > 0 {
 					if bases[c.From] == nil {
 						bases[c.From] = map[string]string{}
 					}
 					bases[c.From][pool] = both[len(both)-1].there
 				}
 			}
-		})
-		if items != nil {
-			live[p.ID] = is
 		}
-	}
-	if len(there.Pools) == 0 {
-		there.Pools = json.RawMessage("{}")
 	}
 	return object{"there": there.Pools, "pools": pools, "bases": bases, "live": live}, nil
 }
@@ -1330,33 +1215,16 @@ func serverList(q *request) (any, error) {
 		return nil, err
 	}
 	host, _ := os.Hostname()
-	pools := slices.Clone(q.pools)
-	slices.SortFunc(pools, func(a, b Pool) int { return natural(a.ID, b.ID) })
-	return struct {
-		*Remotes
-		Key   string     `json:"key"`
-		Host  string     `json:"host"`
-		Pools targetList `json:"pools"`
-	}{loadRemotes(), key, host, kindsOf(pools)}, nil
-}
-
-// kindsOf: pool => btrfs or zfs.
-func kindsOf(pools []Pool) targetList {
-	list := targetList{}
-	for _, p := range pools {
-		list = append(list, [2]string{p.ID, p.FS})
-	}
-	return list
-}
-
-func setServers(q *request) (any, error) {
-	if err := saveRemotes(q.json("servers"), q.json("send"), q.json("accept")); err != nil {
-		return nil, err
+	pools := byName[string]{}
+	for _, p := range q.pools {
+		pools[p.ID] = p.FS
 	}
 	return struct {
-		OK bool `json:"ok"`
 		*Remotes
-	}{true, loadRemotes()}, nil
+		Key   string         `json:"key"`
+		Host  string         `json:"host"`
+		Pools byName[string] `json:"pools"`
+	}{loadRemotes(), key, host, pools}, nil
 }
 
 // testServer logs in and asks who it is: that checks the host, the port and that the

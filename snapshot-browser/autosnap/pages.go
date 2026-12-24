@@ -42,9 +42,9 @@ type tableAnswer struct {
 	Store   nullable            `json:"store"`   // btrfs: .snapshots, a subvolume too, only to browse
 	Quota   nullable            `json:"quota"`   // btrfs: see quotaState
 	// Destructive mode is on.
-	Destructive bool       `json:"destructive"`
-	Targets     []string   `json:"targets"` // the pools here it can replicate to
-	Remotes     targetList `json:"remotes"` // and those on remote servers
+	Destructive bool           `json:"destructive"`
+	Targets     []string       `json:"targets"` // the pools here it can replicate to
+	Remotes     byName[string] `json:"remotes"` // and those on remote servers
 }
 
 func table(q *request) (any, error) {
@@ -169,7 +169,7 @@ type marksAnswer struct {
 	Received    map[string]*ghost `json:"received"`
 	Destructive bool              `json:"destructive"`
 	Targets     []string          `json:"targets"`
-	Remotes     targetList        `json:"remotes"`
+	Remotes     byName[string]    `json:"remotes"`
 }
 
 type markSnap struct {
@@ -205,7 +205,7 @@ func marks(q *request) (any, error) {
 	path := q.Get("path")
 	a := marksAnswer{Pools: []string{}, Marks: kinds(path), Snapped: []string{}, Snaps: map[string][]markSnap{},
 		Away: map[string][]markCopy{}, Rels: map[string]string{}, Prev: map[string]string{}, RO: []string{},
-		Received: map[string]*ghost{}, Targets: []string{}, Remotes: targetList{}}
+		Received: map[string]*ghost{}, Targets: []string{}, Remotes: byName[string]{}}
 	for _, p := range q.pools {
 		a.Pools = append(a.Pools, p.ID)
 	}

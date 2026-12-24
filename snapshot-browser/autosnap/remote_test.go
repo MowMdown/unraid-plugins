@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -33,16 +34,26 @@ func TestAuthorizedKeys(t *testing.T) {
 }
 
 func TestRemotesFile(t *testing.T) {
-	r := parseRemotes([]byte(`{"servers":[{"name":"nas","key":"k","host":"10.0.0.2","port":"2222"},{"name":"in","key":"j"}],
+	r := parseRemotes([]byte(`{"servers":[{"name":"nas","key":"k","host":"10.0.0.2","port":2222},{"name":"in","key":"j"}],
 		"send":[{"name":"nas","pools":{"tank":"zfs","disks/a":"btrfs"}},{"name":"in"},{"name":"gone"}],
-		"accept":[{"name":"in","pool":"cache","enabled":1}]}`))
-	same(t, "send", r.Send, []SendTo{{"nas", "10.0.0.2", 2222, offers{{"tank", "zfs"}, {"disks/a", "btrfs"}}}})
+		"accept":[{"name":"in","pools":["cache"],"enabled":true}]}`))
+	same(t, "send", r.Send, []SendTo{{"nas", "10.0.0.2", 2222, byName[string]{"tank": "zfs", "disks/a": "btrfs"}}})
 	same(t, "accept", r.Accept, []AcceptFrom{{Name: "in", Key: "j", Pools: []string{"cache"}, Enabled: true}})
-	same(t, "targets", r.targets("btrfs"), targetList{{"remote:nas:disks/a", "nas:a"}})
-	// The first version had the host in send and the key in accept.
-	r = parseRemotes([]byte(`{"send":[{"name":"nas","host":"h","port":22,"pools":{}}],"accept":[{"name":"nas","key":"k","pools":["p"]}]}`))
-	same(t, "from before", r.Servers, []Server{{Name: "nas", Key: "k", Host: "h", Port: 22}})
+	same(t, "targets", r.targets("btrfs"), byName[string]{"remote:nas:disks/a": "nas:a"})
 	same(t, "nothing", len(parseRemotes(nil).Servers), 0)
+}
+
+// The pages show pools as people sort them, and PHP wrote an empty object as [].
+func TestByName(t *testing.T) {
+	var ids struct {
+		IDs   copyIDs
+		Pools byName[int]
+	}
+	same(t, "read", json.Unmarshal([]byte(`{"ids":{"b":"2","a":"1"},"pools":[]}`), &ids), nil)
+	same(t, "in their order", ids.IDs, copyIDs{{"b", []string{"2"}}, {"a", []string{"1"}}})
+	ids.Pools["disk10"], ids.Pools["disk2"] = 1, 2
+	now, _ := json.Marshal(ids)
+	same(t, "written", string(now), `{"IDs":{"b":"2","a":"1"},"Pools":{"disk2":2,"disk10":1}}`)
 }
 
 func TestSharedWith(t *testing.T) {

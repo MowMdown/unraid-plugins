@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -39,20 +40,9 @@ func (s Settings) save() error {
 }
 
 func parseSettings(raw []byte) Settings {
-	o, _ := decode(raw).(object)
-	set := Settings{HideDocker: true, Main: true, Destructive: truthy(o["destructive"]), Hide: textsOf(o["hide"]),
-		Sanoid: []string{}, SanoidConf: text(o["sanoid_conf"], ""), SanoidCron: text(o["sanoid_cron"], sanoidCron)}
-	if v := o["hide_docker"]; v != nil {
-		set.HideDocker = truthy(v)
-	}
-	if v := o["main"]; v != nil {
-		set.Main = truthy(v)
-	}
-	for _, id := range textsOf(o["sanoid"]) {
-		if poolRe.MatchString(id) {
-			set.Sanoid = append(set.Sanoid, id)
-		}
-	}
+	set := Settings{HideDocker: true, Hide: []string{}, Main: true, Sanoid: []string{}, SanoidConf: sanoidConfFile, SanoidCron: sanoidCron}
+	_ = json.Unmarshal(raw, &set)
+	set.Sanoid = slices.DeleteFunc(set.Sanoid, func(id string) bool { return !poolRe.MatchString(id) })
 	if !sanoidConfOK(set.SanoidConf) {
 		set.SanoidConf = sanoidConfFile
 	}
