@@ -84,7 +84,7 @@ window.sbFileHistory = (browser) => {
 
   // ---- What the icons of a version do ----
 
-  // How a copy next to it is named (next_to in place.php): a folder at the top
+  // How a copy next to it is named (nextTo in common.go): a folder at the top
   // of the pool .<name>, so no share is made; another folder <name>.restore; a
   // file <name>.restore.<ext>.
   function copyName(path, type) {

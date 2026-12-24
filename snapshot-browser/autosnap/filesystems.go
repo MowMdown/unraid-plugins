@@ -254,7 +254,7 @@ type btrfsPool struct {
 	all       []subvol
 	ro        map[string]bool      // by path
 	made      map[string]string    // when each snapshot was, in local time
-	receiving func(sv subvol) bool // marked as not finished (receive.go)
+	receiving func(sv subvol) bool // marked as not finished (markOf)
 	from      func(rel string) string
 }
 

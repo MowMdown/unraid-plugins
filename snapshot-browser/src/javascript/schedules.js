@@ -20,7 +20,7 @@ $(() => {
 
   const label = (job) => poolName(job.pool) + (job.rel === '' ? '' : `/${job.rel}`);
   // Names as the scripts know them (--job, replstate): the full pool id,
-  // disks/ included (label and repl_key in PHP).
+  // disks/ included (label in snapshots.go, key in replicate.go).
   const jobKey = (job) => job.pool + (job.rel === '' ? '' : `/${job.rel}`);
   const replKey = (repl) => `${jobKey(repl)}>${repl.target}`;
   // A target is a pool here, or remote:<server>:<pool> on a remote server.
@@ -50,7 +50,7 @@ $(() => {
     return [...here, ...Object.keys(remotes?.[fs] || {})];
   }
   // The snapshot schedule in jobs that a replication's source goes by, on or
-  // off (as jobFor in autosnap/snapshots.go): its own, else the closest
+  // off (as jobFor in snapshots.go): its own, else the closest
   // recursive one above it.
   function scheduleOf(jobs, { pool, rel }) {
     const covers = (job) => job.rel == rel || (job.recursive && (job.rel === '' || rel.startsWith(`${job.rel}/`)));
@@ -471,8 +471,8 @@ $(() => {
       .map((i, el) => el.dataset.pool)
       .get();
   const typed = (id) => $(id).val().trim();
-  // cronOk: five fields of numbers, * / - and , each in its range (cron_ok in
-  // sanoid.php is the same). Empty: not run from here.
+  // cronOk: five fields of numbers, * / - and , each in its range (cronOK in
+  // sanoid.go is the same). Empty: not run from here.
   const CRON_RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
   function cronOk(when) {
     if (!when) return true;

@@ -86,7 +86,7 @@
   const revertText = (which = '') =>
     `Puts this dataset back to how it was before the rollback${which}.<br><br>
       Changes and snapshots made since the rollback are lost. <b>This cannot be undone.</b>`;
-  // zfs: one rollback at a time (not_rolled_back in rollback.php).
+  // zfs: one rollback at a time (rollDataset in actions.go).
   const alreadyRolledBack = (rel, prev) =>
     info(`${baseName(rel)} is already rolled back`, `Revert it first, or delete ${baseName(prev)} to keep it as it is.`);
 

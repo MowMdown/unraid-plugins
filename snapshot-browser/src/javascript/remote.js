@@ -31,7 +31,7 @@ $(() => {
   // ---- Names and keys ----
 
   // A server is named by the comment at the end of its key
-  // (snapshot-browser@tower), as key_name in remote.php.
+  // (snapshot-browser@tower), as keyName in remote.go.
   function keyName(key) {
     const comment = trimmed(key).split(/\s+/).slice(2).join(' ');
     const host = comment.slice(comment.lastIndexOf('@') + 1).split('.')[0];
@@ -217,7 +217,7 @@ $(() => {
 
   // ---- Apply and Reset ----
 
-  // rowsFrom makes rows of what the server has saved (remotes in remote.php),
+  // rowsFrom makes rows of what the server has saved (serverList in remote.go),
   // in its order, with the given ids or new ones.
   function rowsFrom(reply, ids) {
     return reply.servers.map(({ name, key, host, port }, i) => {

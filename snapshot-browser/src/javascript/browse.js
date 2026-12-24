@@ -19,7 +19,7 @@ $(() => {
 
   const browser = {
     here: trimSlash(dir),
-    info: null, // what is in this folder (actions/marks.php)
+    info: null, // what is in this folder (marks in main.go)
 
     // The server finds which pool holds a path; once known it is sent along.
     post(args, done) {

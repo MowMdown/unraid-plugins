@@ -8,7 +8,7 @@ $(() => {
   // What has snapshots, on every pool: "<pool>\n<rel>" => its item in the
   // pool's list.
   let items = {};
-  // The comparison shown (actions/diff.php), with query {pool, rel, from, to};
+  // The comparison shown (diff in files.go), with query {pool, rel, from, to};
   // to is '' for Live. Its changes: s which (see CHANGES), p path, o the old
   // path of a renamed one, t type, z size, m modified time.
   let result = null;

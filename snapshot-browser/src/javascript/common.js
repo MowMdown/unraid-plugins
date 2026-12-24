@@ -105,7 +105,7 @@ window.sb = (() => {
   //   failed(message)  takes an error instead of a popup
   //   always()         runs after either
   //   quiet            no loading logo
-  // When something could go wrong (warn in checks.php) it says what, and
+  // When something could go wrong (warn in main.go) it says what, and
   // sends the command again with force if the user goes on.
   function post(args, done = () => {}, { failed = error, always = () => {}, quiet = false } = {}) {
     if (!quiet) spin(true);

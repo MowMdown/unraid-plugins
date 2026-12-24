@@ -6,7 +6,7 @@
   const { browseLink, post } = sb;
 
   // Holds of the replication, on the last autosnap sent to a remote server:
-  // snapshot-browser:<server>/<pool>, or ./<pool> for one here (holds.php).
+  // snapshot-browser:<server>/<pool>, or ./<pool> for one here (filesystems.go).
   const SENT = /^snapshot-browser:(?=[^/]+\/)/;
   // The period at the end of an autosnap_ name, or a held btrfs one's (hold_):
   // h, d... in this plugin's, hourly, daily... in sanoid's.
@@ -75,7 +75,7 @@
       this.columns = page.brief ? MAIN_COLUMNS : COLUMNS;
       Object.assign(this, { $body, pool, page });
       this.reloader = `sbReload${index}`;
-      this.data = null; // the server's list (actions/list.php)
+      this.data = null; // the server's list (table in main.go)
       this.loading = false;
       // Expanded rows. Pools start expanded; everything under them collapsed.
       this.open = new Set(['']);
@@ -532,7 +532,7 @@
           : action('rollback', 'backward', 'Roll back to this snapshot', 'sb-danger');
       return this.slots(icons);
     }
-    // Ahead of the subvolume (btrfs, after a rollback; see listing.php): going
+    // Ahead of the subvolume (btrfs, after a rollback; see filesystems.go): going
     // to it is a fast forward.
     isNewer(rel, snap) {
       return !!this.items[rel].snaps[snap].ahead;
