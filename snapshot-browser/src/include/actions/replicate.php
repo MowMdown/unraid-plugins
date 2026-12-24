@@ -13,7 +13,7 @@ if ($snap !== '' && (!$isSnap || empty($items[$rel]['snaps'][$snap]['ro']))) fai
 $target = $_POST['target'] ?? '';
 $suffix = SUFFIX['daily'];
 foreach (schedules()['repls'] as $r)
-  if ($r['pool'] === $pool && $r['rel'] === $rel && $r['target'] === $target) $suffix = SUFFIX[$r['every']];
+  if ($r['pool'] === $pool && $r['rel'] === $rel && $r['target'] === $target) $suffix = SUFFIX[every_period($r['every'])];
 
 if ($remote = remote_target($target)) {
   [$server, $rpool] = $remote;

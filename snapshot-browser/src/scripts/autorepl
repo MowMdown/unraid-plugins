@@ -146,7 +146,10 @@ function target($target, $pools, $fs) {
 // due: the newest snapshot both ends have is from before this period.
 function due($r, $key, $to, $items, $pools) {
   global $state, $now;
-  $since = period_start($r['every'], $now);
+  $since = every_since($r['every'], $now);
+  // What a custom one sent can be from before its time, as that is not when a period begins.
+  $last = $state[$key] ?? [];
+  if (cron_ok($r['every']) && !empty($last['ok']) && $last['time'] - $last['secs'] >= $since) return false;
   $snaps = $items[$r['rel']]['snaps'];
   if ($to['server']) {
     // Not asked again once a run sent it one this period.
@@ -176,7 +179,7 @@ function shared_with($to, $rel, $snaps, $pool, $pools) {
 // received, oldest first. Each is logged, also when a later one fails.
 function send($r, $rel, $to, $pools, $label) {
   ['fs' => $fs, 'z' => $z] = $pools[$r['pool']];
-  $suffix = SUFFIX[$r['every']];
+  $suffix = SUFFIX[every_period($r['every'])];
   if ($d = $to['server'])
     $argv = ['replicate-remote', $fs, $r['pool'], $z ?? '-', $rel, $d['name'], $d['host'], (string)$d['port'], $to['pool'], $suffix];
   elseif ($fs == 'zfs') $argv = ['replicate', $fs, $z, $rel, $pools[$to['pool']]['z'], $suffix];
@@ -196,7 +199,7 @@ function send($r, $rel, $to, $pools, $label) {
 function prune_source($r, $rel, $pools, $label) {
   $sanoid = by_sanoid($r['pool'], $pools);
   $expired = function($snaps, $kept) use ($r, $sanoid) {
-    $mine = array_filter(array_keys($snaps), fn($n) => empty($snaps[$n]['recv']) && (autosnap_parse($n)[1] ?? '') === $r['every']);
+    $mine = array_filter(array_keys($snaps), fn($n) => empty($snaps[$n]['recv']) && (autosnap_parse($n)[1] ?? '') === every_period($r['every']));
     // Sanoid prunes all that are named as its own, a replication's too.
     if ($sanoid) $mine = array_filter($mine, 'short_name');
     return autosnap_expired(keep_counts([]), autosnap_times(array_intersect_key($snaps, array_flip($mine))), $kept);

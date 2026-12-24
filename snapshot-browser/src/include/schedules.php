@@ -11,8 +11,13 @@ const SCHEDULES = CONFIG.'/schedules.json';
 
 const PERIODS = ['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'];
 
-// How often a replication schedule may run.
-const EVERY = ['frequent', 'hourly', 'daily', 'weekly'];
+// How often a replication schedule may run, or it has a cron schedule.
+const EVERY = ['frequent', 'hourly', 'daily', 'weekly', 'monthly'];
+function every_ok($every) { return in_array($every, EVERY, true) || is_string($every) && cron_ok($every); }
+// every_period is what the autosnaps it takes are marked with.
+function every_period($every) { return cron_ok($every) ? cron_period($every) : $every; }
+// every_since is when it last had to run, up to $t.
+function every_since($every, $t) { return cron_ok($every) ? cron_last($every, $t) : period_start($every, $t); }
 
 // Default policies (autosnap_ keep counts), used until the user saves
 // their own.
@@ -66,7 +71,7 @@ function repl_job($r) {
   return ['pool' => (string)($r['pool'] ?? ''), 'rel' => trim((string)($r['rel'] ?? ''), '/'),
     'target' => (string)($r['target'] ?? ''),
     'enabled' => !empty($r['enabled']), 'recursive' => !empty($r['recursive']), 'quiet' => !empty($r['quiet']),
-    'every' => in_array($r['every'] ?? '', EVERY, true) ? $r['every'] : 'daily',
+    'every' => every_ok($r['every'] ?? '') ? $r['every'] : 'daily',
     'dst' => policy_name_ok($dst) ? $dst : 'mirror'];
 }
 // repl_key names a replication schedule: pool/rel>target.
@@ -103,12 +108,14 @@ function job_checked($j, $policies) {
   return $job;
 }
 function repl_checked($r, $policies) {
+  $every = $r['every'] ?? '';
   $r = repl_job($r);
   $label = label($r['pool'], $r['rel']).' to '.$r['target'];
   $remote = remote_target($r['target']);
   $target = $remote ? remote_name_ok($remote[0]) && valid_pool($remote[1])
     : valid_pool($r['target']) && $r['target'] !== $r['pool'];
   if (!valid_pool($r['pool']) || !valid_rel($r['rel']) || !$target) throw new RuntimeException("Bad replication: $label");
+  if ($r['every'] !== $every || !every_since($every, time())) throw new RuntimeException("Bad period for $label: ".(is_string($every) ? $every : ''));
   if ($r['dst'] !== 'mirror' && !isset($policies[$r['dst']]))
     throw new RuntimeException("$label keeps policy $r[dst] on the target, which does not exist");
   return $r;
