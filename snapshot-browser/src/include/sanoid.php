@@ -1,11 +1,12 @@
 <?php
 // Sanoid: a zfs pool can leave taking and pruning its snapshots to sanoid,
-// which the user installs and runs. Snapshot schedules then skip that pool,
-// and its tables show what sanoid.conf keeps. That file is only written by its
-// editor on the Schedules tab. Part of lib.php.
+// which the user installs and scripts/autosanoid runs. Snapshot schedules then
+// skip that pool, and its tables show what sanoid.conf keeps. That file is only
+// written by its editor on the Schedules tab. Part of lib.php.
 // Received copies stay with their replication schedule, as on any pool.
 
 const SANOID_CONF = '/etc/sanoid/sanoid.conf';
+const SANOID_CRON = '*/15 * * * *';
 // What sanoid goes by when sanoid.defaults.conf (beside sanoid.conf) can't be
 // read: the values it comes with.
 const SANOID_DEFAULTS = ['hourly' => 48, 'daily' => 90, 'monthly' => 6, 'autosnap' => 'yes', 'autoprune' => 'yes'];
@@ -29,6 +30,49 @@ function by_sanoid($pool, $pools) {
 // (--configdir), so the file always has this name.
 function sanoid_conf_ok($path) {
   return (bool)preg_match('#^/[^\0\n]*sanoid\.conf$#D', $path) && basename($path) == 'sanoid.conf' && !preg_match('#(^|/)\.\.?(/|$)#', $path);
+}
+
+// cron_ok: five fields of numbers, * / - and , (cronOk in schedules.js is the
+// same). Strict, as one bad line could cost the server its whole crontab.
+function cron_ok($when) {
+  $fields = explode(' ', $when);
+  if (count($fields) != 5) return false;
+  foreach ([[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]] as $i => [$min, $max]) {
+    foreach (explode(',', $fields[$i]) as $part) {
+      if (!preg_match('#^(?:\*|(\d{1,2})(?:-(\d{1,2}))?)(?:/(\d{1,2}))?$#D', $part, $m, PREG_UNMATCHED_AS_NULL)) return false;
+      [, $from, $to, $step] = $m + [null, null, null, null];
+      if ($from !== null && ($from < $min || ($to ?? $from) > $max || ($to ?? $from) < $from)) return false;
+      if ($step !== null && ($step < 1 || ($from !== null && $to === null))) return false;
+    }
+  }
+  return true;
+}
+
+// cron_days gives $when with Sunday as 0 only: not every cron takes 7, least of
+// all in a range (5-7 becomes 0,5,6).
+function cron_days($when) {
+  $fields = explode(' ', $when);
+  if (strpos(preg_replace('#/\d+#', '', $fields[4]), '7') === false) return $when;
+  $days = [];
+  foreach (explode(',', $fields[4]) as $part) {
+    [$range, $step] = explode('/', $part) + [1 => 1];
+    [$from, $to] = $range == '*' ? [0, 6] : explode('-', $range) + [1 => $range];
+    for ($d = (int)$from; $d <= (int)$to; $d += (int)$step) $days[$d % 7] = $d % 7;
+  }
+  sort($days);
+  $fields[4] = implode(',', $days);
+  return implode(' ', $fields);
+}
+
+// sanoid_cron_file writes the cron line that runs sanoid, there only while a
+// pool is left to it and there is a cron schedule. update_cron puts it in the
+// crontab.
+function sanoid_cron_file() {
+  $file = CONFIG.'/sanoid.cron';
+  $set = settings();
+  if (!$set['sanoid'] || $set['sanoid_cron'] === '') return !file_exists($file) || @unlink($file);
+  $line = "# snapshot-browser runs sanoid\n".cron_days($set['sanoid_cron']).' '.SCRIPTS."/autosanoid --quiet >/dev/null 2>&1\n";
+  return @file_put_contents($file, $line) === strlen($line);
 }
 
 // ini_sections reads the kind of file sanoid uses: section => [key => value],
@@ -93,11 +137,60 @@ function sanoid_write($path, $text) {
   throw new RuntimeException("Cannot save $path");
 }
 
+// sanoid_bin: where sanoid is, or null when it isn't installed.
+function sanoid_bin() {
+  foreach (['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin'] as $d) if (is_executable("$d/sanoid")) return "$d/sanoid";
+  return null;
+}
+
+// sanoid_preview asks sanoid what a run now would do: [exit code, text]. With
+// --readonly it changes nothing and runs no scripts; its cache and locks go in
+// a folder of their own, so a run of sanoid itself never meets them.
+function sanoid_preview($path) {
+  $sanoid = sanoid_bin();
+  if (!$sanoid) throw new RuntimeException('sanoid is not installed');
+  $tmp = trim(must(['mktemp', '-d', '/tmp/snapshot-browser-sanoid.XXXXXX']));
+  [$rc, $out, $err] = run(['timeout', '60', $sanoid, '--configdir', dirname($path), '--cache-dir', "$tmp/cache",
+    '--run-dir', "$tmp/run", '--take-snapshots', '--prune-snapshots', '--readonly', '--verbose']);
+  run(['rm', '-rf', $tmp]);
+  if ($rc == 124) $err .= "\nsanoid took more than a minute and was stopped";
+  return [$rc, sanoid_said("$out\n$err") ?: 'Nothing to take or prune now'];
+}
+// sanoid_said puts what sanoid printed as autosnap says it, leaving out its
+// notes on its own cache.
+function sanoid_said($out) {
+  $said = [];
+  foreach (explode("\n", $out) as $l) {
+    $l = trim($l);
+    if (preg_match('/^taking snapshot ([^@]+)@(\S+)(.*)$/', $l, $m)) $said[] = "$m[1]: take $m[2]$m[3]";
+    elseif (preg_match('/^INFO: pruning ([^@\s]+)@(\S+)/', $l, $m)) $said[] = "$m[1]: prune $m[2]";
+    elseif ($l !== '' && !preg_match('/^INFO: (taking|pruning) snapshots|^INFO: .*cache/', $l)) $said[] = $l;
+  }
+  return implode("\n", $said);
+}
+// sanoid_run lets sanoid take and prune what is due: [exit code, text].
+function sanoid_run($path) {
+  [$rc, $out] = run(['bash', '-c', 'exec "$@" 2>&1', 'sanoid', sanoid_bin(), '--configdir', dirname($path), '--cron', '--verbose']);
+  return [$rc, sanoid_said($out)];
+}
+
+// sanoid_strays: the mounted zfs pools not in $picked that the sanoid.conf at
+// $path covers too. Sanoid and the schedules here would both prune them.
+function sanoid_strays($path, $picked, $pools) {
+  $strays = [];
+  foreach ($pools as $id => $p) {
+    if ($p['fs'] != 'zfs' || in_array($id, $picked, true)) continue;
+    $datasets = lines(must(['zfs', 'list', '-H', '-o', 'name', '-t', 'filesystem,volume', '-r', $p['z']]));
+    if (array_filter(sanoid_policies($datasets, $path), fn($policy) => !$policy['off'])) $strays[] = $id;
+  }
+  return $strays;
+}
+
 // sanoid_policies gives what sanoid.conf says of $datasets (full names, those
 // there are): name => [name (the templates used), keep, off (neither taken nor
 // pruned), prune, by]. Throws when it can't be read.
-function sanoid_policies($datasets) {
-  $path = settings()['sanoid_conf'];
+function sanoid_policies($datasets, $path = null) {
+  $path ??= settings()['sanoid_conf'];
   $text = sanoid_read($path);
   try { $ini = ini_sections($text); }
   catch (RuntimeException $e) { throw new RuntimeException("$path: ".$e->getMessage()); }

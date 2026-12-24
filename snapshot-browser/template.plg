@@ -33,12 +33,14 @@ find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.
 # whose last run is still going, and a long send must not hold up snapshots.
 echo '# snapshot-browser scheduled snapshots
 */15 * * * * &emhttp;/scripts/autosnap --quiet &gt;/dev/null 2&gt;&amp;1; &emhttp;/scripts/autorepl --quiet &gt;/dev/null 2&gt;&amp;1 &amp;' &gt; /boot/config/plugins/&name;/&name;.cron
+# And the line that runs sanoid, if a pool is left to it (sanoid.cron).
+&emhttp;/scripts/autosanoid --cron-file
 /usr/local/sbin/update_cron
 # A fresh install is not in /var/log/plugins yet, so update_cron leaves
 # our .cron out: add it to the live crontab ourselves, in place of the two
 # lines an older version may have left there.
 if ! crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -q '&name;/scripts/autosnap.*/scripts/autorepl'; then
-  { crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -v -e '&name;/scripts/auto' -e '^# &name; scheduled'; cat /boot/config/plugins/&name;/&name;.cron; } | crontab -c /etc/cron.d -
+  { crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -v -e '&name;/scripts/auto' -e '^# &name; scheduled' -e '^# &name; runs'; cat /boot/config/plugins/&name;/*.cron; } | crontab -c /etc/cron.d -
 fi
 echo "&name; &version; installed"
 </INLINE>
@@ -48,7 +50,7 @@ echo "&name; &version; installed"
 <INLINE>
 # Stop the cron entry first, then any run still going (autosnap stops
 # between steps, replication takes back its half-received copy).
-rm -f /boot/config/plugins/&name;/&name;.cron
+rm -f /boot/config/plugins/&name;/&name;.cron /boot/config/plugins/&name;/sanoid.cron
 /usr/local/sbin/update_cron
 [ -x &emhttp;/scripts/stop-runs ] &amp;&amp; &emhttp;/scripts/stop-runs 20
 # Remote servers can no longer log in; the list stays in remotes.json.

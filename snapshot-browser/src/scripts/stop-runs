@@ -1,7 +1,7 @@
 #!/bin/bash
 # stop-runs [seconds]: stops everything the plugin has going, so the pools can
-# unmount: autosnap and replicate runs, restores from remote servers and
-# receives for them, and tasks (a convert, a restore).
+# unmount: autosnap, autosanoid and replicate runs, restores from remote
+# servers and receives for them, and tasks (a convert, a restore).
 # SIGTERM first: autosnap stops between steps and replicate takes back its
 # half-received copy. A task only has the command it is running stopped, and
 # then undoes what it did, as when any command fails. Whatever is still going
@@ -21,7 +21,7 @@ close_logins() {
 trap close_logins EXIT
 
 dir='plugins/snapshot-browser/(include/[.][.]/)?scripts/'
-runs="$dir(autosnap|autorepl|replicate|restore-remote|remote-serve)"
+runs="$dir(autosnap|autosanoid|autorepl|replicate|restore-remote|remote-serve)"
 task="${dir}snapshot-browser-task"
 
 # procs: "<pid> <1 when it gets the SIGTERM>" for each of them and everything

@@ -190,12 +190,15 @@ const SETTINGS = CONFIG.'/settings.json';
 function settings() {
   $s = @json_decode(@file_get_contents(SETTINGS), true);
   $hide = array_filter(array_map('strval', (array)($s['hide'] ?? [])), 'strlen');
-  // sanoid: the pools whose snapshots sanoid takes, and its sanoid.conf.
+  // sanoid: the pools whose snapshots sanoid takes, its sanoid.conf, and when
+  // it runs ('': not from here).
   $sanoid = array_filter(array_map('strval', (array)($s['sanoid'] ?? [])), 'valid_pool');
   $conf = (string)($s['sanoid_conf'] ?? '');
+  $cron = (string)($s['sanoid_cron'] ?? SANOID_CRON);
   return ['hide_docker' => (bool)($s['hide_docker'] ?? true), 'hide' => array_values($hide),
     'destructive' => (bool)($s['destructive'] ?? false), 'main' => (bool)($s['main'] ?? true),
-    'sanoid' => array_values($sanoid), 'sanoid_conf' => sanoid_conf_ok($conf) ? $conf : SANOID_CONF];
+    'sanoid' => array_values($sanoid), 'sanoid_conf' => sanoid_conf_ok($conf) ? $conf : SANOID_CONF,
+    'sanoid_cron' => $cron === '' || cron_ok($cron) ? $cron : SANOID_CRON];
 }
 
 function save_settings($set) { return save_json(SETTINGS, $set); }

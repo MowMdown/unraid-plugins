@@ -87,22 +87,25 @@ $(() => {
     const recursive =
       'Also snapshots and prunes every child under it, except received copies, anything under Exclusions and what a ' +
       'closer schedule covers';
-    // Grayed out while sanoid takes the snapshots of its pool (draw).
-    const rests = bySanoid(job.pool) ? ' class="sbs-rests"' : '';
-    return `<tr data-i="${i}"${rests}>${checkbox('enabled', job.enabled)}
+    // Grayed out while sanoid takes the snapshots of its pool (draw). Its own
+    // policy stays saved.
+    const rests = bySanoid(job.pool);
+    const picks = rests ? option('', 'sanoid', true) : policies.join('') + option('custom', 'custom…', custom);
+    const note = rests ? warning('Sanoid takes the snapshots of this pool: this does not run') : '';
+    const keeps = custom ? own : esc(keepText(keepOf(job, edited.policies)));
+    return `<tr data-i="${i}"${rests ? ' class="sbs-rests"' : ''}>${checkbox('enabled', job.enabled)}
       <td>${esc(label(job))}${missing(job)}</td>
       ${checkbox('recursive', job.recursive, recursive)}
       ${checkbox('quiet', job.quiet, "Skip while the pool's disks sleep")}
-      <td><select data-field="policy">${policies.join('')}${option('custom', 'custom…', custom)}</select></td>
-      <td>${custom ? own : esc(keepText(keepOf(job, edited.policies)))}</td>
+      <td><select data-field="policy">${picks}</select></td>
+      <td>${rests ? 'set in sanoid.conf' : keeps}</td>
       <td>${button('preview', 'eye', 'Preview: what a run now would take and delete')}
         ${button('run', 'play', 'Run now')}
-        ${button('remove', 'trash', 'Remove schedule (its snapshots stay)')}</td></tr>`;
+        ${button('remove', 'trash', 'Remove schedule (its snapshots stay)')}${note}</td></tr>`;
   }
   function missing(job) {
     const pool = server.pools[job.pool];
     if (pool?.bad) return warning('This pool could not be read', 'pool unreadable');
-    if (bySanoid(job.pool)) return warning('Sanoid takes the snapshots of this pool: this does not run', 'sanoid');
     return pool?.rels.includes(job.rel) ? '' : warning('Not mounted or no longer there', 'not found');
   }
 
@@ -467,12 +470,37 @@ $(() => {
       .filter((i, el) => el.value == 'sanoid')
       .map((i, el) => el.dataset.pool)
       .get();
-  // The path of sanoid.conf matters only with a pool left to sanoid.
+  const typed = (id) => $(id).val().trim();
+  // cronOk: five fields of numbers, * / - and , each in its range (cron_ok in
+  // sanoid.php is the same). Empty: not run from here.
+  const CRON_RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
+  function cronOk(when) {
+    if (!when) return true;
+    const fields = when.split(/\s+/);
+    if (fields.length != 5) return false;
+    const partOk = (part, [min, max]) => {
+      const m = part.match(/^(?:\*|(\d{1,2})(?:-(\d{1,2}))?)(?:\/(\d{1,2}))?$/);
+      if (!m) return false;
+      const [, from, to = from, step] = m;
+      if (step && (+step < 1 || (from && !m[2]))) return false;
+      return !from || (+from >= min && +to <= max && +from <= +to);
+    };
+    return CRON_RANGES.every((range, i) => fields[i].split(',').every((part) => partOk(part, range)));
+  }
+  function checkCron() {
+    const ok = cronOk(typed('#sbz-cron'));
+    $('#sbz-badcron').html(ok ? '' : warning('Five fields of numbers, * / - and , such as */15 * * * *', 'not a cron schedule'));
+    return ok;
+  }
+  // The path of sanoid.conf and the cron schedule matter only with a pool left
+  // to sanoid.
   const showPath = () =>
-    $('#sbz-path').toggle(sanoidPicked().length > 0 || $('#sbz-conf').val().trim() != sanoid.conf);
+    $('#sbz-path,#sbz-when').toggle(
+      sanoidPicked().length > 0 || typed('#sbz-conf') != sanoid.conf || typed('#sbz-cron') != sanoid.cron,
+    );
   function showSanoid() {
-    const { sanoid: pools, sanoid_conf: conf } = server.settings;
-    sanoid = { pools, conf };
+    const { sanoid: pools, sanoid_conf: conf, sanoid_cron: cron } = server.settings;
+    sanoid = { pools, conf, cron };
     const zfs = Object.keys(server.pools).filter((id) => server.pools[id].fs == 'zfs');
     const ids = [...zfs, ...pools.filter((id) => !server.pools[id])];
     const gone = (id) => (server.pools[id] ? '' : warning('This pool is not mounted', 'not mounted'));
@@ -481,19 +509,31 @@ $(() => {
         ${option('sanoid', 'sanoid', pools.includes(id))}</select></td></tr>`;
     $('#sbz-pools tbody').html(ids.map(row).join(''));
     $('#sbz-conf').val(conf);
+    $('#sbz-cron').val(cron);
+    checkCron();
     showPath();
     $('#sbz').toggle(ids.length > 0);
     $('#sbz-save,#sbz-undo').prop('disabled', true);
   }
   const sanoidChanged = () =>
     !!sanoid &&
-    ($('#sbz-conf').val().trim() != sanoid.conf ||
+    (typed('#sbz-conf') != sanoid.conf ||
+      typed('#sbz-cron') != sanoid.cron ||
       [...sanoidPicked()].sort().join('\n') != [...sanoid.pools].sort().join('\n'));
-  $('#sbz').on('input change', 'select,#sbz-conf', () => {
+  $('#sbz').on('input change', 'select,#sbz-conf,#sbz-cron', () => {
     showPath();
-    $('#sbz-save,#sbz-undo').prop('disabled', !sanoidChanged());
+    $('#sbz-undo').prop('disabled', !sanoidChanged());
+    $('#sbz-save').prop('disabled', !checkCron() || !sanoidChanged());
   });
   $('#sbz-undo').click(showSanoid);
+  // Unraid's file picker, opened by a click in the path: only files named
+  // sanoid.conf. A path can still be typed.
+  $('#sbz-conf').fileTreeAttach?.({
+    pickroot: '/',
+    picktop: '/',
+    pickmatch: '^(\\/(boot|etc|mnt)\\/|sanoid\\.conf$)',
+    pickcloseonfile: true,
+  });
 
   // The editor of sanoid.conf: Unraid's own (Ace), else a plain text box.
   const ACE = '/webGui/javascript/ace/ace.js';
@@ -548,10 +588,18 @@ $(() => {
     if (confEdited()) ask({ title: 'Discard your changes?', type: 'warning', confirmButtonText: 'Discard', text }, go);
     else go();
   }
-  $('#sbz-edit').click(() => {
-    if ($('#sbz-conf').val().trim() != sanoid.conf) info('Apply first', 'Edit opens the saved path: press Apply first.');
-    else discard(() => post({ cmd: 'sanoidconf' }, openConf));
-  });
+  // Edit and Preview use the saved path.
+  function withSavedPath(go) {
+    if (typed('#sbz-conf') == sanoid.conf) go();
+    else info('Apply first', 'Edit and Preview use the saved path: press Apply first.');
+  }
+  $('#sbz-edit').click(() => withSavedPath(() => discard(() => post({ cmd: 'sanoidconf' }, openConf))));
+  $('#sbz-preview').click(() =>
+    withSavedPath(() => {
+      if (confEdited()) info('Save the file first', 'Preview uses the saved sanoid.conf.');
+      else post({ cmd: 'sanoidpreview' }, (reply) => showOutput('Preview of sanoid', 'info', reply));
+    }),
+  );
   $('#sbz-close').click(() => discard(closeConf));
   $('#sbz-write').click(() => {
     const text = editor.get();
@@ -567,8 +615,8 @@ $(() => {
     });
   });
   $('#sbz-save').click(() => {
-    const conf = $('#sbz-conf').val().trim();
-    post({ cmd: 'sanoid', pools: JSON.stringify(sanoidPicked()), conf }, () => {
+    const sent = { conf: typed('#sbz-conf'), cron: typed('#sbz-cron') };
+    post({ cmd: 'sanoid', pools: JSON.stringify(sanoidPicked()), ...sent }, () => {
       reloadTables();
       sanoid = null;
       reload();

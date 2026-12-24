@@ -43,18 +43,27 @@ if ($cmd == 'saveschedules') {
   reply(['ok' => true] + schedules());
 }
 if ($cmd == 'sanoid') {
-  // Which zfs pools leave their snapshots to sanoid, and where its sanoid.conf
-  // is. One that isn't mounted now stays as it was.
+  // Which zfs pools leave their snapshots to sanoid, where its sanoid.conf is,
+  // and when it runs. One that isn't mounted now stays as it was.
   $set = settings();
   $conf = trim((string)($_POST['conf'] ?? '')) ?: SANOID_CONF;
   if (!sanoid_conf_ok($conf)) fail('Give the full path of a file named sanoid.conf');
+  $cron = preg_replace('/\s+/', ' ', trim((string)($_POST['cron'] ?? '')));
+  if ($cron !== '' && !cron_ok($cron)) fail('Give the cron schedule as five fields of numbers, * / - and , such as '.SANOID_CRON);
   $picked = array_filter((array)(json_decode($_POST['pools'] ?? '[]', true) ?: []), 'is_string');
   foreach ($picked as $id) {
     if (isset($pools[$id]) ? $pools[$id]['fs'] != 'zfs' : !in_array($id, $set['sanoid'], true)) fail("$id is not a zfs pool");
   }
   // Not without one: then nothing would take its snapshots.
   if (array_diff($picked, $set['sanoid']) && !is_readable($conf)) fail("$conf is not there. Set up sanoid first");
-  if (!save_settings(['sanoid' => array_values(array_unique($picked)), 'sanoid_conf' => $conf] + $set)) fail('Cannot save settings');
+  if ($picked) {
+    try { $strays = sanoid_strays($conf, $picked, $pools); }
+    catch (RuntimeException $e) { fail($e->getMessage()); }
+    if ($strays) fail("$conf also covers ".implode(', ', $strays).'. Set it to sanoid too, or take it out of the file');
+  }
+  if (!save_settings(['sanoid' => array_values(array_unique($picked)), 'sanoid_conf' => $conf, 'sanoid_cron' => $cron] + $set)) fail('Cannot save settings');
+  if (!sanoid_cron_file()) fail('Cannot save the cron schedule');
+  run(['/usr/local/sbin/update_cron']);
   // Back here: our own pruning keeps the bases, so their holds go.
   foreach (array_diff($set['sanoid'], $picked) as $id) if (isset($pools[$id])) release_sent($pools[$id]['z'], '.');
   reply(['ok' => true]);
@@ -73,6 +82,11 @@ if ($cmd == 'sanoidconf' || $cmd == 'savesanoidconf') {
     }
   } catch (RuntimeException $e) { fail(($cmd == 'savesanoidconf' ? 'Not saved: ' : '').$e->getMessage()); }
   reply(['text' => $text, 'md5' => md5($text), 'path' => $conf]);
+}
+if ($cmd == 'sanoidpreview') {
+  try { [$rc, $out] = sanoid_preview(settings()['sanoid_conf']); }
+  catch (RuntimeException $e) { fail($e->getMessage()); }
+  reply(['ok' => $rc == 0, 'out' => $out]);
 }
 if ($cmd == 'runschedule') {
   // Run now (or preview) one saved schedule; replies with what it did.

@@ -129,14 +129,18 @@ deletes them: delete them yourself once syncoid no longer runs.
 
 **Running alongside sanoid** (Policy Engine section, zfs pools only): set a
 pool's snapshots to be managed by sanoid and this plugin's schedules skip it,
-so the two never prune the same snapshots. You install and run sanoid yourself.
-The Snapshots column then shows what `sanoid.conf` keeps (default
+so the two never prune the same snapshots. Install sanoid yourself;
+`scripts/autosanoid` then runs it on the cron schedule given there (default
+every 15 minutes), or not at all with that field empty, for a script of your
+own to do it. It isn't run while `sanoid.conf` also covers a pool this plugin
+manages. The Snapshots column then shows what `sanoid.conf` keeps (default
 `/etc/sanoid/sanoid.conf`). Edit opens that file, and saves it only if sanoid
-could read it. Replication still sends sanoid's autosnaps and prunes its
-targets, so leave replicated copies out of `sanoid.conf`. Held snapshots can't
-be deleted by sanoid. That includes the last one sent by a scheduled
-replication, to a remote server or (`snapshot-browser:./<pool>`) another pool
-here, as the next send builds on it.
+could read it, and Preview asks sanoid what a run now would do (`--readonly`).
+Replication still sends sanoid's autosnaps and prunes its targets, so leave
+replicated copies out of `sanoid.conf`. Held snapshots can't be deleted by
+sanoid. That includes the last one sent by a scheduled replication, to a remote
+server or (`snapshot-browser:./<pool>`) another pool here, as the next send
+builds on it.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily or weekly, optionally
@@ -157,6 +161,7 @@ Apply and Reset. Log (its own tab):
 `/var/log/snapshot-browser-autosnap.log`; config:
 `/boot/config/plugins/snapshot-browser/schedules.json` (kept on uninstall).
 Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
+`scripts/autosanoid [--dry-run]`,
 `scripts/autorepl [--dry-run] [--job 'pool/name>target']`.
 
 ### Remote tab: remote servers
@@ -296,7 +301,7 @@ Where things are, in `src/`:
 | `include/actions.php`, `include/actions/` | what the pages post to, one file for each group of commands |
 | `include/lib.php` and the files it loads | pools, listings, replicated copies, holds, schedules, remote servers |
 | `include/checks.php` | what is asked before something in use is touched |
-| `include/cron.php`, `scripts/autosnap`, `scripts/autorepl` | the 15-minute checks |
+| `include/cron.php`, `scripts/autosnap`, `scripts/autosanoid`, `scripts/autorepl` | the scheduled runs |
 | `scripts/replicate`, `scripts/replicate-remote`, `scripts/restore-remote` | sending and fetching; `common` and `remote-ssh` are shared |
 | `scripts/remote-serve` | the one command a remote server may run here |
 | `event/`, `scripts/stop-runs`, `scripts/clean-incomplete` | array stop and start |

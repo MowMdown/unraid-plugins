@@ -21,6 +21,7 @@ require_once __DIR__.'/../include/cron.php';
 
 start('snapshot-browser-autorepl', 'a replication run is still going; skipping');
 wait_for('snapshot-browser-autosnap', 'waiting for the snapshot run to finish');
+wait_for('snapshot-browser-autosanoid', 'waiting for sanoid to finish');
 
 // The last result of each schedule, for the Schedules tab: key => [time, ok,
 // msg, secs, and for a remote server upto: when the newest snapshot sent was

@@ -192,7 +192,7 @@ function asleep_once($key, $on) {
 // autosnap_YYYY-MM-DD_HH:MM:SS_hourly, and _frequently for frequent.
 // Legacy: older versions used the short ones on zfs too. They count the same
 // until they are gone; a later version can drop that (and short_name).
-// Sanoid's cron job often runs in UTC, and its names with it: $taken, when
+// Sanoid's own cron job may run in UTC, and its names with it: $taken, when
 // given, is used for those instead of the time in the name (on zfs a listing's
 // taken is what zfs recorded, on copies too).
 const SUFFIX = ['frequent' => 'f', 'hourly' => 'h', 'daily' => 'd', 'weekly' => 'w', 'monthly' => 'm', 'yearly' => 'y'];
