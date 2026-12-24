@@ -19,10 +19,8 @@ import (
 	"github.com/mowmdown/unraid-plugins/snapshot-browser/unraid"
 )
 
-// Sanoid: a zfs pool can leave taking and pruning its snapshots to sanoid, which the
-// user installs and autosnap sanoid runs. Snapshot schedules then skip that pool, and its
-// table shows what sanoid.conf keeps. That file is only written by its editor on the
-// Schedules tab. Received copies stay with their replication schedule, as on any pool.
+// A zfs pool can leave taking and pruning its snapshots to sanoid, which the user installs.
+// Snapshot schedules then skip it. Only the editor on the Schedules tab writes sanoid.conf.
 
 const (
 	sanoidConfFile = "/etc/sanoid/sanoid.conf"
@@ -307,8 +305,7 @@ type covers struct {
 }
 
 // resolve does what sanoid's own init does: sections in order, each from the defaults, its
-// templates and its own values, then handed down to what is inside it. A later section for
-// one of those changes only what it sets.
+// templates and its own values, then handed down to what is inside it.
 func (c conf) resolve(defaults section, datasets []string) map[string]*policy {
 	// Not taken from a template, nor handed down.
 	plain := func(to, from section) {
@@ -464,9 +461,8 @@ func sanoidProgram() (string, error) {
 	return "", errors.New("sanoid is not installed")
 }
 
-// askSanoid asks it what a run now would do. With --readonly it changes nothing and runs no
-// scripts; its cache and locks go in a folder of their own, so a run of sanoid itself never
-// meets them. said is also what it said when it failed.
+// askSanoid asks it what a run now would do: --readonly, with a cache and locks of its own, so it
+// never meets a real run. said is also what it said when it failed.
 func askSanoid(file string) (said string, err error) {
 	program, err := sanoidProgram()
 	if err != nil {

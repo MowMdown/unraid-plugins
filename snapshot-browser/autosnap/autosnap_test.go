@@ -299,3 +299,236 @@ func TestItemsJSON(t *testing.T) {
 	same(t, "JSON", string(got), `{"b":{"mnt":null,"ro":false,"snaps":{"2":`+snap+`,"1":`+snap+`},"used":null,"free":null},`+
 		`"a":{"mnt":null,"ro":false,"snaps":{},"used":null,"free":null}}`)
 }
+
+// ======== Remote servers ========
+
+const aKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPrAjCKZabcdefghijklmnopqrstuvwxyz0123456789+/AB"
+
+func TestKeys(t *testing.T) {
+	same(t, "the key alone", parseKey(" "+aKey+"  snapshot-browser@tower.local\n"), aKey)
+	for _, bad := range []string{"", "ssh-ed25519", "ssh-dss " + aKey[12:], `command="sh" ` + aKey, "ssh-ed25519 short"} {
+		same(t, bad, parseKey(bad), "")
+	}
+	for pasted, want := range map[string]string{aKey + " snapshot-browser@tower.local": "tower", aKey: "", aKey + " me@my nas": "my-nas", aKey + " @--x": "x"} {
+		same(t, "name", keyName(pasted), want)
+	}
+}
+
+func TestAuthorizedKeys(t *testing.T) {
+	mine := "# mine\nssh-rsa AAAA me\n"
+	accept := []AcceptFrom{{Name: "box", Key: aKey, From: "10.0.0.0/8,!10.0.0.9", Enabled: true}, {Name: "off", Key: aKey},
+		{Name: "bad", Key: aKey, From: `x" y`, Enabled: true}, {Name: `a" b`, Key: aKey, Enabled: true}}
+	now := withKeys(mine, accept)
+	block, _ := strings.CutPrefix(now, mine)
+	l := lines(block)
+	if len(l) != 3 || l[0] != authBegin || l[2] != authEnd || !strings.HasPrefix(l[1], `command="/usr/local/emhttp/plugins/snapshot-browser/scripts/autosnap serve box",restrict,from="10.0.0.0/8,!10.0.0.9" `+aKey) {
+		t.Errorf("block:\n%s", block)
+	}
+	same(t, "again", withKeys(now+"after\n", accept), mine+"after\n"+block)
+	same(t, "none any more", withKeys(now, nil), mine)
+	same(t, "nothing left", withKeys(block, nil), "")
+}
+
+func TestRemotesFile(t *testing.T) {
+	r := parseRemotes([]byte(`{"servers":[{"name":"nas","key":"k","host":"10.0.0.2","port":2222},{"name":"in","key":"j"}],
+		"send":[{"name":"nas","pools":{"tank":"zfs","disks/a":"btrfs"}},{"name":"in"},{"name":"gone"}],
+		"accept":[{"name":"in","pools":["cache"],"enabled":true}]}`))
+	same(t, "send", r.Send, []SendTo{{"nas", "10.0.0.2", 2222, byName[string]{"tank": "zfs", "disks/a": "btrfs"}}})
+	same(t, "accept", r.Accept, []AcceptFrom{{Name: "in", Key: "j", Pools: []string{"cache"}, Enabled: true}})
+	same(t, "targets", r.targets("btrfs"), byName[string]{"remote:nas:disks/a": "nas:a"})
+	same(t, "nothing", len(parseRemotes(nil).Servers), 0)
+}
+
+// The pages show pools as people sort them, and PHP wrote an empty object as [].
+func TestByName(t *testing.T) {
+	var ids struct {
+		IDs   copyIDs
+		Pools byName[int]
+	}
+	same(t, "read", json.Unmarshal([]byte(`{"ids":{"b":"2","a":"1"},"pools":[]}`), &ids), nil)
+	same(t, "in their order", ids.IDs, copyIDs{{"b", []string{"2"}}, {"a", []string{"1"}}})
+	ids.Pools["disk10"], ids.Pools["disk2"] = 1, 2
+	now, _ := json.Marshal(ids)
+	same(t, "written", string(now), `{"IDs":{"b":"2","a":"1"},"Pools":{"disk2":2,"disk10":1}}`)
+}
+
+func TestSharedWith(t *testing.T) {
+	here := Snaps{{Name: "a", IDs: []string{"1"}}, {Name: "b", IDs: []string{"2", "far"}}}
+	// b came back from there: it arrived there first, but is the newest here.
+	theirs := []known{{"bb", []string{"far"}}, {"x", []string{"9"}}, {"a", []string{"1"}}}
+	same(t, "in the order they arrived there", sharedWith(here, theirs), []pair{{"b", "bb"}, {"a", "a"}})
+	same(t, "one there twice", sharedWith(here, append(theirs, known{"b", []string{"2"}})), []pair{{"a", "a"}, {"b", "b"}})
+}
+
+// ======== Replication ========
+
+func TestBase(t *testing.T) {
+	here := []known{{"a", []string{"1"}}, {"b", []string{"2"}}, {"hold_c", []string{"3"}}, {"d", []string{"4", "far"}}}
+	for _, c := range []struct {
+		what   string
+		theirs []known
+		want   [2]string
+	}{
+		{"none", nil, [2]string{}},
+		{"nothing shared", []known{{"a", []string{"9"}}}, [2]string{}},
+		{"the newest of theirs, renamed here", []known{{"a", []string{"1"}}, {"c", []string{"x", "3"}}, {"z", []string{"9"}}}, [2]string{"hold_c", "c"}},
+		{"by what it was received as here", []known{{"q", []string{"far"}}}, [2]string{"d", "q"}},
+	} {
+		base, there := findBase(here, c.theirs)
+		same(t, c.what, [2]string{base, there}, c.want)
+	}
+}
+
+func TestPick(t *testing.T) {
+	here := []known{{"autosnap_1", []string{"1"}}, {"manual", []string{"2"}}, {"autosnap_2", []string{"3"}}, {"mine", []string{"4"}}, {"autosnap_3", []string{"5"}}}
+	pick := func(fs, base, want string, theirs ...known) ([]string, string) {
+		r := &replication{from: Pool{ID: "p", FS: fs}, rel: "x", to: &here2{}, base: base, want: want}
+		list, err := r.pick(here, theirs)
+		if err != nil {
+			return list, err.Error()
+		}
+		return list, ""
+	}
+	first := known{"autosnap_1", []string{"x", "1"}}
+	list, _ := pick("btrfs", "", "")
+	same(t, "all autosnaps at first", list, []string{"autosnap_1", "autosnap_2", "autosnap_3"})
+	list, _ = pick("btrfs", "autosnap_1", "", first)
+	same(t, "those after the base", list, []string{"autosnap_2", "autosnap_3"})
+	list, _ = pick("zfs", "autosnap_1", "mine", first)
+	same(t, "the picked one in its place", list, []string{"autosnap_2", "mine", "autosnap_3"})
+	third := known{"autosnap_3", []string{"5"}}
+	list, _ = pick("btrfs", "autosnap_3", "mine", third)
+	same(t, "one older than the base", list, []string{"mine"})
+	_, err := pick("zfs", "autosnap_3", "mine", third)
+	same(t, "one older than the base, zfs", err, "there already has the newer snapshot autosnap_3, and zfs only takes snapshots newer than the ones it has: mine can't be sent any more")
+	_, err = pick("btrfs", "autosnap_1", "autosnap_1", first)
+	same(t, "one it has", err, errHasIt.Error())
+	_, err = pick("btrfs", "autosnap_1", "gone", first)
+	same(t, "one that is gone", err, "no read-only snapshot gone of p/x")
+}
+
+type here2 struct{ target }
+
+func (*here2) name() string { return "there" }
+
+func TestMirrored(t *testing.T) {
+	copies := named("autosnap_20261224-010000_h", "manual", "autosnap_20261224-020000_h", "autosnap_20261224-030000_h", "autosnap_20261224-040000_h")
+	copies[3].Base = []string{"p"}
+	still := func(names ...string) func(Snap) bool {
+		return func(s Snap) bool {
+			for _, n := range names {
+				if n == s.Name {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	same(t, "those the source lost, but the base", mirrored(copies, still("autosnap_20261224-040000_h")),
+		[]string{"autosnap_20261224-010000_h", "autosnap_20261224-020000_h"})
+	same(t, "a source with none of them", len(mirrored(copies, still())), 0)
+}
+
+func TestHeldNames(t *testing.T) {
+	for name, held := range map[string]string{"autosnap_20261224-010000_h": "hold_20261224-010000_h", "mine": "hold_mine", "autosnap_odd": "hold_autosnap_odd"} {
+		same(t, "held", heldName(name), held)
+		same(t, "released", ownName(held), name)
+	}
+	same(t, "never held", ownName("holder"), "holder")
+}
+
+// ======== Sanoid ========
+
+func TestCron(t *testing.T) {
+	for when, good := range map[string]bool{"*/15 * * * *": true, "0 1-5/2 1,15 * 0-7": true, "5 4 * * *": true, "* * * *": false,
+		"60 * * * *": false, "5/2 * * * *": false, "*/0 * * * *": false, "5-1 * * * *": false, "* * * * mon": false, "* * * * 8": false, "* * * * *\n* * * * *": false} {
+		same(t, when, cronOK(when), good)
+	}
+	for when, want := range map[string]string{"0 0 * * 7": "0 0 * * 0", "0 0 * * 5-7": "0 0 * * 0,5,6", "0 0 * * 1-7/3": "0 0 * * 0,1,4", "0 0 * * 1-5": "0 0 * * 1-5", "0 0 * * *": "0 0 * * *"} {
+		same(t, when, cronDays(when), want)
+	}
+}
+
+const sanoidText = `# a comment
+[tank/app]
+	use_template = production
+	recursive = yes
+	process_children_only = yes
+[tank/app/db]
+	hourly = 1
+	hourly = 2
+[tank/vm]
+	use_template = production, quiet
+	recursive = zfs
+[tank/skip]
+	use_template = production
+	recursive = yes
+[tank/skip/this]
+	use_template = none
+	skip_children = yes
+
+[template_production]
+	hourly = 36
+	daily = 30
+	monthly = 3
+	yearly = 0
+	autosnap = yes
+	autoprune = yes
+[template_quiet]
+	autoprune = no
+	daily = 5
+[template_none]
+	autosnap = no
+	autoprune = no
+`
+
+func TestSanoidConf(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sanoid.conf")
+	if err := os.WriteFile(file, []byte(sanoidText), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "it is in order", checkConf(sanoidText, file), nil)
+	got, err := sanoidPolicies(file, []string{"tank", "tank/app", "tank/app/db", "tank/app/x", "tank/vm", "tank/vm/a", "tank/skip/this", "tank/skip/this/in"})
+	same(t, "error", err, nil)
+	short := map[string]string{}
+	for ds, p := range got {
+		short[ds] = p.Name
+		if p.Off {
+			short[ds] += " off"
+		}
+		if !*p.Prune {
+			short[ds] += " keeps all"
+		}
+	}
+	same(t, "policies", short, map[string]string{"tank/app/db": "production", "tank/app/x": "production", "tank/vm": "production, quiet keeps all",
+		"tank/vm/a": "production, quiet keeps all", "tank/skip/this": "none off keeps all"})
+	same(t, "handed down, then its own", got["tank/app/db"].Keep, Keep{Hourly: 1, Daily: 30, Monthly: 3})
+	same(t, "the last template wins", got["tank/vm"].Keep, Keep{Hourly: 36, Daily: 5, Monthly: 3})
+
+	for text, want := range map[string]string{"[a]\nhuorly = 1\n": "[a] sets huorly, which sanoid does not know", "[a]\nuse_template = x\n": "[a] uses template x, but there is no [template_x]",
+		"hourly = 1\n": "line 1 is not understood", "[a\n": "line 1 is not understood"} {
+		if err := checkConf(text, file); err == nil || err.Error() != want {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "sanoid.conf")
+	_ = os.Symlink(file, link)
+	same(t, "written", writeConf(link, "[b]\n"), nil)
+	now, _ := os.ReadFile(file)
+	st, _ := os.Stat(file)
+	same(t, "through the link, with its mode", string(now)+st.Mode().String(), "[b]\n-rw-r-----")
+}
+
+func TestSanoidSaid(t *testing.T) {
+	same(t, "said", sanoidSaid("INFO: taking snapshots...\ntaking snapshot tank/a@autosnap_x_hourly\nINFO: pruning tank/a@autosnap_y_daily ... \nINFO: cache expired - updating from zfs list. /var/cache/\nWARN: hm\n"),
+		"tank/a: take autosnap_x_hourly\ntank/a: prune autosnap_y_daily\nWARN: hm")
+}
+
+func TestNatural(t *testing.T) {
+	for _, c := range [][2]string{{"disk2", "disk10"}, {"a", "B"}, {"disk", "disk1"}, {"x01", "x2"}, {"a/b", "a/c"}} {
+		if natural(c[0], c[1]) >= 0 || natural(c[1], c[0]) <= 0 {
+			t.Errorf("%s comes before %s", c[0], c[1])
+		}
+	}
+	same(t, "case aside", natural("Disk1", "disk01"), 0)
+}

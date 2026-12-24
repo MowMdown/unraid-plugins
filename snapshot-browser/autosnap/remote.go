@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -25,12 +26,10 @@ import (
 	"github.com/mowmdown/unraid-plugins/snapshot-browser/unraid"
 )
 
-// remotes.json: the remote servers, as the Remote tab saves them.
-//
-// Both servers run this plugin. The sender logs in as root with its own key; the
-// receiver lists the keys it accepts, and each may only run serve (serve.go) as
-// that server. So a remote sender can only list, receive, fetch and prune its own
-// copies, on the pools picked for it there, and never names a path.
+// ======== The sending end ========
+
+// remotes.json: the remote servers. Each logs in as root with its own key, which may only run
+// serve (below), so it can only reach its own copies on the pools picked for it.
 
 // Server is another server, named by its key.
 type Server struct {
@@ -171,9 +170,8 @@ var (
 	fromRe = regexp.MustCompile(`^(!?[A-Za-z0-9.:*?/-]+(,!?[A-Za-z0-9.:*?/-]+)*)?$`)
 )
 
-// setServers checks and saves the lists, then rewrites authorized_keys. Send has rows
-// of the server list, as names come from the keys, which may just have changed; so does
-// accept, with the rest of it.
+// setServers checks and saves the lists, then rewrites authorized_keys. Send and accept go by
+// rows of the server list, as the names may just have changed.
 func setServers(q *request) (any, error) {
 	var servers []Server
 	var send []int
@@ -337,10 +335,8 @@ const (
 var (
 	sshKey     = unraid.Config("ssh/id_ed25519")
 	knownHosts = unraid.Config("ssh/known_hosts")
-	// One login per server is shared by all requests to it and closes after 10
-	// minutes without any, so the other end's log isn't full of logins. The socket
-	// is our own: a shell opened by hand must never go over this connection, which
-	// can only run serve. closeLogins closes them all.
+	// One login per server is shared, and closes after 10 minutes without requests. The socket is our
+	// own: a shell opened by hand must never go over a login that can only run serve.
 	sharedLogin = "ControlPath=" + unraid.Run("ssh-%C")
 )
 
@@ -370,9 +366,8 @@ var (
 	fieldsRe = regexp.MustCompile(`\s+`)
 )
 
-// parseKey checks a pasted public key and returns its type and the key alone: the
-// comment and any options are dropped, so nothing sneaks into authorized_keys.
-// "" when it is no key.
+// parseKey checks a pasted public key and returns its type and key, "" when it is none. Comment
+// and options are dropped, so nothing sneaks into authorized_keys.
 func parseKey(pasted string) string {
 	f := strings.Fields(pasted)
 	if len(f) < 2 || !slices.Contains(keyTypes, f[0]) || !keyRe.MatchString(f[1]) {
@@ -473,9 +468,8 @@ func (a AcceptFrom) authLine() string {
 
 // ---- Requests ----
 
-// ssh is the command line that has a server do a request, waiting so many seconds
-// for it to answer the login. Each argument is URL-encoded, as serve splits them on
-// spaces.
+// ssh is the command line that has a server do a request, with so many seconds to log in. Each
+// argument is URL-encoded, as serve splits them on spaces.
 func (s *SendTo) ssh(wait int, request ...string) []string {
 	argv := []string{"ssh", "-T", "-i", sshKey, "-p", strconv.Itoa(s.Port)}
 	for _, option := range []string{"BatchMode=yes", "IdentitiesOnly=yes", "LogLevel=ERROR", "StrictHostKeyChecking=accept-new",
@@ -566,9 +560,8 @@ func (s *SendTo) info(wait int) (*serverInfo, error) {
 	return &info, nil
 }
 
-// forgetHost takes a server's host key out of known_hosts, so the next login takes
-// the key it answers with (a new address, or a reinstall), and closes the login
-// still open there.
+// forgetHost takes a server's host key out of known_hosts and closes its login, so the next one
+// takes the key it answers with (a new address, or a reinstall).
 func forgetHost(s Server) {
 	_, _ = run("ssh", "-O", "exit", "-o", sharedLogin, "-p", strconv.Itoa(s.Port), "root@"+s.Host)
 	host := s.Host
@@ -592,12 +585,8 @@ func closeLogins() {
 
 // ---- Sending ----
 
-// there is a pool on a remote server as the target of a replication. The server
-// keeps a copy only once it has confirmed the size and sha256 of what left here.
-//
-// zfs holds the last autosnap sent, with a tag for that pool, until the next one
-// is, so it is still here to build on however long the server is off. An encrypted
-// dataset is sent raw: it is never decrypted here, nor there.
+// there is a pool on a remote server as the target of a replication. zfs holds the last autosnap
+// sent, so the base stays. An encrypted dataset is sent raw, never decrypted.
 type there struct {
 	*SendTo
 	pool string
@@ -612,9 +601,8 @@ func (t *there) name() string { return t.Name + "/" + t.pool }
 var remoteSent = unraid.Run("remote-sent")
 
 func (t *there) open(r *replication) ([]known, error) {
-	// One at a time per source and target (a scheduled run and one started by
-	// hand): the other end drops a copy left uncommitted when the next send of it
-	// starts, which must not be one still going.
+	// One at a time per source and target: the other end drops an uncommitted copy when the next send
+	// of it starts, which must not be one still going.
 	id := md5.Sum([]byte(r.source() + ">" + t.name()))
 	lock, err := lockFile("remote-"+hex.EncodeToString(id[:8]), syscall.LOCK_EX|syscall.LOCK_NB)
 	if err != nil {
@@ -764,18 +752,14 @@ func touch(file string) {
 
 // ---- Bases ----
 
-// Replication bases on remote servers. The base for the next send is the newest
-// copy there that is here too, found by comparing what is on them, never by name
-// and never from a record kept here.
+// The base for the next send is the newest copy on a remote server that is here too, found by
+// comparing what is on both, never by name or a record kept here.
 
 // pair is a snapshot both ends have, by its name on each.
 type pair struct{ here, there string }
 
-// sharedWith lists the snapshots here that a server has too, in the order they
-// arrived there, so the last one is the base. The order here can differ: one
-// fetched back from there is dated when it came back. A btrfs one received here can
-// be known there by the uuid it had at its source as well: a send of it carries
-// that on.
+// sharedWith lists the snapshots here that a server has too, in the order they arrived there: the
+// last is the base. A btrfs one received here can be known there by its source's uuid.
 func sharedWith(snaps Snaps, theirs []known) []pair {
 	named := map[string]string{} // id => name here
 	for _, s := range snaps {
@@ -853,9 +837,8 @@ var (
 	lastAsked        *copiesThere // by this run
 )
 
-// askCopies asks each server sent to. An answer is reused for a minute; askAgain
-// drops it. A whole answer is also saved, for the pages. why (refresh or prune) is
-// for the syslog there.
+// askCopies asks each server sent to. An answer is reused for a minute, and a whole one is saved
+// for the pages. why (refresh or prune) is for the syslog there.
 func askCopies(why string) *copiesThere {
 	if lastAsked != nil && time.Since(lastAsked.at) < time.Minute {
 		return lastAsked
@@ -901,9 +884,8 @@ func askCopies(why string) *copiesThere {
 
 func askAgain() { lastAsked = nil }
 
-// savedCopies is the last whole answer, however old, so that opening a page logs in
-// nowhere. nil when there is none that still holds: a copy was sent since it was
-// asked for, or the servers sent to have changed.
+// savedCopies is the last whole answer, however old, so opening a page logs in nowhere. nil when
+// something was sent since, or the servers sent to have changed.
 func savedCopies() *copiesThere {
 	raw, err := os.ReadFile(remoteCopiesFile)
 	var got copiesThere
@@ -948,9 +930,8 @@ type basesAnswer struct {
 	Unknown map[string]string                         `json:"unknown"` // server => why it could not be asked
 }
 
-// allBases is what the pages show of them, fetched after their tables, so a server
-// that is off never holds those up: by the last answer, or asked now with refresh or
-// when there is none.
+// allBases is what the pages show of them, fetched after their tables, so a server that is off
+// never holds those up. Asked now with refresh, or when no answer is saved.
 func allBases(refresh bool) basesAnswer {
 	a := basesAnswer{map[string]map[string]map[string][]string{}, map[string]string{}}
 	var got *copiesThere
@@ -994,15 +975,8 @@ func allBases(refresh bool) basesAnswer {
 
 // ---- Fetching back ----
 
-// Restoring from a remote server: a copy it received from this one comes back as
-// one send stream, the changes since the newest earlier snapshot both ends have
-// (a full copy when there is none):
-//
-//	btrfs  into .snapshots/<rel>/, as a snapshot of <rel>
-//	zfs    as a dataset of its own, <rel>_<snapshot>, read-only and unmounted, and
-//	       always a full copy: an incremental one would tie it to the live dataset
-//
-// From there files or the whole thing are restored as from any other.
+// Restoring from a remote server: on btrfs a copy comes back into .snapshots/<rel>, on zfs as a
+// dataset <rel>_<snapshot>, always in full: an incremental one would tie it to the live one.
 
 // fetch brings snapshot snap of rel back from pool on the server, and says where it
 // is.
@@ -1095,9 +1069,8 @@ func remoteCopies(q *request) (any, error) {
 	for _, p := range q.pools {
 		pools[p.FS] = append(pools[p.FS], p.ID)
 	}
-	// Bases: <pool>/<rel> => its pool there => the base, the newest copy its source
-	// here still has. Live: pool => which of the copies are live here, so the popup
-	// offers what fits.
+	// Bases: <pool>/<rel> => its pool there => the newest copy its source here still has.
+	// Live: pool => which of the copies are live here.
 	bases, live, lists := map[string]map[string]string{}, map[string][]string{}, map[string]Items{}
 	for pool, held := range there.Pools {
 		for _, p := range q.pools {
@@ -1132,10 +1105,8 @@ func remoteCopies(q *request) (any, error) {
 // isLive: a subvolume or dataset of the pool's own, not only copies of one.
 func (it *Item) isLive() bool { return it != nil && !it.Orphan && !it.Recv }
 
-// restoreRemote fetches a copy, and what it builds on, back into a pool. action,
-// once fetched: keep (only the snapshot), next (a writable copy beside the live one)
-// or restore (a writable one where there is none). Nothing live is replaced: rolling
-// back to it is done on the pool.
+// restoreRemote fetches a copy and what it builds on. action: keep (only the snapshot), next (a
+// writable copy beside the live one) or restore (where there is none). Replaces nothing live.
 func restoreRemote(q *request) (any, error) {
 	s := loadRemotes().sendTo(q.Get("server"))
 	pool, rel, snap, action := q.Get("rpool"), q.Get("name"), q.Get("snap"), q.Get("action")
@@ -1249,12 +1220,649 @@ func testServer(q *request) (any, error) {
 	}{loadRemotes(), true, info}, nil
 }
 
-// targetsNow lists where Replicate can send to on remote servers. Each says what it
-// offers now, so a pool added there shows up; one that does not answer in a few
-// seconds keeps what it offered last.
+// targetsNow lists where Replicate can send to on remote servers, by what each offers now. One
+// that does not answer in a few seconds keeps what it offered last.
 func targetsNow(q *request) (any, error) {
 	for _, s := range loadRemotes().Send {
 		_, _ = s.info(4)
 	}
 	return object{"targets": loadRemotes().targets(q.Get("fs"))}, nil
+}
+
+// ======== The receiving end ========
+
+// server answers a remote server: sshd runs only serve for its key, with the request in
+// SSH_ORIGINAL_COMMAND. The README lists the requests; change them only together with protocol.
+type server struct {
+	peer  string
+	acc   *AcceptFrom
+	pools []Pool
+
+	Pool      // the one this request is for
+	rel, snap string
+	staged    bool // zfs: the copy worked on is at stage()
+}
+
+func serve(peer, request string) error {
+	if err := checkSaved(); err != nil {
+		return err
+	}
+	s := &server{peer: peer, pools: mountedPools()}
+	if s.acc = loadRemotes().acceptFrom(peer); s.acc == nil || !s.acc.Enabled || !serverNameRe.MatchString(peer) {
+		return errors.New("this server is not accepting copies from you")
+	}
+	if unraid.Stopping() {
+		return errors.New("the array is stopping here; try again later")
+	}
+	args := []string{}
+	for _, word := range strings.Fields(request) {
+		a, err := url.PathUnescape(word)
+		if err != nil {
+			return errors.New("bad request")
+		}
+		args = append(args, a)
+	}
+	next := func() string {
+		if len(args) == 0 {
+			return ""
+		}
+		a := args[0]
+		args = args[1:]
+		return a
+	}
+	verb := next()
+	switch verb {
+	case "info":
+		s.note("check connection and pools")
+		return answer(s.info())
+	case "inventory":
+		why := map[string]string{"refresh": "refresh snapshots", "prune": "check snapshots before pruning there",
+			"restore": "list snapshots to restore"}[next()]
+		if why == "" {
+			why = "list snapshots"
+		}
+		s.note(why)
+		all, err := s.inventory()
+		if err != nil {
+			return err
+		}
+		return answer(all)
+	}
+	// Everything else names the pool first, then the copy.
+	if err := s.usePool(next()); err != nil {
+		return err
+	}
+	var err error
+	if s.rel, err = s.relArg(next()); err != nil {
+		return err
+	}
+	if verb == "list" {
+		s.note("compare snapshots of " + s.rel + " on " + s.ID)
+		have, err := s.mine()
+		if err != nil {
+			return err
+		}
+		return answer(inventoryCopy{Snaps: have.names(), IDs: have})
+	}
+	if s.snap, err = snapArg(next()); err != nil {
+		return err
+	}
+	// A commit is the end of a recv, so not said.
+	if says := map[string]string{"recv": "receive %s on %s", "get": "send back %s from %s", "delete": "prune %s on %s"}[verb]; says != "" {
+		s.note(fmt.Sprintf(says, s.rel+"@"+s.snap, s.ID))
+	}
+	switch verb {
+	case "recv":
+		return s.receive(next(), next(), next(), next())
+	case "commit":
+		return s.commit(next() + " " + strings.ToLower(next()))
+	case "get":
+		return s.sendBack(next())
+	case "delete":
+		return s.prune()
+	}
+	return errors.New("unknown request")
+}
+
+func answer(v any) error {
+	e := json.NewEncoder(os.Stdout)
+	e.SetEscapeHTML(false)
+	return e.Encode(v)
+}
+
+// note says in the syslog here what the sender asked for, in plain words.
+func (s *server) note(what string) { syslog("%s: %s", s.peer, what) }
+
+// usePool picks one of the pools offered to the sender. Only one mounted right now:
+// with it missing its folder would be in RAM.
+func (s *server) usePool(id string) error {
+	if !slices.Contains(s.acc.Pools, id) {
+		return fmt.Errorf("%s is not offered to you here", id)
+	}
+	p, ok := findPool(s.pools, id)
+	if !ok {
+		return fmt.Errorf("%s is not mounted here right now", id)
+	}
+	s.Pool = p
+	return nil
+}
+
+var snapRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:+-]*$`)
+
+func (s *server) relArg(rel string) (string, error) {
+	// zfs names take no spaces.
+	if !relRe.MatchString(rel) || s.FS == "zfs" && strings.Contains(rel, " ") {
+		return "", errors.New("bad name")
+	}
+	return rel, nil
+}
+
+func snapArg(snap string) (string, error) {
+	if !snapRe.MatchString(snap) || len(snap) > 200 {
+		return "", errors.New("bad snapshot name")
+	}
+	return snap, nil
+}
+
+// ---- What is here ----
+
+func (s *server) ds() string  { return s.Root + "/" + s.peer + "/" + s.rel }
+func (s *server) dir() string { return snapPath(s.top(), s.peer+"/"+s.rel) }
+
+// mark is the file beside a btrfs copy until it is committed. It holds its
+// "<size> <sha256>" once it has all been received.
+func (s *server) mark() string { return markOf(s.dir() + "/" + s.snap) }
+
+// stage is where a zfs full copy that will take rel's place is received: a name no
+// sender can ask for, and not a copy of anything until its commit.
+func (s *server) stage() string { return path.Dir(s.ds()) + "/." + path.Base(s.ds()) + ".receiving" }
+
+func (r copyIDs) names() []string {
+	names := []string{}
+	for _, k := range r {
+		names = append(names, k.name)
+	}
+	return names
+}
+
+func (r copyIDs) has(snap string) bool {
+	return slices.ContainsFunc(r, func(k known) bool { return k.name == snap })
+}
+
+// received lists the sender's finished copies on the pool: rel => snapshots, by the ids they have
+// there. A listing that fails is an error, not "none": the sender prunes by this.
+func (s *server) received() (map[string]copyIDs, error) {
+	copies := map[string]copyIDs{}
+	if s.FS == "zfs" {
+		from := s.Root + "/" + s.peer
+		if !isDataset(from) {
+			return copies, nil
+		}
+		out, err := run("zfs", "list", "-H", "-p", "-o", "name,guid,snapshot-browser:pending", "-t", "snapshot", "-s", "createtxg", "-r", from)
+		for _, l := range lines(out) {
+			f := append(strings.Split(l, "\t"), "", "")
+			ds, snap, _ := strings.Cut(f[0], "@")
+			if rel, ok := strings.CutPrefix(ds, from+"/"); ok && f[2] == "-" {
+				copies[rel] = append(copies[rel], known{snap, []string{f[1]}})
+			}
+		}
+		return copies, err
+	}
+	all, err := s.subvols("-R", "-r")
+	for _, sv := range all {
+		of, snap, _ := sv.split()
+		if rel, ok := strings.CutPrefix(of, s.peer+"/"); ok && sv.received != "" && !exists(markOf(s.top()+"/"+sv.path)) {
+			copies[rel] = append(copies[rel], known{snap, []string{sv.received}})
+		}
+	}
+	return copies, err
+}
+
+// from is the tag on the copies of rel here, "" when there is none.
+func (s *server) from(rel string) string {
+	if s.FS == "btrfs" {
+		return s.Pool.from(s.peer + "/" + rel)
+	}
+	tag, _ := zfsGet(s.Root+"/"+s.peer+"/"+rel, "snapshot-browser:from")
+	return tag
+}
+
+// mine lists the finished copies of rel, none when rel is something else here, so the sender
+// never builds on, fetches or prunes what is not its own.
+func (s *server) mine() (copyIDs, error) {
+	if !strings.HasPrefix(s.from(s.rel), s.peer+":") {
+		return copyIDs{}, nil
+	}
+	copies, err := s.received()
+	return append(copyIDs{}, copies[s.rel]...), err
+}
+
+// sentHere is mine, for requests that make no sense for anything else.
+func (s *server) sentHere() (copyIDs, error) {
+	if !strings.HasPrefix(s.from(s.rel), s.peer+":") {
+		return nil, fmt.Errorf("%s here did not come from you", s.rel)
+	}
+	return s.mine()
+}
+
+// inUse says whether rel here holds something with no tag: a share or snapshots of this server's
+// own. Folders that lead to copies inside rel, and a copy cut off, don't count.
+func (s *server) inUse() bool {
+	if s.FS == "zfs" {
+		return isDataset(s.ds())
+	}
+	if exists(s.top() + "/" + s.peer + "/" + s.rel) {
+		return true
+	}
+	entries, _ := os.ReadDir(s.dir())
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		copy := s.dir() + "/" + e.Name()
+		return e.Name()[0] != '.' && isSubvolume(copy) && !exists(markOf(copy))
+	})
+}
+
+// uncommitted lists the copies of rel that arrived but were never committed, as the
+// sender was cut off before it could.
+func (s *server) uncommitted() []string {
+	snaps := []string{}
+	if s.FS == "zfs" {
+		out, _ := run("zfs", "list", "-H", "-o", "name,snapshot-browser:pending", "-t", "snapshot", "-d", "1", s.ds())
+		for _, l := range lines(out) {
+			name, pending, _ := strings.Cut(l, "\t")
+			if _, snap, _ := strings.Cut(name, "@"); pending != "-" {
+				snaps = append(snaps, snap)
+			}
+		}
+		return snaps
+	}
+	entries, _ := os.ReadDir(s.dir())
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".receiving")
+		if st, err := e.Info(); ok && err == nil && name[0] == '.' && st.Size() > 0 {
+			snaps = append(snaps, name[1:])
+		}
+	}
+	return snaps
+}
+
+// drop takes away one copy (and a btrfs one's mark).
+func (s *server) drop(snap string) {
+	switch {
+	case s.staged:
+		s.dropStage()
+	case s.FS == "zfs":
+		// A dataset made by this receive goes whole; otherwise the snapshot.
+		out, _ := run("zfs", "list", "-H", "-o", "name", "-t", "snapshot", "-d", "1", s.ds())
+		if strings.TrimSpace(out) == s.ds()+"@"+snap {
+			_, _ = run("zfs", "destroy", "-r", s.ds())
+		} else {
+			_, _ = run("zfs", "destroy", s.ds()+"@"+snap)
+		}
+	default:
+		dropBtrfs(s.dir() + "/" + snap)
+	}
+}
+
+func (s *server) dropStage() {
+	if isDataset(s.stage()) {
+		_, _ = run("zfs", "destroy", "-r", s.stage())
+	}
+}
+
+// ---- Requests ----
+
+func (s *server) info() any {
+	host, _ := os.Hostname()
+	pools := byName[offered]{}
+	for _, id := range s.acc.Pools {
+		if p, ok := findPool(s.pools, id); ok {
+			pools[id] = offered{p.FS, float64(freeSpace(p.top()))}
+		}
+	}
+	return serverInfo{protocol, s.peer, host, pools}
+}
+
+// inventory is what the sender has here, pool by pool.
+func (s *server) inventory() (any, error) {
+	all := inventory{protocol, byName[inventoryPool]{}, []string{}}
+	for _, id := range s.acc.Pools {
+		if s.usePool(id) != nil {
+			all.Missing = append(all.Missing, id)
+			continue
+		}
+		have, err := s.received()
+		if err != nil {
+			return nil, err
+		}
+		copies := byName[inventoryCopy]{}
+		for rel, snaps := range have {
+			if from, ok := strings.CutPrefix(s.from(rel), s.peer+":"); ok {
+				copies[rel] = inventoryCopy{from, snaps.names(), snaps}
+			}
+		}
+		if len(copies) > 0 {
+			all.Pools[id] = inventoryPool{s.FS, copies}
+		}
+	}
+	return all, nil
+}
+
+// receive takes a copy in. It counts only after a commit with the same size and sha256: a cut
+// connection can look like a normal end of input here.
+func (s *server) receive(kind, parent, from, aside string) error {
+	if kind != s.FS {
+		return fmt.Errorf("%s here is %s; a %s copy cannot go there", s.ID, s.FS, kind)
+	}
+	var err error
+	if parent == "-" {
+		parent = ""
+	} else if parent, err = snapArg(parent); err != nil {
+		return err
+	}
+	if from, err = s.relArg(from); err != nil {
+		return err
+	}
+	from = s.peer + ":" + from
+	// Only into a rel that holds this very source's copies, or nothing yet: never among another's, or
+	// next to a share of this server's own.
+	tag := s.from(s.rel)
+	if tag != "" && tag != "-" && tag != from {
+		return fmt.Errorf("%s on %s here holds copies of something else; send it to another pool there, or remove them on this server", s.rel, s.ID)
+	}
+	if (tag == "" || tag == "-") && s.inUse() {
+		return fmt.Errorf("%s on %s here is in use by this server (a share or its snapshots); send it to another pool there", s.rel, s.ID)
+	}
+	// A copy left uncommitted by an earlier try that was cut off: the sender never
+	// builds on one, and runs one replication of a rel at a time, so it goes.
+	for _, snap := range s.uncommitted() {
+		s.drop(snap)
+	}
+	if s.FS == "zfs" {
+		s.dropStage()
+	}
+	copies, err := s.received()
+	if err != nil {
+		return err
+	}
+	have, replaces := copies[s.rel], s.FS == "zfs" && parent == "" && aside == "aside"
+	if have.has(s.snap) && !replaces {
+		return fmt.Errorf("%s@%s is already here", s.rel, s.snap)
+	}
+	if parent != "" && !have.has(parent) {
+		return fmt.Errorf("%s@%s is not here, so changes since it cannot be received", s.rel, parent)
+	}
+	var argv []string
+	if s.FS == "zfs" {
+		argv, err = s.zfsReceive(parent, replaces)
+	} else {
+		cleanIncomplete(s.top())
+		// Held until this ends.
+		var lock *os.File
+		if lock, err = receiving(); err == nil {
+			defer lock.Close()
+			argv, err = s.btrfsReceive()
+		}
+	}
+	if err != nil {
+		return err
+	}
+	got, err := takeIn(argv)
+	if err != nil {
+		s.drop(s.snap)
+		if unraid.Stopping() {
+			return errors.New("its array is stopping")
+		}
+		return fmt.Errorf("receiving %s@%s failed: %w", s.rel, s.snap, err)
+	}
+	// From here a hang-up doesn't take the copy away: it is out of use until the
+	// commit, and the next receive drops it.
+	if err := s.pend(fmt.Sprintf("%d %s", got.Size, got.SHA256), from); err != nil {
+		s.drop(s.snap)
+		return err
+	}
+	return answer(got)
+}
+
+// zfsReceive and btrfsReceive make ready for a receive and return its command.
+func (s *server) zfsReceive(parent string, replaces bool) ([]string, error) {
+	first := []string{"zfs", "recv", "-u", "-o", "canmount=noauto", "-o", "readonly=on"}
+	switch {
+	case isDataset(s.ds()) && parent != "":
+		// Dropping an uncommitted copy leaves its changes, and zfs only receives on top of an unchanged
+		// snapshot. While it is read-only nobody else changed it.
+		if ro, _ := zfsGet(s.ds(), "readonly"); ro == "on" {
+			_, _ = run("zfs", "rollback", s.ds()+"@"+parent)
+		}
+		return []string{"zfs", "recv", "-u", s.ds() + "@" + s.snap}, nil
+	case isDataset(s.ds()) && replaces:
+		s.staged = true
+		return append(first, s.stage()+"@"+s.snap), nil
+	case isDataset(s.ds()):
+		return nil, fmt.Errorf("%s already exists here; it can only take changes since a snapshot it has", s.ds())
+	case parent != "":
+		return nil, fmt.Errorf("%s is not here", s.ds())
+	}
+	if err := makeParents(s.Root, s.peer+"/"+s.rel); err != nil {
+		return nil, err
+	}
+	return append(first, s.ds()+"@"+s.snap), nil
+}
+
+// makeParents makes the missing datasets above <root>/<rel> with canmount=off: mounted, they
+// would show up as a share or cover a folder of that name.
+func makeParents(root, rel string) error {
+	parts := strings.Split(rel, "/")
+	for _, part := range parts[:len(parts)-1] {
+		root += "/" + part
+		if !isDataset(root) {
+			if _, err := run("zfs", "create", "-o", "canmount=off", root); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *server) btrfsReceive() ([]string, error) {
+	if err := makeStore(s.top()); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(s.dir(), 0o755); err != nil {
+		return nil, err
+	}
+	if copy := s.dir() + "/" + s.snap; exists(copy) {
+		return nil, fmt.Errorf("%s already exists", copy)
+	}
+	return []string{"btrfs", "receive", "-q", s.dir()}, os.WriteFile(s.mark(), nil, 0o644)
+}
+
+// takeIn feeds the stream on stdin to a command. The sender gone (sshd hangs up) or
+// the array stopping ends the command.
+func takeIn(argv []string) (arrived, error) {
+	cmd := long(argv...)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return arrived{}, err
+	}
+	wait, err := begin(cmd)
+	if err != nil {
+		return arrived{}, err
+	}
+	type result struct {
+		arrived
+		err error
+	}
+	copied := make(chan result, 1)
+	go func() {
+		sum := sha256.New()
+		n, err := io.CopyBuffer(io.MultiWriter(in, sum), os.Stdin, make([]byte, 1<<20))
+		_ = in.Close()
+		copied <- result{arrived{n, hex.EncodeToString(sum.Sum(nil))}, err}
+	}()
+	select {
+	case got := <-copied:
+		if err := wait(); err != nil {
+			return got.arrived, err
+		}
+		if got.Size == 0 {
+			return got.arrived, errors.New("nothing arrived")
+		}
+		return got.arrived, got.err
+	case <-told.Done(): // a read that waits for the sender can't be broken off
+		_ = wait()
+		return arrived{}, errStopping
+	}
+}
+
+// pend keeps a copy out of use until it is committed with sum, its
+// "<size> <sha256>", and tags it with where it came from.
+func (s *server) pend(sum, from string) error {
+	if s.FS == "btrfs" {
+		err := os.WriteFile(s.mark(), []byte(sum), 0o644)
+		if err == nil {
+			err = os.WriteFile(s.dir()+"/.snapshot-browser-from", []byte(from+"\n"), 0o644)
+		}
+		if err == nil {
+			// On disk before the sender hears it arrived, see keep.
+			err = syncBtrfs(s.top())
+		}
+		return err
+	}
+	ds := s.ds()
+	if s.staged {
+		ds = s.stage()
+	}
+	if _, err := run("zfs", "set", "snapshot-browser:pending="+sum, ds+"@"+s.snap); err != nil || s.staged {
+		return err // one that takes the old copy's place is tagged by swap
+	}
+	_, err := run("zfs", "set", "snapshot-browser:from="+from, ds)
+	return err
+}
+
+// commit keeps the copy if sum is what arrived.
+func (s *server) commit(sum string) error {
+	got := ""
+	if s.FS == "zfs" {
+		pending := func(ds string) string {
+			v, _ := zfsGet(ds+"@"+s.snap, "snapshot-browser:pending")
+			return strings.TrimPrefix(v, "-")
+		}
+		got = pending(s.stage())
+		s.staged = got != ""
+		if !s.staged {
+			got = pending(s.ds())
+		}
+	} else {
+		raw, _ := os.ReadFile(s.mark())
+		got = strings.TrimSpace(string(raw))
+	}
+	// A copy already committed is not waiting: a repeated commit leaves it be.
+	if got == "" {
+		return fmt.Errorf("%s@%s is not waiting for a commit", s.rel, s.snap)
+	}
+	if got != sum {
+		s.drop(s.snap)
+		return errors.New("the copy did not arrive whole")
+	}
+	if s.staged {
+		old, err := s.swap()
+		if err != nil {
+			return err
+		}
+		return answer(object{"ok": true, "aside": old})
+	}
+	var err error
+	if s.FS == "zfs" {
+		_, err = run("zfs", "inherit", "snapshot-browser:pending", s.ds()+"@"+s.snap)
+	} else if err = os.Remove(s.mark()); err == nil {
+		err = syncBtrfs(s.top())
+	}
+	if err != nil {
+		return err
+	}
+	return answer(object{"ok": true})
+}
+
+// swap puts the full copy received at stage() in rel's place and returns the old one's new name,
+// <rel>.old-<time>. Copies of datasets inside rel stay.
+func (s *server) swap() (string, error) {
+	tag := func(ds, from string) error {
+		_, err := run("zfs", "set", "snapshot-browser:from="+from, ds)
+		return err
+	}
+	from, suffix := s.from(s.rel), ".old-"+stamp()
+	live, old := s.ds(), s.ds()+suffix
+	// Its tag follows its name first, so it never passes for the new copy.
+	if err := tag(live, from+suffix); err != nil {
+		return "", err
+	}
+	_, err := run("zfs", "rename", live, old)
+	if err == nil {
+		if err = tag(s.stage(), from); err == nil {
+			_, err = run("zfs", "rename", s.stage(), live)
+		}
+		if err != nil {
+			_, _ = run("zfs", "rename", old, live)
+		}
+	}
+	if err != nil {
+		_ = tag(live, from)
+		s.dropStage()
+		return "", fmt.Errorf("cannot rename the old copy of %s, nothing changed: %w", s.rel, err)
+	}
+	if _, err := run("zfs", "inherit", "snapshot-browser:pending", live+"@"+s.snap); err != nil {
+		return "", err
+	}
+	out, _ := run("zfs", "list", "-H", "-o", "name", "-d", "1", old)
+	for _, ds := range lines(out) {
+		if ds != old {
+			_, _ = run("zfs", "rename", ds, live+"/"+path.Base(ds))
+		}
+	}
+	return s.rel + suffix, nil
+}
+
+// sendBack sends a copy back, as the changes since parent when there is one.
+func (s *server) sendBack(parent string) error {
+	have, err := s.sentHere()
+	if err != nil {
+		return err
+	}
+	for _, snap := range []string{s.snap, parent} {
+		if snap != "" && !have.has(snap) {
+			return fmt.Errorf("no copy %s@%s here", s.rel, snap)
+		}
+	}
+	// zfs: raw, so an encrypted copy goes back still encrypted.
+	argv, at := []string{"zfs", "send", "-w"}, s.ds()+"@"
+	if s.FS == "btrfs" {
+		argv, at = []string{"btrfs", "send", "-q"}, s.dir()+"/"
+		if parent != "" {
+			argv = append(argv, "-p", at+parent)
+		}
+	} else if parent != "" {
+		argv = append(argv, "-i", "@"+parent)
+	}
+	cmd := long(append(argv, at+s.snap)...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+// prune is by the sender's schedule. Never the newest copy, which the next send
+// builds on.
+func (s *server) prune() error {
+	have, err := s.sentHere()
+	if err != nil {
+		return err
+	}
+	if !have.has(s.snap) {
+		return answer(object{"ok": true, "gone": true})
+	}
+	if have[len(have)-1].name == s.snap {
+		return fmt.Errorf("%s@%s is the newest copy here; it stays as the base for the next send", s.rel, s.snap)
+	}
+	if err := s.delete(s.peer+"/"+s.rel, s.snap); err != nil {
+		return err
+	}
+	return answer(object{"ok": true})
 }

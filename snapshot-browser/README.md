@@ -309,25 +309,18 @@ Where things are, in `src/`:
 everything: the pages only send it what is clicked, draw its answer and save their
 fields in its settings files. Cron runs it, as it would sanoid. Another interface needs
 only `autosnap request`: a page's fields, form-encoded, on stdin, and JSON on stdout.
-The top of `main.go` lists its commands.
 
 | | |
 | --- | --- |
-| `policy.go` | the policy engine: periods, how autosnaps are named, what is due and what has expired, which schedule applies |
-| `autosnap.go` | snapshots: the scheduled run, and take, rename, hold, release and delete |
-| `autorepl.go` | the scheduled replications, and pruning both ends |
-| `replicate.go` | one replication: the base, what to send, and receiving on another pool here |
-| `zfs.go`, `btrfs.go` | what only one of the two does |
-| `remote.go` | remote servers: the list, ssh keys and logins, sending there and fetching back |
-| `serve.go` | what a remote server that logs in here may do |
+| `main.go` | the command line, what the pages ask, the pool tables and the file browser |
+| `common.go` | what the others build on: the settings, the pools and what is on them, putting things in place, JSON, running commands, and array start and stop |
+| `snapshots.go` | the policies (what is due, what has expired), the Schedules tab and its file, the scheduled run, and take, rename, hold, release and delete |
 | `sanoid.go` | leaving a pool to sanoid |
-| `schedules.go` | the Schedules tab and its file |
-| `pools.go` | the pools |
-| `common.go` | what the others build on: the settings, what is on a pool and which of it other pools have, putting things in place, and JSON |
-| `request.go`, `pages.go` | what the pages ask, the pool tables and the file browser |
-| `change.go`, `rollback.go`, `convert.go`, `files.go`, `renames.go`, `diff.go` | the other buttons: create, rename and delete, Rollback, Convert, History and Restore, Diff |
-| `using.go` | what is using a subvolume or dataset |
-| `command.go`, `stop.go`, `main.go` | running commands, array start and stop, and the command line |
+| `replicate.go` | one replication, the scheduled ones, and pruning both ends |
+| `remote.go` | remote servers: the list, ssh keys and logins, sending there and fetching back, and what one that logs in here may do |
+| `filesystems.go` | what only btrfs or only zfs does |
+| `actions.go` | the buttons that create, rename and delete, Rollback, Convert, and what is in use |
+| `files.go` | History, Restore and Diff |
 
 `unraid/` is all it knows of Unraid: the paths for settings, log and locks, cron, where
 pools are mounted, shares, Docker's folder, which disks sleep, task windows, and when the
@@ -335,6 +328,53 @@ array stops. Nothing in `autosnap/` names a path of Unraid's, so a new Unraid on
 changes that folder.
 
 `go test ./...` in this folder runs the tests.
+
+Its commands, for cron and to run by hand:
+
+```
+autosnap [options]            takes the scheduled snapshots that are due, and prunes
+                              those past the counts of their policy
+autosnap replicate [options]  does the scheduled replications that are due
+autosnap sanoid [options]     lets sanoid do the pools that are left to it
+
+-n, --dry-run   say what would be done, change nothing
+--job <name>    one saved schedule now, even one that is off: <pool>/<name>, and for
+                a replication <pool>/<name>><target>
+--quiet         no output but the log
+```
+
+And for the plugin itself:
+
+```
+autosnap request         answers a page
+autosnap task <request>  does what takes long, in one of Unraid's task windows
+autosnap serve <server>  answers a remote server that logs in here
+autosnap install         writes what is kept outside the plugin's folders: the keys
+                         of the servers that may log in, and the cron line for sanoid
+autosnap remove          stops everything and takes those keys away again
+autosnap start           the array was started
+autosnap stop            the array is stopping: stops everything within 20 seconds
+```
+
+What a remote server can ask of `serve`, each argument URL-encoded. Two servers can be a
+version apart, so these and their answers only change together with `protocol`:
+
+```
+info                                          who we are, the pools offered
+list      <pool> <rel>                        the received snapshots of one, with ids
+recv      <pool> <rel> <snap> <fs> <parent|-> <from> [aside]  receive a send
+                                              stream (stdin). aside: zfs, a full
+                                              copy to take the old one's place
+commit    <pool> <rel> <snap> <size> <sha256> keep it, if it all arrived
+get       <pool> <rel> <snap> [<parent>]      send one back (stdout)
+delete    <pool> <rel> <snap>                 prune one, never the newest
+inventory [refresh|prune|restore]             every copy this server sent here
+```
+
+`<rel>` is the sender's own name for it. Copies land under the sender's name, in
+`.snapshots/<server>/<rel>/<snap>` on btrfs and `<pool>/<server>/<rel>@<snap>` on zfs,
+tagged with where they came from (`.snapshot-browser-from`, or the property
+`snapshot-browser:from`).
 
 ### snapshot-browser-next
 

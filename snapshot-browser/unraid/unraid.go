@@ -1,7 +1,5 @@
-// Package unraid holds everything the engine has to know about Unraid: where
-// the plugin may keep things, where pools are mounted, which disks sleep and
-// when the array stops. Nothing outside it names a path of Unraid's, so a new
-// Unraid version, or another system, only changes this package.
+// Package unraid holds everything the engine has to know about Unraid. Nothing outside it names a
+// path of Unraid's, so a new version only changes this package.
 package unraid
 
 import (
@@ -133,9 +131,8 @@ func OnThis(id, path string) string {
 // own name.
 func DriveName(id string) string { return strings.TrimPrefix(id, "disks/") }
 
-// DockerFolder is where Docker keeps its images on a pool, when it is set to use
-// a folder: everything in it is image layers. A path in a user share counts for
-// any pool, since the share may be on any of them. "" when there is none.
+// DockerFolder is where Docker keeps its images on a pool, "" when it doesn't use a folder there.
+// A path in a user share counts for any pool.
 func DockerFolder(id string) string {
 	raw, _ := os.ReadFile(dockerCFG)
 	return dockerFolder(string(raw), id)
@@ -193,9 +190,8 @@ var (
 	driveRe = regexp.MustCompile(`^(sd[a-z]+)\d*$`)
 )
 
-// Drive gives the drive behind a device: sdb for sdb1, and for an array disk,
-// which is mounted as md1p1, the one Unraid has in that slot. "" for one that
-// never spins down (nvme) or isn't known.
+// Drive gives the drive behind a device: sdb for sdb1, or the array disk in the slot of md1p1.
+// "" for one that never spins down (nvme) or isn't known.
 func (disks Disks) Drive(device string) string {
 	if m := arrayRe.FindStringSubmatch(device); m != nil {
 		device = ""
