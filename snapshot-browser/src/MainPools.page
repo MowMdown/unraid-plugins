@@ -8,7 +8,7 @@ Cond="strtok($_SERVER['REQUEST_URI'], '?') == '/Main'"
 // Cond above loads this only there, and it reads nothing from a pool or disk
 // until that is opened.
 // The pools and settings are what Unraid has in $disks and $display. main is Show on
-// Main (settings.go).
+// Main (common.go).
 require_once '/usr/local/emhttp/plugins/snapshot-browser/include/assets.php';
 $sbSaved = @json_decode(@file_get_contents('/boot/config/plugins/snapshot-browser/settings.json'), true);
 $sbMain = ['pools' => [], 'disks' => [], 'display' => []];

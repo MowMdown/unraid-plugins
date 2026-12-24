@@ -11,7 +11,7 @@ import (
 	"github.com/mowmdown/unraid-plugins/snapshot-browser/unraid"
 )
 
-// The pools here. What is on a pool is in items.go.
+// The pools here. What is on a pool is in common.go.
 
 // Pool is a mounted btrfs or zfs filesystem: a pool, an array disk or a drive of
 // Unassigned Devices. ID is Unraid's name for it ("cache", "disk2",

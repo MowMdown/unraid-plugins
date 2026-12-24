@@ -321,11 +321,12 @@ The top of `main.go` lists its commands.
 | `remote.go` | remote servers: the list, ssh keys and logins, sending there and fetching back |
 | `serve.go` | what a remote server that logs in here may do |
 | `sanoid.go` | leaving a pool to sanoid |
-| `schedules.go`, `settings.go`, `json.go` | the settings files and the Schedules tab |
-| `pools.go`, `items.go`, `shared.go` | the pools, what is on them, and what several of them have |
+| `schedules.go` | the Schedules tab and its file |
+| `pools.go` | the pools |
+| `common.go` | what the others build on: the settings, what is on a pool and which of it other pools have, putting things in place, and JSON |
 | `request.go`, `pages.go` | what the pages ask, the pool tables and the file browser |
 | `change.go`, `rollback.go`, `convert.go`, `files.go`, `renames.go`, `diff.go` | the other buttons: create, rename and delete, Rollback, Convert, History and Restore, Diff |
-| `place.go`, `using.go` | putting something in the place of another, and what is using it |
+| `using.go` | what is using a subvolume or dataset |
 | `command.go`, `stop.go`, `main.go` | running commands, array start and stop, and the command line |
 
 `unraid/` is all it knows of Unraid: the paths for settings, log and locks, cron, where
