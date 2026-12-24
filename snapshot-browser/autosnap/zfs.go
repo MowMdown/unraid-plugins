@@ -1,11 +1,15 @@
 package main
 
 import (
+	"fmt"
+	"path"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-// Reading a zfs pool.
+// Everything that only zfs does.
 
 const (
 	zfsProps = "name,used,available,mountpoint,readonly,mounted," +
@@ -86,22 +90,18 @@ func parseZFS(root, datasets, snaps string) Items {
 // readHolds gets the tags of the holds on the snapshots that have any: zfs
 // won't destroy those.
 func (p Pool) readHolds(items Items) {
-	argv, held := []string{"zfs", "holds", "-H"}, map[string]*Snap{}
+	names, held := []string{}, map[string]*Snap{}
 	for _, it := range items {
 		for i := range it.Snaps {
-			if s := &it.Snaps[i]; s.held {
+			if s := &it.Snaps[i]; s.held && p.FS == "zfs" {
 				name := p.dataset(it.Rel) + "@" + s.Name
-				argv, held[name] = append(argv, name), s
+				names, held[name] = append(names, name), s
 			}
 		}
 	}
-	if len(held) == 0 {
-		return
-	}
-	out, _ := run(argv...)
-	for _, l := range lines(out) {
-		if f := strings.Split(l, "\t"); len(f) > 1 && held[f[0]] != nil && f[1] != "" {
-			held[f[0]].Holds = append(held[f[0]].Holds, f[1])
+	for _, h := range holdTags(names) {
+		if s := held[h.snap]; s != nil {
+			s.Holds = append(s.Holds, h.tag)
 		}
 	}
 }
@@ -123,4 +123,276 @@ func add(by map[string]map[string]string, rel, id, snap string) {
 		by[rel] = map[string]string{}
 	}
 	by[rel][id] = snap
+}
+
+// isDataset says whether a dataset, or a snapshot of one, is there.
+func isDataset(name string) bool {
+	_, err := run("zfs", "list", "-H", "-o", "name", name)
+	return err == nil
+}
+
+// zfsGet reads one property of a dataset or snapshot, and where it is set (local,
+// inherited from ...). Both "" when it isn't there, and "-" for one not set.
+func zfsGet(name, property string) (value, source string) {
+	out, err := run("zfs", "get", "-H", "-p", "-o", "value,source", property, name)
+	if err != nil {
+		return "", ""
+	}
+	value, source, _ = strings.Cut(strings.TrimRight(out, "\n"), "\t")
+	return value, source
+}
+
+func available(ds string) int64 {
+	value, _ := zfsGet(ds, "available")
+	n, _ := strconv.ParseInt(value, 10, 64)
+	return n
+}
+
+// ---- Holds ----
+
+// A held snapshot is not deleted until it is released. The tag says whose a hold is:
+//
+//	snapshot-browser:manual           the Hold button
+//	snapshot-browser:<server>/<pool>  on the autosnap last sent there, until the
+//	                                  next one is (remote.go)
+//	snapshot-browser:./<pool>         on the replication base for another pool here,
+//	                                  while sanoid prunes this one (holdBase)
+//	anything else                     not ours
+const (
+	manualHold = "snapshot-browser:manual"
+	holdPrefix = "snapshot-browser:"
+)
+
+var sentRe = regexp.MustCompile(`^` + holdPrefix + `([^/]+/.+)$`)
+
+// sentTo is the pool a replication's hold is for, <server>/<pool>; "" for any other
+// tag.
+func sentTo(tag string) string {
+	if m := sentRe.FindStringSubmatch(tag); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// heldWhy says why a snapshot with these tags can't be deleted.
+func heldWhy(tags []string) string {
+	to := []string{}
+	for _, tag := range tags {
+		if s := sentTo(tag); s != "" {
+			to = append(to, strings.TrimPrefix(s, "./"))
+		}
+	}
+	if len(to) > 0 {
+		return "held as the last one sent to " + strings.Join(to, ", ") + ": release that first"
+	}
+	return "held: release it first"
+}
+
+type hold struct{ snap, tag string } // snap: its full name
+
+// holdsOn lists the holds on the snapshots of a dataset, and with -r in the
+// options of all in it.
+func holdsOn(ds string, options ...string) []hold {
+	argv := append(append([]string{"zfs", "list", "-H", "-p", "-o", "userrefs,name", "-t", "snapshot"}, options...), ds)
+	out, _ := run(argv...)
+	held := []string{}
+	for _, l := range lines(out) {
+		refs, name, _ := strings.Cut(l, "\t")
+		if n, _ := strconv.Atoi(refs); n > 0 {
+			held = append(held, name)
+		}
+	}
+	return holdTags(held)
+}
+
+// holdTags asks zfs for the tags on snapshots that are held.
+func holdTags(snaps []string) []hold {
+	if len(snaps) == 0 {
+		return nil
+	}
+	out, _ := run(append([]string{"zfs", "holds", "-H"}, snaps...)...)
+	list := []hold{}
+	for _, l := range lines(out) {
+		if f := strings.Split(l, "\t"); len(f) > 1 && f[1] != "" {
+			list = append(list, hold{f[0], f[1]})
+		}
+	}
+	return list
+}
+
+// releaseSent releases the replication holds on the snapshots of a dataset and all
+// in it: every one, or only a server's (".": those for pools here).
+func releaseSent(ds, server string) {
+	for _, h := range holdsOn(ds, "-r") {
+		if to := sentTo(h.tag); to != "" && (server == "" || strings.HasPrefix(to, server+"/")) {
+			_, _ = run("zfs", "release", h.tag, h.snap)
+		}
+	}
+}
+
+// holdOnly holds a snapshot with a tag, then lets go of the others of its dataset
+// with that tag, so there is always one.
+func holdOnly(ds, snap, tag string) error {
+	with := []string{}
+	for _, h := range holdsOn(ds, "-d", "1") {
+		if h.tag == tag {
+			with = append(with, h.snap)
+		}
+	}
+	if !slices.Contains(with, ds+"@"+snap) {
+		if _, err := run("zfs", "hold", tag, ds+"@"+snap); err != nil {
+			return err
+		}
+	}
+	for _, old := range with {
+		if old != ds+"@"+snap {
+			_, _ = run("zfs", "release", tag, old)
+		}
+	}
+	return nil
+}
+
+// holdBase keeps what a replication to another pool here builds on from sanoid,
+// which doesn't know of it: the newest snapshot both have. The items are marked by
+// markShared.
+func (p Pool) holdBase(items Items, rel, target string) error {
+	it := items.get(rel)
+	if it == nil {
+		return nil
+	}
+	for i := len(it.Snaps) - 1; i >= 0; i-- {
+		if slices.Contains(it.Snaps[i].Peers, target) {
+			return holdOnly(p.dataset(rel), it.Snaps[i].Name, holdPrefix+"./"+target)
+		}
+	}
+	return nil
+}
+
+// ---- Receiving ----
+
+func (h *here) receiveZFS(r *replication, send []string, snap string) error {
+	ds := h.dataset(r.rel)
+	receive := []string{"zfs", "recv", "-u"}
+	if r.base == "" {
+		if up := path.Dir(ds); strings.Contains(r.rel, "/") && !isDataset(up) {
+			if _, err := run("zfs", "create", "-p", up); err != nil {
+				return err
+			}
+		}
+		receive = append(receive, "-o", "canmount=noauto", "-o", "readonly=on")
+	}
+	if err := pipe(long(send...), long(append(receive, ds+"@"+snap)...)); err != nil {
+		dropReceived(ds, snap, r.base == "")
+		return err
+	}
+	// For the pages: where it came from.
+	if _, err := run("zfs", "set", "snapshot-browser:from="+r.place(), ds); err != nil {
+		r.say("Could not tag %s with its source", ds)
+	}
+	return nil
+}
+
+// dropReceived takes back what a failed zfs receive left. A dataset that it made
+// goes whole. Another goes back to the snapshot before, as zfs only receives on
+// top of an unchanged one.
+func dropReceived(ds, snap string, whole bool) {
+	switch {
+	case whole && isDataset(ds):
+		_, _ = run("zfs", "destroy", "-r", ds)
+	case !whole && isDataset(ds+"@"+snap):
+		_, _ = run("zfs", "destroy", ds+"@"+snap)
+		out, _ := run("zfs", "list", "-H", "-o", "name", "-t", "snapshot", "-S", "createtxg", "-d", "1", ds)
+		if left := lines(out); len(left) > 0 {
+			_, _ = run("zfs", "rollback", left[0])
+		}
+	}
+}
+
+// ---- Swapping one for another ----
+
+// slot is the mount settings of a dataset's place, as they were on the live one.
+type slot [2]struct{ property, value, source string }
+
+func slotOf(ds string) (s slot) {
+	for i, p := range []string{"canmount", "mountpoint"} {
+		s[i].property = p
+		s[i].value, s[i].source = zfsGet(ds, p)
+	}
+	return s
+}
+
+// put sets them on a dataset: what was set on the live one is, the rest inherited.
+// canmount is always set: zfs refuses to inherit it, and left at noauto the dataset
+// would not mount at the next array start.
+func (s slot) put(ds string) {
+	for _, p := range s {
+		if p.source == "local" || p.property == "canmount" {
+			_, _ = run("zfs", "set", p.property+"="+p.value, ds)
+		} else {
+			_, _ = run("zfs", "inherit", p.property, ds)
+		}
+	}
+}
+
+// swapZFS puts the dataset in, which is not mounted, in the place of live, which
+// becomes out: not mounted, and tagged with rel, what it was. It undoes what it did
+// when a step fails.
+func swapZFS(live, in, out, rel string, force bool) error {
+	place := slotOf(live)
+	// Only what was mounted is unmounted, and mounted again.
+	mounted, _ := zfsGet(live, "mounted")
+	remount := func() {
+		place.put(live)
+		if mounted == "yes" {
+			_, _ = run("zfs", "mount", live)
+		}
+	}
+	_, _ = run("zfs", "set", "canmount=noauto", live)
+	if mounted == "yes" {
+		argv := []string{"zfs", "unmount"}
+		if force {
+			argv = append(argv, "-f")
+		}
+		if _, err := run(append(argv, live)...); err != nil {
+			remount()
+			return fmt.Errorf("Cannot unmount it, nothing changed: %w", err)
+		}
+	}
+	if _, err := run("zfs", "rename", live, out); err != nil {
+		remount()
+		return fmt.Errorf("Cannot rename it, nothing changed: %w", err)
+	}
+	if _, err := run("zfs", "rename", in, live); err != nil {
+		_, _ = run("zfs", "rename", out, live)
+		remount()
+		return fmt.Errorf("Revert failed, nothing changed: %w", err)
+	}
+	// Coming back from a rollback: it is a clone of the one going out, so it takes its
+	// older snapshots back.
+	if origin, _ := zfsGet(live, "origin"); strings.HasPrefix(origin, out+"@") {
+		_, _ = run("zfs", "promote", live)
+	}
+	_, _ = run("zfs", "inherit", "snapshot-browser:prev", live)
+	place.put(live)
+	if mounted == "yes" && place[0].value != "off" {
+		_, _ = run("zfs", "mount", live)
+	}
+	_, _ = run("zfs", "set", "snapshot-browser:prev="+rel, out)
+	return nil
+}
+
+// cloneOptions are for a clone that takes a dataset's place: its own settings
+// (compression, quota...), unmounted. Mount settings come with the swap, encryption
+// ones with the clone.
+func cloneOptions(ds string) []string {
+	options := []string{"-o", "canmount=noauto"}
+	not := []string{"mountpoint", "canmount", "keylocation", "keyformat", "pbkdf2iters", "encryption"}
+	out, _ := run("zfs", "get", "-H", "-p", "-s", "local", "-o", "property,value", "all", ds)
+	for _, l := range lines(out) {
+		property, value, _ := strings.Cut(l, "\t")
+		if !slices.Contains(not, property) && !strings.HasPrefix(property, "snapshot-browser:") {
+			options = append(options, "-o", property+"="+value)
+		}
+	}
+	return options
 }

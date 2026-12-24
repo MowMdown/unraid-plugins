@@ -1,232 +1,113 @@
-// autosnap is the engine of snapshot-browser: it takes the scheduled autosnap_
-// snapshots that are due and prunes the ones past the counts of their policy, and
-// it says what is on the pools. Cron runs it every 15 minutes, as it would
-// sanoid:
+// autosnap is the engine of snapshot-browser: everything the plugin does. Cron runs its
+// schedules, as it would sanoid, and the pages send it what is clicked and draw what it
+// answers.
 //
-//	autosnap [-n|--dry-run] [--job pool/name] [--quiet]
+// For cron, and to run by hand:
 //
-// Everything else of the plugin asks it, so the rules are only here. JSON goes
-// in on stdin and comes out on stdout; an error goes to stderr, with exit code 1.
+//	autosnap [options]            takes the scheduled snapshots that are due, and prunes
+//	                              those past the counts of their policy
+//	autosnap replicate [options]  does the scheduled replications that are due
+//	autosnap sanoid [options]     lets sanoid do the pools that are left to it
 //
-//	autosnap schedules                what schedules.json says, and the default policies
-//	autosnap save                     checks {policies, jobs, repls} and saves it
-//	autosnap policies <pool>          [rel...] => the policy each one goes by
-//	autosnap times <period> <now>     [{name, taken}...] => when each autosnap was
-//	                                  taken, and when the period <now> is in began
-//	autosnap expired                  what is past its counts, see expireRequest
-//	autosnap name <zfs|btrfs> <period>  the name for an autosnap taken now (plain text)
-//	autosnap asleep <key> <pool>...   the pools' sleeping disks, and whether that
-//	                                  was asked before with this key
+//	-n, --dry-run   say what would be done, change nothing
+//	--job <name>    one saved schedule now, even one that is off: <pool>/<name>, and for
+//	                a replication <pool>/<name>><target>
+//	--quiet         no output but the log
 //
-// What is on the pools (pages.go):
+// For the plugin itself:
 //
-//	autosnap pools                    the pools here: name => {fs, z: its root dataset}
-//	autosnap items <pool> [shared] [away]  its subvolumes or datasets, with their
-//	                                  snapshots, for the buttons and replication.
-//	                                  shared: which ones other pools have too. away:
-//	                                  copies on other pools
-//	autosnap table <pool> [folders]   what a pool's table shows; folders: plain ones too
-//	autosnap marks <folder> [pool]    what the file browser shows in a folder
-//	autosnap kinds <folder>           the subvolumes or datasets right in a folder
+//	autosnap request         answers a page: its fields, form-encoded, on stdin, and
+//	                         JSON on stdout (request.go)
+//	autosnap task <request>  does what takes long, in one of Unraid's task windows
+//	autosnap serve <server>  answers a remote server that logs in here (serve.go)
+//	autosnap install         writes what is kept outside the plugin's folders: the keys
+//	                         of the servers that may log in, and the cron line for sanoid
+//	autosnap remove          stops everything and takes those keys away again
+//	autosnap start           the array was started
+//	autosnap stop            the array is stopping: stops everything within 20 seconds
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mowmdown/unraid-plugins/snapshot-browser/unraid"
 )
 
-var commands = map[string]func(args []string) (any, error){
-	"schedules": func([]string) (any, error) { return allSchedules() },
-	"save":      save,
-	"policies":  policies,
-	"times":     times,
-	"expired":   expiredOf,
-	"asleep":    asleep,
-	"pools":     listPools,
-	"items":     listItems,
-	"table":     table,
-	"marks":     marks,
-	"kinds":     kindsIn,
-}
+const stopWait = 20 * time.Second
 
 func main() {
 	args := os.Args[1:]
-	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		os.Exit(runMain(args))
+	command := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		command, args = args[0], args[1:]
 	}
-	if args[0] == "name" {
-		if len(args) != 3 || !slices.Contains(periods, args[2]) {
-			fatal(errors.New("usage: autosnap name <zfs|btrfs> <period>"))
-		}
-		fmt.Println(autosnapName(time.Now(), args[2], args[1]))
-		return
+	heedSignals()
+	if do, ok := map[string]func(*runner) int{"": (*runner).snapshots, "replicate": (*runner).replicate, "sanoid": (*runner).sanoid}[command]; ok {
+		os.Exit(do(newRun(command, args)))
 	}
-	command, ok := commands[args[0]]
-	if !ok {
-		fatal(fmt.Errorf("unknown command %s", args[0]))
-	}
-	answer, err := command(args[1:])
-	if err != nil {
-		fatal(err)
-	}
-	e := json.NewEncoder(os.Stdout)
-	e.SetEscapeHTML(false)
-	if err := e.Encode(answer); err != nil {
-		fatal(err)
+	if err := plugin(command, args); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }
 
-func fatal(err error) {
-	fmt.Fprintln(os.Stderr, err)
-	os.Exit(1)
-}
-
-func runMain(args []string) int {
-	r := &runner{}
-	f := flag.NewFlagSet("autosnap", flag.ExitOnError)
+func newRun(command string, args []string) *runner {
+	r := &runner{out: os.Stdout}
+	f := flag.NewFlagSet(strings.TrimSpace("autosnap "+command), flag.ExitOnError)
 	f.BoolVar(&r.dry, "n", false, "the same as --dry-run")
 	f.BoolVar(&r.dry, "dry-run", false, "say what would be done, change nothing")
 	f.BoolVar(&r.quiet, "quiet", false, "no output but the log")
-	f.StringVar(&r.only, "job", "", "one saved schedule (`pool/name`) now, even one that is off")
+	if command != "sanoid" {
+		f.StringVar(&r.only, "job", "", "one saved schedule now, even one that is off, by its `name`")
+	}
 	_ = f.Parse(args)
 	if f.NArg() > 0 {
-		fatal(fmt.Errorf("unknown argument %s", f.Arg(0)))
+		fmt.Fprintf(os.Stderr, "unknown argument %s\n", f.Arg(0))
+		os.Exit(2)
 	}
-	return r.run()
+	return r
 }
 
-func input(v any) error {
-	if err := json.NewDecoder(os.Stdin).Decode(v); err != nil {
-		return fmt.Errorf("bad input: %w", err)
+func plugin(command string, args []string) error {
+	arg := ""
+	if len(args) > 0 {
+		arg = args[0]
 	}
-	return nil
-}
-
-func allSchedules() (any, error) {
-	s, _ := loadSchedules()
-	return struct {
-		*Schedules
-		Defaults Policies `json:"defaults"`
-	}{s, defaultPolicies}, nil
-}
-
-func save([]string) (any, error) {
-	var l lists
-	if err := input(&l); err != nil {
-		return nil, err
-	}
-	if err := saveSchedules(l); err != nil {
-		return nil, err
-	}
-	return allSchedules()
-}
-
-// policy is what a page shows of the one an item goes by. Off when its schedule is.
-type policy struct {
-	Name string `json:"name"`
-	Keep Keep   `json:"keep"`
-	Off  bool   `json:"off"`
-}
-
-func policyFor(jobs []Job, pool, rel string) *policy {
-	if j := jobFor(jobs, pool, rel); j != nil {
-		return &policy{j.Policy, j.Keep, !j.Enabled}
-	}
-	return nil
-}
-
-// policies: rel => the policy of the schedule that covers it. One no schedule
-// covers is left out.
-func policies(args []string) (any, error) {
-	var rels []string
-	if len(args) != 1 {
-		return nil, errors.New("usage: autosnap policies <pool>")
-	}
-	if err := input(&rels); err != nil {
-		return nil, err
-	}
-	s, _ := loadSchedules()
-	of := map[string]*policy{}
-	for _, rel := range rels {
-		if p := policyFor(s.Jobs, args[0], rel); p != nil {
-			of[rel] = p
+	switch command {
+	case "request":
+		form, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
 		}
-	}
-	return of, nil
-}
-
-// given is a snapshot as times and expired get it.
-type given struct {
-	Name  string `json:"name"`
-	Taken int64  `json:"taken"`
-	Kept  bool   `json:"kept"` // a base or held: never expired
-}
-
-func times(args []string) (any, error) {
-	var snaps []given
-	if len(args) != 2 || !slices.Contains(periods, args[0]) {
-		return nil, errors.New("usage: autosnap times <period> <now>")
-	}
-	now, err := strconv.ParseInt(args[1], 10, 64)
-	if err != nil {
-		return nil, err
-	}
-	if err := input(&snaps); err != nil {
-		return nil, err
-	}
-	taken := map[string]int64{}
-	for _, s := range snaps {
-		if _, t, ok := (Snap{Name: s.Name, Taken: s.Taken}).autosnap(); ok {
-			taken[s.Name] = t
+		return runRequest(string(form))
+	case "task":
+		if err := runTask(arg); err != nil {
+			return fmt.Errorf("Error: %w", err)
 		}
-	}
-	return object{"since": periodStart(args[0], time.Unix(now, 0)), "times": taken}, nil
-}
-
-// expireRequest: which of Snaps are past the counts in Keep. Replication asks
-// this for its copies.
-type expireRequest struct {
-	Keep    Keep    `json:"keep"`
-	Snaps   []given `json:"snaps"`
-	Period  string  `json:"period"`   // only those of this period
-	Short   bool    `json:"short"`    // only those with a short name, which sanoid never prunes
-	InOrder bool    `json:"in_order"` // Snaps are oldest first, with no times
-}
-
-func expiredOf([]string) (any, error) {
-	var q expireRequest
-	if err := input(&q); err != nil {
-		return nil, err
-	}
-	snaps := []Snap{}
-	for _, one := range q.Snaps {
-		s := Snap{Name: one.Name, Taken: one.Taken, held: one.Kept}
-		period, _, _ := s.autosnap()
-		if (q.Period == "" || q.Period == period) && (!q.Short || shortRe.MatchString(s.Name)) {
-			snaps = append(snaps, s)
+		return nil
+	case "serve":
+		if err := serve(arg, os.Getenv("SSH_ORIGINAL_COMMAND")); err != nil {
+			return fmt.Errorf("snapshot-browser: %w", err)
 		}
+		return nil
+	case "install":
+		return errors.Join(syncAuthorizedKeys(loadRemotes().Accept), loadSettings().writeSanoidCron())
+	case "remove":
+		stopRuns(stopWait)
+		return syncAuthorizedKeys(nil)
+	case "start":
+		arrayStarted()
+		return nil
+	case "stop":
+		err := unraid.SetStopping(true)
+		stopRuns(stopWait)
+		return err
 	}
-	return expired(q.Keep, snaps, q.InOrder), nil
-}
-
-func asleep(args []string) (any, error) {
-	if len(args) < 2 {
-		return nil, errors.New("usage: autosnap asleep <key> <pool>...")
-	}
-	pools, disks := mountedPools(), []string{}
-	for _, id := range args[1:] {
-		if p, ok := findPool(pools, id); ok {
-			disks = append(disks, p.sleeping()...)
-		}
-	}
-	slices.Sort(disks)
-	disks = slices.Compact(disks)
-	return object{"disks": disks, "before": asleepBefore(args[0], len(disks) > 0)}, nil
+	return fmt.Errorf("unknown command %s", command)
 }

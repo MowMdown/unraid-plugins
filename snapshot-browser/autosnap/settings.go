@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -9,49 +10,60 @@ import (
 	"github.com/mowmdown/unraid-plugins/snapshot-browser/unraid"
 )
 
-// settings.json: what the lists and the schedules leave out, and the pools left
-// to sanoid.
-
-// Settings is the part of settings.json that is used here.
+// Settings is settings.json: what the lists and the schedules leave out, the pools
+// left to sanoid (sanoid.go), and what the pages show.
 type Settings struct {
-	hideDocker  bool
-	hide        []*regexp.Regexp
-	sanoid      []string // pools whose snapshots sanoid takes and prunes
-	destructive bool     // the pages offer to roll back and delete
+	HideDocker  bool     `json:"hide_docker"`
+	Hide        []string `json:"hide"`        // patterns of names
+	Destructive bool     `json:"destructive"` // the pages offer to roll back and delete
+	Main        bool     `json:"main"`        // show the pools on Unraid's Main page
+	Sanoid      []string `json:"sanoid"`      // pools whose snapshots sanoid takes and prunes
+	SanoidConf  string   `json:"sanoid_conf"`
+	SanoidCron  string   `json:"sanoid_cron"` // when sanoid runs, "" for not from here
+
+	hide []*regexp.Regexp
 }
 
+var settingsFile = unraid.Config("settings.json")
+
 func loadSettings() Settings {
-	raw, _ := os.ReadFile(unraid.Config("settings.json"))
+	raw, _ := os.ReadFile(settingsFile)
 	return parseSettings(raw)
+}
+
+func (s Settings) save() error {
+	if err := writeJSON(settingsFile, s); err != nil {
+		return fmt.Errorf("Cannot save settings: %w", err)
+	}
+	return nil
 }
 
 func parseSettings(raw []byte) Settings {
 	o, _ := decode(raw).(object)
-	set := Settings{hideDocker: true}
-	if v, ok := o["hide_docker"]; ok && v != nil {
-		set.hideDocker = truthy(v)
+	set := Settings{HideDocker: true, Main: true, Destructive: truthy(o["destructive"]), Hide: textsOf(o["hide"]),
+		Sanoid: []string{}, SanoidConf: text(o["sanoid_conf"], ""), SanoidCron: text(o["sanoid_cron"], sanoidCron)}
+	if v := o["hide_docker"]; v != nil {
+		set.HideDocker = truthy(v)
 	}
-	texts := func(key string) (list []string) {
-		values, _ := o[key].([]any)
-		if keyed, ok := o[key].(object); ok { // a PHP list with gaps
-			for _, v := range keyed {
-				values = append(values, v)
-			}
-		}
-		for _, v := range values {
-			if s := text(v, ""); s != "" {
-				list = append(list, s)
-			}
-		}
-		return list
+	if v := o["main"]; v != nil {
+		set.Main = truthy(v)
 	}
-	for _, pattern := range texts("hide") {
+	for _, id := range textsOf(o["sanoid"]) {
+		if poolRe.MatchString(id) {
+			set.Sanoid = append(set.Sanoid, id)
+		}
+	}
+	if !sanoidConfOK(set.SanoidConf) {
+		set.SanoidConf = sanoidConfFile
+	}
+	if set.SanoidCron != "" && !cronOK(set.SanoidCron) {
+		set.SanoidCron = sanoidCron
+	}
+	for _, pattern := range set.Hide {
 		if re := globRe(pattern); re != nil {
 			set.hide = append(set.hide, re)
 		}
 	}
-	set.sanoid = texts("sanoid")
-	set.destructive = truthy(o["destructive"])
 	return set
 }
 
@@ -107,9 +119,9 @@ func (s Settings) hidden(rel string) bool {
 	if rel == "" || rel == store {
 		return false
 	}
-	return s.hideDocker && layerRe.MatchString(rel) ||
+	return s.HideDocker && layerRe.MatchString(rel) ||
 		slices.ContainsFunc(s.hide, func(re *regexp.Regexp) bool { return re.MatchString(rel) })
 }
 
 // bySanoid says whether sanoid takes and prunes the snapshots of a pool.
-func (s Settings) bySanoid(p Pool) bool { return p.FS == "zfs" && slices.Contains(s.sanoid, p.ID) }
+func (s Settings) bySanoid(p Pool) bool { return p.FS == "zfs" && slices.Contains(s.Sanoid, p.ID) }

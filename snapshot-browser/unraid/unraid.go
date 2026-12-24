@@ -20,29 +20,76 @@ var Plugin = "snapshot-browser"
 // Config is where a settings file is kept, on the flash drive.
 func Config(file string) string { return "/boot/config/plugins/" + Plugin + "/" + file }
 
-// Script is one of the plugin's own scripts.
-func Script(name string) string { return "/usr/local/emhttp/plugins/" + Plugin + "/scripts/" + name }
+// Engine is where this program is installed.
+func Engine() string { return "/usr/local/emhttp/plugins/" + Plugin + "/scripts/autosnap" }
+
+// Run is where a file is kept that a reboot may take: locks and states.
+func Run(name string) string { return "/var/run/snapshot-browser-" + name }
 
 const (
-	// Log is what the Schedules log shows. scripts/autorepl writes to it too.
+	// Log is what the Log tab shows.
 	Log = "/var/log/snapshot-browser-autosnap.log"
-	// Lock is held during a run. scripts/autorepl waits for it.
-	Lock = "/var/run/snapshot-browser-autosnap.lock"
-	// Asleep lists the schedules last skipped because disks were asleep.
-	Asleep = "/var/run/snapshot-browser.asleep"
 
-	stopping = "/var/run/snapshot-browser.stopping"
-	disksINI = "/var/local/emhttp/disks.ini"
-
+	stopping  = "/var/run/snapshot-browser.stopping"
+	disksINI  = "/var/local/emhttp/disks.ini"
 	dockerCFG = "/boot/config/docker.cfg" // Settings > Docker
 )
 
-// Stopping says whether the array is stopping: event/stopping makes that file,
-// and event/started takes it away.
+// Stopping says whether the array is stopping.
 func Stopping() bool {
 	_, err := os.Stat(stopping)
 	return err == nil
 }
+
+// SetStopping notes that it is, or that it is started again.
+func SetStopping(yes bool) error {
+	if !yes {
+		return os.Remove(stopping)
+	}
+	return os.WriteFile(stopping, nil, 0o644)
+}
+
+// TaskCommand is what a page gives Unraid's openPlugin to run a task in its
+// window: a script of the plugin by its name, with args in one word.
+func TaskCommand(args string) string { return "snapshot-browser-task " + args }
+
+// AuthorizedKeys has the keys that may log in here. /root/.ssh points at the
+// flash drive (config/ssh/root), so it outlives a reboot.
+func AuthorizedKeys() string {
+	if file := os.Getenv("SB_AUTH_KEYS"); file != "" {
+		return file
+	}
+	return "/root/.ssh/authorized_keys"
+}
+
+// LikeShare gives a folder the owner and mode of a share's, so that SMB users can
+// write to it: nobody:users 777.
+func LikeShare(dir string) {
+	_ = os.Chmod(dir, 0o777)
+	_ = os.Chown(dir, 99, 100)
+}
+
+// ---- Cron ----
+
+// Unraid makes root's crontab of the *.cron files in the plugins' settings
+// folders; update_cron does that again.
+const crontab = "/etc/cron.d/root"
+
+// UpdateCron puts changed .cron files in the crontab.
+func UpdateCron() { _ = exec.Command("/usr/local/sbin/update_cron").Run() }
+
+// RestoreCron puts the plugin's lines back when the crontab lost them: another
+// plugin or a script can rewrite it without the .cron files.
+func RestoreCron() {
+	_, err := os.Stat(Config(Plugin + ".cron"))
+	if now, _ := os.ReadFile(crontab); err == nil && !strings.Contains(string(now), Engine()) {
+		UpdateCron()
+	}
+}
+
+// Programs are the folders a plugin or the user may have installed one in, such
+// as sanoid.
+var Programs = []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin"}
 
 // ---- Pools ----
 
@@ -72,6 +119,19 @@ var (
 	dockerRe = regexp.MustCompile(`(?m)^\s*DOCKER_IMAGE_FILE\s*=\s*"?([^"\r\n]*)`)
 	shareRe  = regexp.MustCompile(`^/mnt/(?:user0?|rootshare)/(.+)$`)
 )
+
+// OnThis gives a path in a user share as it is on one pool. Any other stays.
+func OnThis(id, path string) string {
+	path = strings.TrimRight(path, "/")
+	if m := shareRe.FindStringSubmatch(path); m != nil {
+		return Mountpoint(id) + "/" + m[1]
+	}
+	return path
+}
+
+// DriveName is how a pool shows as a target: a drive of Unassigned Devices by its
+// own name.
+func DriveName(id string) string { return strings.TrimPrefix(id, "disks/") }
 
 // DockerFolder is where Docker keeps its images on a pool, when it is set to use
 // a folder: everything in it is image layers. A path in a user share counts for

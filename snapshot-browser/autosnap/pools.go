@@ -1,12 +1,7 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -16,30 +11,7 @@ import (
 	"github.com/mowmdown/unraid-plugins/snapshot-browser/unraid"
 )
 
-// The pools here, and running commands. What is on a pool is in items.go.
-
-// run runs a command and returns its output, or what it said went wrong.
-func run(argv ...string) (string, error) {
-	cmd := exec.Command(argv[0], argv[1:]...)
-	var out, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &stderr
-	err := cmd.Run()
-	if err == nil {
-		return out.String(), nil
-	}
-	for _, said := range []string{stderr.String(), out.String()} {
-		if said = strings.TrimSpace(said); said != "" {
-			return out.String(), errors.New(said)
-		}
-	}
-	return out.String(), fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
-}
-
-func lines(out string) []string {
-	return strings.FieldsFunc(out, func(r rune) bool { return r == '\n' })
-}
-
-// ---- Pools ----
+// The pools here. What is on a pool is in items.go.
 
 // Pool is a mounted btrfs or zfs filesystem: a pool, an array disk or a drive of
 // Unassigned Devices. ID is Unraid's name for it ("cache", "disk2",
@@ -67,8 +39,8 @@ var (
 	topRe   = regexp.MustCompile(`(^|,)subvolid=5(,|$)`)
 )
 
-// parsePools finds the pools in /proc/mounts: btrfs where its top level is mounted, zfs by a pool's root dataset, both
-// only where Unraid mounts pools.
+// parsePools finds the pools in /proc/mounts: btrfs where its top level is mounted, zfs
+// by a pool's root dataset, both only where Unraid mounts pools.
 func parsePools(mounts string) []Pool {
 	list := []Pool{}
 	for _, l := range lines(mounts) {
@@ -76,11 +48,7 @@ func parsePools(mounts string) []Pool {
 		if len(f) < 4 {
 			continue
 		}
-		mnt := octalRe.ReplaceAllStringFunc(f[1], func(s string) string {
-			n, _ := strconv.ParseUint(s[1:], 8, 8)
-			return string([]byte{byte(n)})
-		})
-		id, ok := unraid.PoolID(mnt)
+		id, ok := unraid.PoolID(unescape(f[1]))
 		if !ok || slices.ContainsFunc(list, func(p Pool) bool { return p.ID == id }) {
 			continue
 		}
@@ -105,6 +73,14 @@ func parsePools(mounts string) []Pool {
 		once = append(once, p)
 	}
 	return once
+}
+
+// unescape reads a path as /proc has it: \040 for a space.
+func unescape(path string) string {
+	return octalRe.ReplaceAllStringFunc(path, func(s string) string {
+		n, _ := strconv.ParseUint(s[1:], 8, 8)
+		return string([]byte{byte(n)})
+	})
 }
 
 func mountedPools() []Pool {
@@ -164,24 +140,4 @@ func (p Pool) sleeping() []string {
 		}
 	}
 	return asleep
-}
-
-// remoteBases asks scripts/remote-bases which snapshots of a pool are the base
-// for the next send to a remote server. It knows the servers and their logins.
-// A server that doesn't answer never holds up pruning: zfs has the last autosnap
-// sent there held, and btrfs falls back to a full send.
-func remoteBases(p Pool) (map[string][]string, error) {
-	out, err := run(unraid.Script("remote-bases"), p.ID)
-	if err != nil {
-		return nil, err
-	}
-	bases := map[string][]string{}
-	for _, m := range members(json.RawMessage(out)) {
-		var names []string
-		if err := json.Unmarshal(m.value, &names); err != nil {
-			return nil, err
-		}
-		bases[m.name] = names
-	}
-	return bases, nil
 }

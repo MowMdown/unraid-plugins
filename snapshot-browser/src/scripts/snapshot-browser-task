@@ -1,17 +1,35 @@
 #!/usr/bin/php -q
 <?php
-// Unraid task: snapshot-browser-task <base64url JSON> nchan
-// Runs a restore, replicate, rollback, convert or restore from a remote server started by openPlugin(); actions.php checks
-// everything again before it touches anything.
-define('SNAPSHOT_BROWSER_TASK', 1);
-$docroot = '/usr/local/emhttp';
-require_once "$docroot/webGui/include/publish.php";
-$a = json_decode(base64_decode(strtr($argv[1] ?? '', '-_', '+/')), true);
-if (!is_array($a) || !in_array($a['cmd'] ?? '', ['restore', 'replicate', 'restorevol', 'rollback', 'convert', 'restoreremote'], true)) {
-  publish('plugins', "Error: bad arguments\n", 1, false);
-  publish('plugins', '_ERROR_', 1, false);
-  publish('plugins', '_DONE_', 1, false);
-  exit(1);
+// snapshot-browser-task <request> nchan
+// Runs a task of the engine (a restore, a replication...) that a page started with
+// Unraid's openPlugin(), and shows what it says in the task window.
+require_once '/usr/local/emhttp/webGui/include/publish.php';
+// The window inserts what it gets as HTML, and file names end up in it.
+function show($text) { publish('plugins', htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), 1, false); }
+
+$run = proc_open([__DIR__.'/autosnap', 'task', $argv[1] ?? ''], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['redirect', 1]], $pipes);
+if ($run) {
+  // Abort in the window ends this script: the engine then undoes what it began.
+  if (function_exists('pcntl_async_signals')) {
+    pcntl_async_signals(true);
+    foreach ([SIGTERM, SIGINT, SIGHUP] as $signal) pcntl_signal($signal, fn() => proc_terminate($run));
+  }
+  $line = '';
+  while (!feof($pipes[1])) {
+    // Not straight to fread: that would hold the signal up until there is output.
+    $ready = [$pipes[1]];
+    $none = null;
+    if (!@stream_select($ready, $none, $none, 1)) continue;
+    $line .= fread($pipes[1], 8192);
+    // Progress ends in \r, and writes over the line before.
+    while (preg_match('/^[^\r\n]*(\r\n|\r|\n)/', $line, $m)) {
+      if (trim($m[0]) !== '') show($m[0]);
+      $line = substr($line, strlen($m[0]));
+    }
+  }
+  if ($line !== '') show("$line\n");
 }
-$_POST = array_intersect_key($a, array_flip(['cmd', 'pool', 'path', 'snap', 'was', 'mode', 'rel', 'target', 'name', 'server', 'rpool', 'action', 'force', 'first']));
-include "$docroot/plugins/snapshot-browser/include/actions.php";
+$code = $run ? proc_close($run) : 1;
+if ($code) show('_ERROR_');
+show('_DONE_');
+exit($code ? 1 : 0);

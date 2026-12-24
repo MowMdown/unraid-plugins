@@ -6,11 +6,11 @@ import (
 )
 
 // Snapshots that several pools here have, by replication. Remote servers are
-// asked by include/bases.php.
+// asked by askCopies (remote.go).
 
 // markShared marks, for every other pool of the same kind here, the snapshots
 // that pool has too, and the newest of them: the next replication builds on it
-// (scripts/replicate). It is the same one by zfs guid or btrfs uuid, whatever
+// (replicate.go). It is the same one by zfs guid or btrfs uuid, whatever
 // its name.
 func markShared(items Items, p Pool, pools []Pool) {
 	for _, peer := range pools {
@@ -20,7 +20,7 @@ func markShared(items Items, p Pool, pools []Pool) {
 		markOn(items, peer.ID, peer.finder())
 	}
 	// The newest copy from a remote server is what its next send builds on, and
-	// scripts/remote-serve never prunes it: a base too.
+	// serve never deletes it: a base too.
 	for _, it := range items {
 		if server := serverOf(it.From); it.Recv && server != "" && len(it.Snaps) > 0 {
 			last := &it.Snaps[len(it.Snaps)-1]
@@ -68,28 +68,6 @@ func (p Pool) finder() func(rel string, s Snap) (string, bool) {
 	}
 	all, _ := p.subvols("-u", "-R")
 	return btrfsFinder(all)
-}
-
-// btrfsFinder: a copy counts once it is fully received, which is when btrfs
-// sets its received_uuid. One sent from there has the uuid it has there as its
-// received_uuid here; for one received there, that is its uuid here.
-func btrfsFinder(all []subvol) func(rel string, s Snap) (string, bool) {
-	sent, source := map[string]map[string]string{}, map[string]map[string]string{}
-	for _, sv := range all {
-		if rel, name, ok := sv.split(); ok {
-			add(source, rel, sv.uuid, name)
-			if sv.received != "" {
-				add(sent, rel, sv.received, name)
-			}
-		}
-	}
-	return func(rel string, s Snap) (string, bool) {
-		name, ok := sent[rel][s.IDs[0]]
-		if !ok && len(s.IDs) > 1 {
-			name, ok = source[rel][s.IDs[1]]
-		}
-		return name, ok
-	}
 }
 
 var serverRe = regexp.MustCompile(`^([^/:]+):`)

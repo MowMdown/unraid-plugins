@@ -130,7 +130,7 @@ deletes them: delete them yourself once syncoid no longer runs.
 **Running alongside sanoid** (Policy Engine section, zfs pools only): set a
 pool's snapshots to be managed by sanoid and this plugin's schedules skip it,
 so the two never prune the same snapshots. Install sanoid yourself;
-`scripts/autosanoid` then runs it on the cron schedule given there (default
+`scripts/autosnap sanoid` then runs it on the cron schedule given there (default
 every 15 minutes), or not at all with that field empty, for a script of your
 own to do it. It isn't run while `sanoid.conf` also covers a pool this plugin
 manages. The Snapshots column then shows what `sanoid.conf` keeps (default
@@ -144,7 +144,7 @@ builds on it.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, every 15 minutes, hourly, daily or weekly, optionally
-recursive. The same cron check runs it (`scripts/autorepl`) after the snapshots
+recursive. The same cron check runs it (`scripts/autosnap replicate`) after the snapshots
 are taken, in the background and with its own lock, so a long send never holds
 up snapshots. Each one runs once its period has begun and sends the source's
 new autosnaps, under the same names; one that is pruned while it waits to be
@@ -161,8 +161,8 @@ Apply and Reset. Log (its own tab):
 `/var/log/snapshot-browser-autosnap.log`; config:
 `/boot/config/plugins/snapshot-browser/schedules.json` (kept on uninstall).
 Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
-`scripts/autosanoid [--dry-run]`,
-`scripts/autorepl [--dry-run] [--job 'pool/name>target']`.
+`scripts/autosnap sanoid [--dry-run]`,
+`scripts/autosnap replicate [--dry-run] [--job 'pool/name>target']`.
 
 ### Remote tab: remote servers
 
@@ -183,7 +183,7 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - **Accept from**: tick the servers allowed to send here, the pools or disks
   each may send to and, optionally, the hosts it may connect from. Its key
   goes into root's authorized_keys locked down: one forced command
-  (`scripts/remote-serve <name>`), `restrict` (no shell, pty or forwarding)
+  (`scripts/autosnap serve <name>`), `restrict` (no shell, pty or forwarding)
   and `from=` when hosts are set. That command only receives onto the ticked
   pools and sends back the copies that server sent.
 - Copies are received natively, under the sending server's name, apart from
@@ -298,42 +298,40 @@ Where things are, in `src/`:
 | --- | --- |
 | `*.page` | the tabs, as Unraid finds them: markup and help text only (`BrowseMarks` and `MainPools` add to Unraid's file browser and Main page) |
 | `javascript/`, `styles/` | one file for each page; `common.js` and `dialogs.js` are shared |
-| `include/actions.php`, `include/actions/` | what the pages post to, one file for each group of commands |
-| `include/lib.php` and the files it loads | asking the engine, holds, copies on other pools, remote servers |
-| `include/checks.php` | what is asked before something in use is touched |
+| `include/` | the pool tables, loading the scripts and styles, and `actions.php`, which passes what a page posts on to the engine and gives it the answer |
 | `scripts/autosnap` | the engine, built from `autosnap/` (below) |
-| `include/cron.php`, `scripts/autosanoid`, `scripts/autorepl` | the other scheduled runs |
-| `scripts/remote-bases` | tells the engine which snapshots remote servers still build on |
-| `scripts/replicate`, `scripts/replicate-remote`, `scripts/restore-remote` | sending and fetching; `common` and `remote-ssh` are shared |
-| `scripts/remote-serve` | the one command a remote server may run here |
-| `event/`, `scripts/stop-runs`, `scripts/clean-incomplete` | array stop and start |
+| `scripts/snapshot-browser-task` | shows what the engine says in one of Unraid's task windows |
+| `event/` | array start and stop: they call the engine |
 
 ### The engine
 
-`autosnap/` is a Go program with no dependencies, built as one static file. It
-is the only place that knows `schedules.json`, how autosnaps are named, and
-which are due or past their counts, and that reads what is on the pools. Cron runs
-it, as it would sanoid; the pages and scripts ask it for the rest, with JSON on stdin and stdout, so another
-interface can too:
+`autosnap/` is a Go program with no dependencies, built as one static file. It does
+everything: the pages only send it what is clicked, draw its answer and save their
+fields in its settings files. Cron runs it, as it would sanoid. Another interface needs
+only `autosnap request`: a page's fields, form-encoded, on stdin, and JSON on stdout.
+The top of `main.go` lists its commands.
 
 | | |
 | --- | --- |
-| `autosnap [--dry-run] [--job pool/name] [--quiet]` | take what is due and prune |
-| `autosnap schedules` | policies, snapshot and replication schedules |
-| `autosnap save` | check those and save them |
-| `autosnap policies <pool>` | the policy each subvolume or dataset goes by |
-| `autosnap times <period> <now>`, `autosnap expired` | when autosnaps were taken, and which are past their counts |
-| `autosnap name <zfs\|btrfs> <period>` | the name for one taken now |
-| `autosnap asleep <key> <pool>...` | the pools' sleeping disks |
-| `autosnap pools` | the pools and disks here |
-| `autosnap table <pool> [folders]` | all a pool's table shows |
-| `autosnap marks <folder> [pool]` | all the file browser shows in a folder |
-| `autosnap items <pool> [shared] [away]` | subvolumes or datasets and snapshots, for the buttons and replication |
-| `autosnap kinds <folder>` | the subvolumes or datasets right in a folder |
+| `policy.go` | the policy engine: periods, how autosnaps are named, what is due and what has expired, which schedule applies |
+| `autosnap.go` | snapshots: the scheduled run, and take, rename, hold, release and delete |
+| `autorepl.go` | the scheduled replications, and pruning both ends |
+| `replicate.go` | one replication: the base, what to send, and receiving on another pool here |
+| `zfs.go`, `btrfs.go` | what only one of the two does |
+| `remote.go` | remote servers: the list, ssh keys and logins, sending there and fetching back |
+| `serve.go` | what a remote server that logs in here may do |
+| `sanoid.go` | leaving a pool to sanoid |
+| `schedules.go`, `settings.go`, `json.go` | the settings files and the Schedules tab |
+| `pools.go`, `items.go`, `shared.go` | the pools, what is on them, and what several of them have |
+| `request.go`, `pages.go` | what the pages ask, the pool tables and the file browser |
+| `change.go`, `rollback.go`, `convert.go`, `files.go`, `renames.go`, `diff.go` | the other buttons: create, rename and delete, Rollback, Convert, History and Restore, Diff |
+| `place.go`, `using.go` | putting something in the place of another, and what is using it |
+| `command.go`, `stop.go`, `main.go` | running commands, array start and stop, and the command line |
 
-`unraid/` is all it knows of Unraid: the paths for settings, log and locks, where
-pools are mounted, Docker's folder, which disks sleep, and when the array stops. Nothing in
-`autosnap/` names a path of Unraid's, so a new Unraid only changes that folder.
+`unraid/` is all it knows of Unraid: the paths for settings, log and locks, cron, where
+pools are mounted, shares, Docker's folder, which disks sleep, task windows, and when the
+array stops. Nothing in `autosnap/` names a path of Unraid's, so a new Unraid only
+changes that folder.
 
 `go test ./...` in this folder runs the tests.
 

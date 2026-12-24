@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// Periods, autosnap names, and the two decisions of the engine: what is due
-// and what has expired. Nothing here runs a command or reads a file.
+// The rules of a policy: the periods it counts, how autosnaps are named by them, and
+// which are due or past the counts. Nothing here runs a command or reads a file.
 
 // periods are the kinds of autosnap, in the order they are taken.
 var periods = []string{"frequent", "hourly", "daily", "weekly", "monthly", "yearly"}
@@ -44,12 +44,10 @@ func (k *Keep) count(period string) *int {
 const stampRe = `(\d{8}-\d{6}|\d{4}-\d\d-\d\d_\d\d[-:]\d\d[-:]\d\d)`
 
 var (
-	autosnapRe  = regexp.MustCompile(`^autosnap_` + stampRe + `_([a-z]+)$`)
-	shortRe     = regexp.MustCompile(`^autosnap_\d{8}-\d{6}_[a-z]$`)
-	heldRe      = regexp.MustCompile(`^hold_[A-Za-z0-9_]`)
-	heldStampRe = regexp.MustCompile(`^` + stampRe + `_[a-z]+$`)
-	namedRe     = regexp.MustCompile(`^(?:autosnap|manual|rollback)_` + stampRe + `(?:_[a-z]+)?$`)
-	notDigits   = regexp.MustCompile(`\D`)
+	autosnapRe = regexp.MustCompile(`^autosnap_` + stampRe + `_([a-z]+)$`)
+	shortRe    = regexp.MustCompile(`^autosnap_\d{8}-\d{6}_[a-z]$`)
+	namedRe    = regexp.MustCompile(`^(?:autosnap|manual|rollback)_` + stampRe + `(?:_[a-z]+)?$`)
+	notDigits  = regexp.MustCompile(`\D`)
 )
 
 // stampTime reads a stamp, which is in local time.
@@ -92,20 +90,6 @@ func autosnapName(t time.Time, period, fs string) string {
 		return "autosnap_" + t.Format("2006-01-02_15:04:05") + "_" + period
 	}
 	return "autosnap_" + t.Format("20060102-150405") + "_" + period[:1]
-}
-
-// ownName is a snapshot's name without the hold: btrfs has no holds, so a held
-// one is renamed (include/holds.php): autosnap_<time>_h to hold_<time>_h, any
-// other to hold_<name>.
-func ownName(name string) string {
-	if !heldRe.MatchString(name) {
-		return name
-	}
-	name = strings.TrimPrefix(name, "hold_")
-	if heldStampRe.MatchString(name) {
-		return "autosnap_" + name
-	}
-	return name
 }
 
 // namedTime is when a snapshot was taken by its name, for the names this
@@ -190,4 +174,72 @@ func expired(keep Keep, snaps []Snap, inOrder bool) []string {
 		names = append(names, s.Name)
 	}
 	return names
+}
+
+// policy is what a page shows of the one an item goes by. Off when its schedule is.
+type policy struct {
+	Name  string `json:"name"`
+	Keep  Keep   `json:"keep"`
+	Off   bool   `json:"off"`
+	Prune *bool  `json:"prune,omitempty"` // by sanoid: whether it prunes, as it can only take them
+	By    string `json:"by,omitempty"`
+}
+
+func policyFor(jobs []Job, pool, rel string) *policy {
+	if j := jobFor(jobs, pool, rel); j != nil {
+		return &policy{Name: j.Policy, Keep: j.Keep, Off: !j.Enabled}
+	}
+	return nil
+}
+
+// ---- What a schedule covers ----
+
+// label names <rel> on a pool; rel "" is the pool itself.
+func label(pool, rel string) string {
+	if rel == "" {
+		return pool
+	}
+	return pool + "/" + rel
+}
+
+// within says whether rel is inside of; everything is inside the pool itself.
+func within(rel, of string) bool {
+	return rel != of && (of == "" || strings.HasPrefix(rel, of+"/"))
+}
+
+// jobFor is the schedule rel goes by, on or off: its own, else the closest
+// recursive one above it. Only that one snapshots and prunes it. nil: none.
+func jobFor(jobs []Job, pool, rel string) *Job {
+	var best *Job
+	for i := range jobs {
+		j := &jobs[i]
+		if j.Pool != pool {
+			continue
+		}
+		if j.Rel == rel {
+			return j
+		}
+		if j.Recursive && within(rel, j.Rel) && (best == nil || len(j.Rel) > len(best.Rel)) {
+			best = j
+		}
+	}
+	return best
+}
+
+// covered lists what a schedule takes snapshots of: the one it names and, when
+// recursive, everything inside that has no closer schedule.
+func covered(items Items, j Job, jobs []Job, set Settings) []string {
+	rels := []string{j.Rel}
+	if !j.Recursive {
+		return rels
+	}
+	for _, it := range items {
+		if !within(it.Rel, j.Rel) || it.leftOut(set) {
+			continue
+		}
+		if jobFor(jobs, j.Pool, it.Rel).Rel == j.Rel {
+			rels = append(rels, it.Rel)
+		}
+	}
+	return rels
 }

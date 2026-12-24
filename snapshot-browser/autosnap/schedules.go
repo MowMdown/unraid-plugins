@@ -1,22 +1,21 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"os/exec"
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/mowmdown/unraid-plugins/snapshot-browser/unraid"
 )
 
 // schedules.json: the policies, the snapshot schedules (jobs) and the
-// replication schedules (repls). The Schedules tab reads and saves it through
-// the engine, so what a file may hold is only decided here.
+// replication schedules (repls).
 
 // Policy is a named set of counts.
 type Policy struct {
@@ -82,127 +81,7 @@ func (p Policies) MarshalJSON() ([]byte, error) {
 	return inOrder(p, func(one Policy) (string, any) { return one.Name, one.Keep })
 }
 
-// ---- Loosely typed JSON ----
-// The file may be from an older version or edited by hand, and the page sends
-// what its fields hold: a count can be a string, a tick 1 or true.
-
-type object = map[string]any
-
-func text(v any, none string) string {
-	switch v := v.(type) {
-	case string:
-		return v
-	case json.Number:
-		return v.String()
-	case bool:
-		if v {
-			return "1"
-		}
-		return ""
-	}
-	return none
-}
-
-func truthy(v any) bool {
-	switch v := v.(type) {
-	case bool:
-		return v
-	case string:
-		return v != "" && v != "0"
-	case json.Number:
-		f, _ := v.Float64()
-		return f != 0
-	case []any:
-		return len(v) > 0
-	case object:
-		return len(v) > 0
-	}
-	return false
-}
-
-func keepOf(v any) Keep {
-	var keep Keep
-	counts, _ := v.(object)
-	for _, p := range periods {
-		n, _ := strconv.ParseFloat(strings.TrimSpace(text(counts[p], "0")), 64)
-		*keep.count(p) = int(max(0, min(10000, n)))
-	}
-	return keep
-}
-
-// inOrder writes a list as a JSON object, in its order (a map would lose it).
-func inOrder[T any](list []T, entry func(T) (key string, value any)) ([]byte, error) {
-	var b bytes.Buffer
-	e := json.NewEncoder(&b)
-	e.SetEscapeHTML(false)
-	b.WriteByte('{')
-	for i, one := range list {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		key, value := entry(one)
-		if err := e.Encode(key); err != nil {
-			return nil, err
-		}
-		b.WriteByte(':')
-		if err := e.Encode(value); err != nil {
-			return nil, err
-		}
-	}
-	b.WriteByte('}')
-	return b.Bytes(), nil
-}
-
-// objects gives the objects in a list. PHP writes a list with gaps, and some
-// lists with one entry, as an object: then those in it, in their order.
-func objects(raw json.RawMessage) []object {
-	list := []object{}
-	for _, m := range members(raw) {
-		if o, ok := decode(m.value).(object); ok {
-			list = append(list, o)
-		}
-	}
-	return list
-}
-
-type member struct {
-	name  string
-	value json.RawMessage
-}
-
-// members lists what is in a JSON object, in its order (a map would lose it),
-// or in a list, named by place: PHP writes an empty object as [].
-func members(raw json.RawMessage) []member {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	open, _ := d.Token()
-	if open != json.Delim('{') && open != json.Delim('[') {
-		return nil
-	}
-	list := []member{}
-	for i := 0; d.More(); i++ {
-		m := member{name: strconv.Itoa(i)}
-		if open == json.Delim('{') {
-			t, err := d.Token()
-			if err != nil {
-				break
-			}
-			m.name, _ = t.(string)
-		}
-		if d.Decode(&m.value) != nil {
-			break
-		}
-		list = append(list, m)
-	}
-	return list
-}
-
-func decode(raw json.RawMessage) any {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	var v any
-	_ = d.Decode(&v)
-	return v
-}
+// ---- Reading ----
 
 // lists is schedules.json, or what the page sends, before it is read further.
 type lists struct {
@@ -210,8 +89,6 @@ type lists struct {
 	Jobs     json.RawMessage `json:"jobs"`
 	Repls    json.RawMessage `json:"repls"`
 }
-
-// ---- Reading ----
 
 var schedulesFile = unraid.Config("schedules.json")
 
@@ -373,61 +250,140 @@ func saveSchedules(l lists) error {
 		}
 		twice[name] = true
 	}
-	return writeJSON(schedulesFile, object{"policies": s.Policies, "jobs": jobs, "repls": s.Repls})
-}
-
-// writeJSON replaces a file in one step.
-func writeJSON(file string, v any) error {
-	var b bytes.Buffer
-	e := json.NewEncoder(&b)
-	e.SetEscapeHTML(false)
-	e.SetIndent("", "    ")
-	err := e.Encode(v)
-	if err == nil {
-		err = os.MkdirAll(filepath.Dir(file), 0o755)
-	}
-	if err == nil {
-		err = os.WriteFile(file+".tmp", b.Bytes(), 0o644)
-	}
-	if err == nil {
-		err = os.Rename(file+".tmp", file)
-	}
-	if err != nil {
+	if err := writeJSON(schedulesFile, object{"policies": s.Policies, "jobs": jobs, "repls": s.Repls}); err != nil {
 		return fmt.Errorf("Cannot save schedules: %w", err)
 	}
 	return nil
 }
 
-// ---- What a schedule covers ----
+// ---- The Schedules tab ----
 
-// label names <rel> on a pool; rel "" is the pool itself.
-func label(pool, rel string) string {
-	if rel == "" {
-		return pool
-	}
-	return pool + "/" + rel
+type canSchedule struct {
+	FS   string   `json:"fs"`
+	Rels []string `json:"rels"`
+	Bad  bool     `json:"bad"` // it can't be listed; the others can still be edited
 }
 
-// within says whether rel is inside of; everything is inside the pool itself.
-func within(rel, of string) bool {
-	return rel != of && (of == "" || strings.HasPrefix(rel, of+"/"))
+// schedulesTab is all it shows: the policies and schedules, what can be scheduled on each
+// pool (not received copies or excluded ones), the settings and the end of the log.
+func schedulesTab(q *request) (any, error) {
+	set := loadSettings()
+	can := []struct {
+		id string
+		canSchedule
+	}{}
+	pools := slices.Clone(q.pools)
+	slices.SortFunc(pools, func(a, b Pool) int { return natural(unraid.DriveName(a.ID), unraid.DriveName(b.ID)) })
+	for _, p := range pools {
+		items, err := p.list()
+		one := canSchedule{p.FS, []string{}, err != nil}
+		for _, it := range items {
+			if !it.leftOut(set) {
+				one.Rels = append(one.Rels, it.Rel)
+			}
+		}
+		slices.SortFunc(one.Rels, natural)
+		can = append(can, struct {
+			id string
+			canSchedule
+		}{p.ID, one})
+	}
+	poolsJSON, err := inOrder(can, func(c struct {
+		id string
+		canSchedule
+	}) (string, any) {
+		return c.id, c.canSchedule
+	})
+	if err != nil {
+		return nil, err
+	}
+	raw, _ := os.ReadFile(unraid.Log)
+	log := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(raw) == 0 {
+		log = []string{}
+	}
+	var wrong nullable // why sanoid.conf can't be used
+	if _, err := sanoidPolicies(set.SanoidConf, nil); err != nil {
+		wrong = nullable(err.Error())
+	}
+	running := ""
+	if lock, err := lockFile("autorepl", syscall.LOCK_SH|syscall.LOCK_NB); err == nil {
+		_ = lock.Close()
+	} else {
+		now, _ := os.ReadFile(replRunning)
+		running = strings.TrimSpace(string(now))
+	}
+	schedules, _ := loadSchedules()
+	remotes := loadRemotes()
+	return struct {
+		savedSchedules
+		Pools       json.RawMessage        `json:"pools"`
+		Settings    Settings               `json:"settings"`
+		Log         []string               `json:"log"`
+		SanoidWrong nullable               `json:"sanoidwrong"`
+		ReplState   map[string]*replResult `json:"replstate"`
+		ReplRunning string                 `json:"replrunning"`
+		Remotes     map[string]targetList  `json:"remotes"`
+	}{savedSchedules{schedules, defaultPolicies}, poolsJSON, set, log[max(0, len(log)-200):], wrong, loadResults(), running,
+		map[string]targetList{"btrfs": remotes.targets("btrfs"), "zfs": remotes.targets("zfs")}}, nil
 }
 
-// jobFor is the schedule rel goes by, on or off: its own, else the closest
-// recursive one above it. Only that one snapshots and prunes it. nil: none.
-func jobFor(jobs []Job, pool, rel string) *Job {
-	var best *Job
-	for i := range jobs {
-		j := &jobs[i]
-		if j.Pool != pool {
-			continue
-		}
-		if j.Rel == rel {
-			return j
-		}
-		if j.Recursive && within(rel, j.Rel) && (best == nil || len(j.Rel) > len(best.Rel)) {
-			best = j
-		}
+type savedSchedules struct {
+	*Schedules
+	Defaults Policies `json:"defaults"`
+}
+
+func setSchedules(q *request) (any, error) {
+	policies := q.json("policies")
+	if err := saveSchedules(lists{policies, q.json("jobs"), q.json("repls")}); err != nil {
+		return nil, err
 	}
-	return best
+	s, err := loadSchedules()
+	return struct {
+		OK bool `json:"ok"`
+		savedSchedules
+	}{true, savedSchedules{s, defaultPolicies}}, err
+}
+
+// runSchedule runs one saved schedule now, or with dry says what that would do.
+func runSchedule(q *request) (any, error) {
+	job := q.Get("job")
+	schedules, _ := loadSchedules()
+	i := slices.IndexFunc(schedules.Jobs, func(j Job) bool { return label(j.Pool, j.Rel) == job })
+	if i < 0 {
+		return nil, fmt.Errorf("No saved schedule %s", job)
+	}
+	if p, ok := findPool(q.pools, schedules.Jobs[i].Pool); ok && loadSettings().bySanoid(p) {
+		return nil, fmt.Errorf("sanoid takes the snapshots of %s", p.ID)
+	}
+	if unraid.Stopping() {
+		return nil, errArrayStopping
+	}
+	return ranNow(q, job, (*runner).snapshots), nil
+}
+
+// ranNow runs one here and gives what it said.
+func ranNow(q *request, job string, do func(*runner) int) any {
+	var out strings.Builder
+	code := do(&runner{only: job, dry: q.on("dry"), out: &out})
+	return ranAnswer{code == 0, strings.TrimSpace(out.String())}
+}
+
+// runReplication says what a saved replication would do, or starts it now, on its own: a
+// send can take hours.
+func runReplication(q *request) (any, error) {
+	job := q.Get("job")
+	schedules, _ := loadSchedules()
+	if !slices.ContainsFunc(schedules.Repls, func(r Repl) bool { return r.key() == job }) {
+		return nil, fmt.Errorf("No saved replication %s", job)
+	}
+	if unraid.Stopping() {
+		return nil, errArrayStopping
+	}
+	if q.on("dry") {
+		return ranNow(q, job, (*runner).replicate), nil
+	}
+	cmd := exec.Command(unraid.Engine(), "replicate", "--quiet", "--job", job)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return ok, cmd.Start()
 }

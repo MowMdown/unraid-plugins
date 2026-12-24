@@ -1,7 +1,5 @@
 package main
 
-import "encoding/json"
-
 // What is on a pool: its subvolumes or datasets, with their snapshots. zfs.go
 // and btrfs.go read it; the schedules and the pages both go by it.
 
@@ -60,23 +58,14 @@ type Snap struct {
 	As    map[string]string `json:"as,omitempty"`
 	Base  []string          `json:"base,omitempty"`
 
+	remote []string // set by markBases: those of Base that are on remote servers
+
 	held bool   // not to be deleted
 	id   string // btrfs: the subvolume's
 }
 
 // Snaps, in JSON: name => snapshot.
 type Snaps []Snap
-
-// nullable is a text that is null in JSON when it is empty: where something is
-// that isn't mounted.
-type nullable string
-
-func (p nullable) MarshalJSON() ([]byte, error) {
-	if p == "" {
-		return []byte("null"), nil
-	}
-	return json.Marshal(string(p))
-}
 
 func (items Items) MarshalJSON() ([]byte, error) {
 	return inOrder(items, func(it *Item) (string, any) { return it.Rel, it })
@@ -107,22 +96,4 @@ func (p Pool) list() (Items, error) {
 // them), what a rollback set aside, the snapshot store and exclusions.
 func (it *Item) leftOut(set Settings) bool {
 	return it.Recv || it.Prev != "" || it.Rel == store || set.hidden(it.Rel)
-}
-
-// covered lists what a schedule takes snapshots of: the one it names and, when
-// recursive, everything inside that has no closer schedule.
-func covered(items Items, j Job, jobs []Job, set Settings) []string {
-	rels := []string{j.Rel}
-	if !j.Recursive {
-		return rels
-	}
-	for _, it := range items {
-		if !within(it.Rel, j.Rel) || it.leftOut(set) {
-			continue
-		}
-		if jobFor(jobs, j.Pool, it.Rel).Rel == j.Rel {
-			rels = append(rels, it.Rel)
-		}
-	}
-	return rels
 }

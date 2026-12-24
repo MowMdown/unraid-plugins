@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -10,17 +13,13 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/mowmdown/unraid-plugins/snapshot-browser/unraid"
 )
 
-// Reading a btrfs pool.
+// Everything that only btrfs does.
 
-const (
-	store = ".snapshots" // the subvolume of a pool that has its snapshots
-
-	// The tag of a hold by the user (include/holds.php). A held btrfs snapshot is
-	// one whose name starts with hold_; on the pages it has this tag too.
-	manualHold = "snapshot-browser:manual"
-)
+const store = ".snapshots" // the subvolume of a pool that has its snapshots
 
 // subvol is a line of btrfs subvolume list. Of parent, received and otime only
 // those asked for are set; the uuids are "" where there is none.
@@ -119,7 +118,7 @@ type btrfsPool struct {
 	all       []subvol
 	ro        map[string]bool      // by path
 	made      map[string]string    // when each snapshot was, in local time
-	receiving func(sv subvol) bool // marked as not finished (scripts/clean-incomplete)
+	receiving func(sv subvol) bool // marked as not finished (receive.go)
 	from      func(rel string) string
 }
 
@@ -217,9 +216,13 @@ func (p Pool) readSizes(items Items) {
 	setSizes(items, used, free, out)
 }
 
-func setSizes(items Items, used, free int64, qgroups string) {
-	type size struct{ holds, own, left int64 }
-	sizes := map[string]size{}
+// qgroup is what btrfs counts of a subvolume: what it holds, what only it has,
+// and what it may still grow by within its limits.
+type qgroup struct{ holds, own, left int64 }
+
+// readQgroups: by the subvolume's id.
+func readQgroups(out string) map[string]qgroup {
+	groups := map[string]qgroup{}
 	number := func(s string) int64 { n, _ := strconv.ParseInt(s, 10, 64); return n }
 	left := func(limit string, used int64) int64 {
 		if limit == "none" {
@@ -227,13 +230,18 @@ func setSizes(items Items, used, free int64, qgroups string) {
 		}
 		return max(0, number(limit)-used)
 	}
-	for _, l := range lines(qgroups) {
+	for _, l := range lines(out) {
 		if m := qgroupRe.FindStringSubmatch(l); m != nil {
-			s := size{holds: number(m[2]), own: number(m[3])}
-			s.left = min(left(m[4], s.holds), left(m[5], s.own))
-			sizes[m[1]] = s
+			g := qgroup{holds: number(m[2]), own: number(m[3])}
+			g.left = min(left(m[4], g.holds), left(m[5], g.own))
+			groups[m[1]] = g
 		}
 	}
+	return groups
+}
+
+func setSizes(items Items, used, free int64, qgroups string) {
+	sizes := readQgroups(qgroups)
 	for _, it := range items {
 		if it.Rel == "" {
 			it.Used, it.Free = &used, &free
@@ -260,4 +268,226 @@ func (p Pool) quotaState() string {
 		return "counting"
 	}
 	return "on"
+}
+
+// btrfsFinder: a copy counts once it is fully received, which is when btrfs
+// sets its received_uuid. One sent from there has the uuid it has there as its
+// received_uuid here; for one received there, that is its uuid here.
+func btrfsFinder(all []subvol) func(rel string, s Snap) (string, bool) {
+	sent, source := map[string]map[string]string{}, map[string]map[string]string{}
+	for _, sv := range all {
+		if rel, name, ok := sv.split(); ok {
+			add(source, rel, sv.uuid, name)
+			if sv.received != "" {
+				add(sent, rel, sv.received, name)
+			}
+		}
+	}
+	return func(rel string, s Snap) (string, bool) {
+		name, ok := sent[rel][s.IDs[0]]
+		if !ok && len(s.IDs) > 1 {
+			name, ok = source[rel][s.IDs[1]]
+		}
+		return name, ok
+	}
+}
+
+// ---- Holds ----
+
+// btrfs has no holds: here one is a name that starts with hold_, which only this plugin
+// goes by. An autosnap_<time>_<period> becomes hold_<time>_<period>, so no schedule
+// counts or sends it; any other <name> becomes hold_<name>.
+var (
+	heldRe      = regexp.MustCompile(`^hold_[A-Za-z0-9_]`)
+	heldStampRe = regexp.MustCompile(`^` + stampRe + `_[a-z]+$`)
+)
+
+// heldName and ownName give a btrfs snapshot's name while held, and without the
+// hold (the same for one that isn't held).
+func heldName(name string) string {
+	if own, ok := strings.CutPrefix(name, "autosnap_"); ok && heldStampRe.MatchString(own) {
+		name = own
+	}
+	return "hold_" + name
+}
+
+func ownName(name string) string {
+	if !heldRe.MatchString(name) {
+		return name
+	}
+	name = strings.TrimPrefix(name, "hold_")
+	if heldStampRe.MatchString(name) {
+		return "autosnap_" + name
+	}
+	return name
+}
+
+// ---- Receiving ----
+
+// Receiving btrfs copies. A copy is received under its own name next to a mark,
+// .snapshots/<rel>/.<name>.receiving, removed once it is complete and on disk. So
+// a marked copy is unfinished, even one that is read-only already (after a power
+// loss its files can be empty). One from a remote server keeps its mark until the
+// sender commits it, with its size and sha256 written in it (serve.go).
+
+func markOf(copy string) string {
+	dir, name := filepath.Split(copy)
+	return dir + "." + name + ".receiving"
+}
+
+// receiving keeps cleanIncomplete away until the file it returns is closed.
+func receiving() (*os.File, error) { return lockFile("recv", syscall.LOCK_SH) }
+
+// keep makes a copy that arrived count. btrfs receive leaves the files in RAM:
+// after a power loss the copy would look whole but hold empty files. So they go to
+// disk before the mark goes, and then its removal does, or the mark could come
+// back and the copy be deleted.
+func keep(copy string) error {
+	dir := filepath.Dir(copy)
+	if err := syncBtrfs(dir); err != nil {
+		return err
+	}
+	if err := os.Remove(markOf(copy)); err != nil {
+		return err
+	}
+	return syncBtrfs(dir)
+}
+
+func syncBtrfs(dir string) error {
+	_, err := run("btrfs", "filesystem", "sync", dir)
+	return err
+}
+
+// receiveBtrfs receives send into the folder dir as name; a failed one leaves
+// nothing. The caller has receiving()'s lock.
+func receiveBtrfs(send []string, dir, name string) error {
+	copy := dir + "/" + name
+	if exists(copy) {
+		return fmt.Errorf("%s already exists", copy)
+	}
+	if err := os.WriteFile(markOf(copy), nil, 0o644); err != nil {
+		return fmt.Errorf("cannot mark %s as receiving: %w", copy, err)
+	}
+	err := pipe(long(send...), long("btrfs", "receive", dir))
+	if err == nil {
+		err = keep(copy)
+	}
+	if err != nil {
+		dropBtrfs(copy)
+	}
+	return err
+}
+
+// dropBtrfs takes away a copy and its mark. The mark stays when the copy can't be
+// deleted, so it is tried again later.
+func dropBtrfs(copy string) {
+	if exists(copy) {
+		if _, err := run("btrfs", "subvolume", "delete", copy); err != nil {
+			return
+		}
+	}
+	_ = os.Remove(markOf(copy))
+}
+
+// cleanIncomplete deletes the copies on btrfs pools that never finished: a crash,
+// a power loss or a kill during a replication or restore. Nothing unmarked is
+// ever touched, and it only runs while nothing is received.
+func cleanIncomplete(tops ...string) {
+	lock, err := lockFile("recv", syscall.LOCK_EX|syscall.LOCK_NB)
+	if err != nil {
+		return
+	}
+	defer lock.Close()
+	for _, top := range tops {
+		_ = filepath.WalkDir(top+"/"+store, func(path string, d fs.DirEntry, err error) error {
+			switch {
+			case err != nil:
+				if d == nil || d.IsDir() {
+					return fs.SkipDir
+				}
+			case d.IsDir():
+				if isSubvolume(path) && path != top+"/"+store {
+					return fs.SkipDir // a snapshot: not what is in it
+				}
+			case d.Type().IsRegular() && strings.HasPrefix(d.Name(), ".") && strings.HasSuffix(d.Name(), ".receiving"):
+				cleanMarked(path, d)
+			}
+			return nil
+		})
+	}
+}
+
+func cleanMarked(mark string, d fs.DirEntry) {
+	// One from a remote server that is whole: its sender may be about to commit
+	// it, and has no lock any more. A newer send of that copy drops it at once.
+	if st, err := d.Info(); err != nil || st.Size() > 0 && time.Since(st.ModTime()) < 10*time.Minute {
+		return
+	}
+	name := strings.TrimSuffix(strings.TrimPrefix(d.Name(), "."), ".receiving")
+	copy := filepath.Dir(mark) + "/" + name
+	unfinished := exists(copy)
+	dropBtrfs(copy)
+	if unfinished && !exists(copy) {
+		syslog("deleted %s: it never finished receiving", copy)
+	}
+}
+
+func isSubvolume(dir string) bool {
+	var st syscall.Stat_t
+	return syscall.Lstat(dir, &st) == nil && st.Mode&syscall.S_IFMT == syscall.S_IFDIR && st.Ino == btrfsInode
+}
+
+// snapPath is where the snapshots of rel are on a btrfs pool.
+func snapPath(top, rel string) string {
+	if rel == "" {
+		rel = ".root"
+	}
+	return top + "/" + store + "/" + rel
+}
+
+// snapDir makes that folder. Each one it makes takes the owner and mode of the
+// matching live one on the pool at live, or without one those of a share.
+func snapDir(top, rel, live string) (string, error) {
+	dir := top + "/" + store
+	if err := makeStore(top); err != nil {
+		return "", err
+	}
+	parts := []string{".root"}
+	if rel != "" {
+		parts = strings.Split(rel, "/")
+	}
+	for _, part := range parts {
+		dir += "/" + part
+		if rel != "" {
+			live += "/" + part
+		}
+		if err := makeFolder(dir, live); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
+}
+
+// makeStore makes .snapshots, a subvolume, so that snapshots of the top level
+// leave it out.
+func makeStore(top string) error {
+	if isDir(top + "/" + store) {
+		return nil
+	}
+	_, err := run("btrfs", "subvolume", "create", top+"/"+store)
+	return err
+}
+
+// makeFolder makes one that isn't there, like another or else as a share.
+func makeFolder(dir, other string) error {
+	if isDir(dir) {
+		return nil
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("Cannot create %s", dir)
+	}
+	if !like(dir, other) {
+		unraid.LikeShare(dir)
+	}
+	return nil
 }

@@ -1,81 +1,16 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 
 	"github.com/mowmdown/unraid-plugins/snapshot-browser/unraid"
 )
 
-// The commands that say what is on the pools. A page only draws what table and
-// marks answer.
-
-// options gives those after the first want arguments, or says how to use it.
-func options(args []string, want int, usage string, known ...string) (map[string]bool, error) {
-	given := map[string]bool{}
-	for i, a := range args {
-		if i < want {
-			continue
-		}
-		if !slices.Contains(known, a) {
-			return nil, errors.New("usage: autosnap " + usage)
-		}
-		given[a] = true
-	}
-	if len(args) < want {
-		return nil, errors.New("usage: autosnap " + usage)
-	}
-	return given, nil
-}
-
-func thePool(id string) (Pool, []Pool, error) {
-	pools := mountedPools()
-	p, ok := findPool(pools, id)
-	if !ok {
-		return p, pools, fmt.Errorf("%s is not a btrfs or zfs pool", id)
-	}
-	return p, pools, nil
-}
-
-type poolList []Pool
-
-func (pools poolList) MarshalJSON() ([]byte, error) {
-	return inOrder(pools, func(p Pool) (string, any) { return p.ID, object{"fs": p.FS, "z": nullable(p.Root)} })
-}
-
-func listPools([]string) (any, error) { return poolList(mountedPools()), nil }
-
-func listItems(args []string) (any, error) {
-	opt, err := options(args, 1, "items <pool> [shared] [away]", "shared", "away")
-	if err != nil {
-		return nil, err
-	}
-	p, pools, err := thePool(args[0])
-	if err != nil {
-		return nil, err
-	}
-	items, err := p.list()
-	if err != nil {
-		return nil, err
-	}
-	p.readHolds(items)
-	if opt["shared"] {
-		markShared(items, p, pools)
-	}
-	if opt["away"] {
-		p.findAway(items, pools)
-	}
-	set := loadSettings()
-	for _, it := range items {
-		it.LeftOut = it.leftOut(set)
-	}
-	return items, nil
-}
+// What the pages show of the pools: they only draw what table and marks answer.
 
 // shown lists a pool for a page: with sizes, and what other pools have of it.
 func (p Pool) shown(pools []Pool) (Items, error) {
@@ -107,29 +42,26 @@ type tableAnswer struct {
 	Store   nullable            `json:"store"`   // btrfs: .snapshots, a subvolume too, only to browse
 	Quota   nullable            `json:"quota"`   // btrfs: see quotaState
 	// Destructive mode is on.
-	Destructive bool     `json:"destructive"`
-	Targets     []string `json:"targets"` // the pools here it can replicate to
+	Destructive bool       `json:"destructive"`
+	Targets     []string   `json:"targets"` // the pools here it can replicate to
+	Remotes     targetList `json:"remotes"` // and those on remote servers
 }
 
-func table(args []string) (any, error) {
-	opt, err := options(args, 1, "table <pool> [folders]", "folders")
-	if err != nil {
-		return nil, err
+func table(q *request) (any, error) {
+	p, found := findPool(q.pools, q.Get("pool"))
+	if !found {
+		return nil, fmt.Errorf("%s is not a btrfs or zfs pool", q.Get("pool"))
 	}
-	p, pools, err := thePool(args[0])
-	if err != nil {
-		return nil, err
-	}
-	all, err := p.shown(pools)
+	all, err := p.shown(q.pools)
 	if err != nil {
 		return nil, err
 	}
 	set := loadSettings()
 	docker := unraid.DockerFolder(p.ID)
 	hidden := func(rel string) bool {
-		return set.hidden(rel) || set.hideDocker && docker != "" && strings.HasPrefix(rel, docker+"/")
+		return set.hidden(rel) || set.HideDocker && docker != "" && strings.HasPrefix(rel, docker+"/")
 	}
-	a := tableAnswer{FS: p.FS, Items: Items{}, Folders: map[string][]string{}, Destructive: set.destructive, Targets: p.targets(pools)}
+	a := tableAnswer{FS: p.FS, Items: Items{}, Folders: map[string][]string{}, Destructive: set.Destructive, Targets: p.targets(q.pools), Remotes: loadRemotes().targets(p.FS)}
 	for _, it := range all {
 		if hidden(it.Rel) {
 			a.Hidden++
@@ -137,9 +69,9 @@ func table(args []string) (any, error) {
 			a.Items = append(a.Items, it)
 		}
 	}
-	// On a pool left to sanoid the policies are those of sanoid.conf: the page adds
-	// them.
-	if !set.bySanoid(p) {
+	if set.bySanoid(p) {
+		p.addSanoid(a.Items, set.SanoidConf)
+	} else {
 		s, _ := loadSchedules()
 		for _, it := range a.Items {
 			if !it.Recv && it.Prev == "" && it.Rel != store {
@@ -147,7 +79,7 @@ func table(args []string) (any, error) {
 			}
 		}
 	}
-	if opt["folders"] {
+	if q.on("folders") {
 		for _, it := range a.Items {
 			if it.Mnt != "" && !it.Recv && it.Rel != store {
 				if list := plainFolders(it, a.Items, hidden); len(list) > 0 {
@@ -180,18 +112,6 @@ func plainFolders(it *Item, items Items, hidden func(rel string) bool) []string 
 		}
 	}
 	return list
-}
-
-func isDir(name string) bool {
-	st, err := os.Stat(name)
-	return err == nil && st.IsDir()
-}
-
-func kindsIn(args []string) (any, error) {
-	if _, err := options(args, 1, "kinds <folder>"); err != nil {
-		return nil, err
-	}
-	return kinds(args[0]), nil
 }
 
 const (
@@ -249,6 +169,7 @@ type marksAnswer struct {
 	Received    map[string]*ghost `json:"received"`
 	Destructive bool              `json:"destructive"`
 	Targets     []string          `json:"targets"`
+	Remotes     targetList        `json:"remotes"`
 }
 
 type markSnap struct {
@@ -280,30 +201,27 @@ type ghost struct {
 	Snaps   []markCopy `json:"snaps"`
 }
 
-func marks(args []string) (any, error) {
-	usage := errors.New("usage: autosnap marks <folder> [pool]")
-	if len(args) < 1 || len(args) > 2 {
-		return nil, usage
-	}
-	pools := mountedPools()
-	a := marksAnswer{Pools: []string{}, Marks: kinds(args[0]), Snapped: []string{}, Snaps: map[string][]markSnap{},
+func marks(q *request) (any, error) {
+	path := q.Get("path")
+	a := marksAnswer{Pools: []string{}, Marks: kinds(path), Snapped: []string{}, Snaps: map[string][]markSnap{},
 		Away: map[string][]markCopy{}, Rels: map[string]string{}, Prev: map[string]string{}, RO: []string{},
-		Received: map[string]*ghost{}, Targets: []string{}}
-	for _, p := range pools {
+		Received: map[string]*ghost{}, Targets: []string{}, Remotes: targetList{}}
+	for _, p := range q.pools {
 		a.Pools = append(a.Pools, p.ID)
 	}
-	p, ok := poolOf(pools, args[0])
-	if len(args) == 2 {
-		p, ok = findPool(pools, args[1])
+	p, found := poolOf(q.pools, path)
+	if q.Has("pool") {
+		p, found = findPool(q.pools, q.Get("pool"))
 	}
-	if !ok {
+	if !found {
 		return a, nil
 	}
-	items, err := p.shown(pools)
+	items, err := p.shown(q.pools)
 	if err != nil {
 		return nil, err
 	}
-	a.Pool, a.FS, a.Destructive, a.Targets = p.ID, p.FS, loadSettings().destructive, p.targets(pools)
+	a.Remotes = loadRemotes().targets(p.FS)
+	a.Pool, a.FS, a.Destructive, a.Targets = p.ID, p.FS, loadSettings().Destructive, p.targets(q.pools)
 	if dir := p.top() + "/" + store; p.FS == "btrfs" && isDir(dir) {
 		a.Marks[dir] = "store"
 	}
