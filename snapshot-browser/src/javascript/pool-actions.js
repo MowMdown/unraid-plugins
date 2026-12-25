@@ -3,7 +3,7 @@
 // dataset (rel), its snapshot and, on a plain folder's row, the folder.
 (() => {
   const { esc, count, atName, poolName, when, ask, error, info, success } = sb;
-  const { askSnapshot, askCreate, askReplicate, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
+  const { askSnapshot, askCreate, askReplicate, askProps, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
   const { sentTo } = SbPoolTable;
 
   const BASE_WARNING =
@@ -97,9 +97,21 @@
       confirm(`Show sizes for ${esc(poolName(pool))}?`, text, () => table.post({ cmd: 'quota' }, reload(table)));
     },
 
-    rename(table, rel) {
-      askName(`Rename ${esc(rel)}`, 'New name, relative to the pool', rel, (name) =>
-        table.post({ cmd: 'rename', rel, name }, reload(table)),
+    // The name, and the properties that have a set of values (properties.go).
+    props(table, rel) {
+      const { pool } = table;
+      const rename = (name) => table.post({ cmd: 'rename', rel, name }, reload(table));
+      table.post({ cmd: 'props', rel }, ({ props }) =>
+        askProps({ rel, pool, fs: table.data.fs, props }, (name, changed) => {
+          if (!Object.keys(changed).length) {
+            if (name != rel) rename(name);
+            return;
+          }
+          table.post({ cmd: 'setprops', rel, props: JSON.stringify(changed) }, () => {
+            table.load();
+            if (name != rel) rename(name);
+          });
+        }),
       );
     },
 

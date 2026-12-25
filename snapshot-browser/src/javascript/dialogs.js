@@ -173,6 +173,75 @@
     wirePicker(list, pool);
   }
 
+  // ---- Properties ----
+
+  // What the values do, beside them. Compression has none.
+  const SMALL = 'small random I/O, match the DB page size';
+  const MIXED = 'mixed random I/O, VM images';
+  const LARGE = 'sequential I/O, better compression ratio';
+  const HUGE = 'large sequential I/O, costly partial rewrites';
+  const HINTS = {
+    recordsize: {
+      ...{ '4K': SMALL, '8K': SMALL, '16K': SMALL, '32K': MIXED, '64K': MIXED, '128K': 'general purpose' },
+      ...{ '256K': LARGE, '512K': LARGE, '1M': LARGE, '2M': HUGE, '4M': HUGE, '8M': HUGE, '16M': HUGE },
+    },
+    atime: { on: 'metadata write on read', off: 'no access time updates' },
+    relatime: { on: 'atime updated if older than mtime/ctime or 24h', off: 'atime updated on every read' },
+    sync: {
+      standard: 'honors fsync/O_SYNC via the ZIL',
+      always: 'every write committed to the ZIL first',
+      disabled: 'ignores fsync/O_SYNC, crash loses recent txgs',
+    },
+    primarycache: { all: 'data and metadata in ARC', metadata: 'metadata only in ARC', none: 'nothing in ARC' },
+    secondarycache: { all: 'data and metadata in L2ARC', metadata: 'metadata only in L2ARC', none: 'nothing in L2ARC' },
+    xattr: {
+      on: 'the default type for this zfs version',
+      sa: 'stored as system attributes in the dnode',
+      dir: 'stored in hidden directories, extra I/O',
+      off: 'no xattrs, breaks SMB metadata',
+    },
+    snapdir: { hidden: '.zfs directory hidden', visible: '.zfs directory visible' },
+    'copy-on-write': {
+      on: 'CoW, with checksums and compression',
+      off: 'nodatacow (+C), no checksums or compression',
+    },
+  };
+  function hint(fs, name, value) {
+    if (name != 'readonly') return HINTS[name]?.[value];
+    if (value == 'off') return 'read-write';
+    return fs == 'zfs' ? 'writes fail (EROFS), zfs receive still works' : 'ro subvolume, writes fail (EROFS)';
+  }
+
+  // askProps asks for the name (not of the pool itself, rel '') and the properties, a selector
+  // each. props: [{name, value, now, options}]; '' is not set here, and now what it is then.
+  // Gives save the name and what was changed.
+  function askProps({ rel, pool, fs, props }, save) {
+    const unset = fs == 'btrfs' ? 'mount default' : rel === '' ? 'default' : 'inherit';
+    const select = ({ name, value, now, options }) => {
+      const shown = (one) => {
+        const is = one || (value === '' ? now : '');
+        const text = one || (is ? `${unset} (${is})` : unset);
+        const does = is && hint(fs, name, is);
+        return does ? `${text} \u2013 ${does}` : text;
+      };
+      return `<select data-prop="${esc(name)}">${options.map((one) => option(one, shown(one), one === value)).join('')}</select>`;
+    };
+    const rows = props.map((prop) => `<tr><td>${esc(prop.name)}:</td><td>${select(prop)}</td></tr>`);
+    const box = `<input type="text" id="sb-name" class="swal-input-show sb-name" value="${esc(rel)}">`;
+    if (rel !== '') rows.unshift(`<tr><td title="Relative to the pool">name:</td><td>${box}</td></tr>`);
+    const late = fs == 'btrfs' ? 'compression and copy-on-write' : 'compression and recordsize';
+    const text = `<div class="sb-props"><table class="sb-pick">${rows.join('')}</table></div>
+      Changes to ${late} only apply to files written from now on.`;
+    ask({ title: esc(rel || poolName(pool)), text, customClass: 'sb-pickw', confirmButtonText: 'Apply' }, () => {
+      const changed = {};
+      props.forEach(({ name, value }) => {
+        const picked = $(`.sweet-alert select[data-prop="${name}"]`).val();
+        if (picked !== value) changed[name] = picked;
+      });
+      save(($('#sb-name').val() || '').trim() || rel, changed);
+    });
+  }
+
   // ---- Replicate ----
 
   // askReplicate asks where to: a pool of the same kind here (targets) or on a
@@ -223,5 +292,5 @@
 
   Object.assign(sb, { sources, dayOptions, pickRow, picker, picked, wirePicker });
   Object.assign(sb, { addKind, askAdd });
-  Object.assign(sb, { askSnapshot, askCreate, askReplicate, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack });
+  Object.assign(sb, { askSnapshot, askCreate, askProps, askReplicate, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack });
 })();

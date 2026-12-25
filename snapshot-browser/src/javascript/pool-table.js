@@ -418,7 +418,7 @@
       if (root && this.data.quota == 'off')
         icons.send = action('quota', 'pie-chart', 'Turn on btrfs quotas to see sizes');
       if (live && !root && this.canReplicate) icons.send = action('replicate', 'clone', 'Replicate');
-      if (live && !root) icons.rename = action('rename', 'pencil', 'Rename');
+      if (live) icons.rename = action('props', 'wrench', root ? 'Properties' : 'Rename and properties');
       // Delete and Revert only in Destructive mode. Delete is grayed while
       // snapshots or others are inside it.
       if (this.data.destructive && !root && !it.store && !it.orphan) {

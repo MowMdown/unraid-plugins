@@ -56,7 +56,7 @@
       const [nameWidth, snapsWidth] = [widest('name', 400), widest('snaps', 85)];
       $find('col.c-name').css('width', `${nameWidth}px`);
       $find('col.c-snaps').css('width', `${snapsWidth}px`);
-      $find('.sb-table').css('width', `${nameWidth + snapsWidth + 870}px`);
+      $find('.sb-table').css('width', `${nameWidth + snapsWidth + 874}px`);
     },
   };
 

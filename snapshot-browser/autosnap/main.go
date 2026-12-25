@@ -200,9 +200,11 @@ var onPool = map[string]handler{
 
 	"create": create,
 	"rename": rename,
+	"props":  propsOf,
 	"delete": deleteItem,
 	"quota":  countSizes,
 
+	"setprops":     setProps,
 	"deletefolder": deleteFolder,
 
 	"snapshot":    takeOne,
