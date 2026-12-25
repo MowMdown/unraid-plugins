@@ -100,13 +100,6 @@ function cron_last($when, $t) {
   }
   return 0;
 }
-// cron_too_often: it comes again within 15 minutes, and there is one check in those.
-function cron_too_often($when) {
-  [$minutes, $hours] = cron_times($when);
-  for ($i = 1; $i < count($minutes); $i++) if ($minutes[$i] - $minutes[$i - 1] < 15) return true;
-  // From one hour into the next.
-  return 60 + $minutes[0] - end($minutes) < 15 && array_filter($hours, fn($h) => in_array(($h + 1) % 24, $hours, true));
-}
 // cron_period is the period closest to how often it comes.
 function cron_period($when) {
   [$minutes, $hours, $dates, , $weekdays] = cron_times($when);
@@ -119,14 +112,23 @@ function cron_period($when) {
 }
 
 // sanoid_cron_file writes the cron line that runs sanoid, there only while a
-// pool is left to it and there is a cron schedule. update_cron puts it in the
-// crontab.
+// pool is left to it and there is a cron schedule.
 function sanoid_cron_file() {
-  $file = CONFIG.'/sanoid.cron';
   $set = settings();
-  if (!$set['sanoid'] || $set['sanoid_cron'] === '') return !file_exists($file) || @unlink($file);
-  $line = "# snapshot-browser runs sanoid\n".cron_days($set['sanoid_cron']).' '.SCRIPTS."/autosanoid --quiet >/dev/null 2>&1\n";
-  return @file_put_contents($file, $line) === strlen($line);
+  return cron_file('sanoid', $set['sanoid'] && $set['sanoid_cron'] !== '' ? [[$set['sanoid_cron'], 'autosanoid']] : []);
+}
+// cron_file writes $name.cron with $lines, each [cron schedule, script with its
+// options], or removes it when there are none. update_cron puts it in the crontab.
+function cron_file($name, $lines) {
+  $file = CONFIG."/$name.cron";
+  if (!$lines) return !file_exists($file) || @unlink($file);
+  $text = "# snapshot-browser runs $name\n";
+  foreach ($lines as [$when, $script]) $text .= cron_days($when).' '.SCRIPTS."/$script --quiet >/dev/null 2>&1\n";
+  return @file_put_contents($file, $text) === strlen($text);
+}
+// update_cron: with bash, as Unraid's script has no valid #! line to start it by.
+function update_cron() {
+  if (run(['bash', '/usr/local/sbin/update_cron'])[0] != 0) fail('Saved, but the crontab could not be updated');
 }
 
 // ini_sections reads the kind of file sanoid uses: section => [key => value],

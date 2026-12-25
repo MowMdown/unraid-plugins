@@ -1,6 +1,7 @@
 <?php
 // Schedules: snapshots (scripts/autosnap) and replications
-// (scripts/autorepl), both run by cron every 15 minutes. Part of lib.php.
+// (scripts/autorepl), both run by cron every 15 minutes; a replication on a cron
+// schedule of its own is run by that. Part of lib.php.
 // A snapshot schedule names a subvolume/dataset and how many snapshots of
 // each period to keep. Only snapshots named autosnap_<stamp>_<period> are
 // ever taken or pruned, the names sanoid uses too, so manual snapshots are
@@ -17,8 +18,6 @@ const EVERY = ['frequent', 'hourly', 'daily', 'weekly', 'monthly', 'script'];
 function every_ok($every) { return in_array($every, EVERY, true) || is_string($every) && cron_ok($every); }
 // every_period is what the autosnaps it takes are marked with.
 function every_period($every) { return cron_ok($every) ? cron_period($every) : ($every === 'script' ? 'daily' : $every); }
-// every_since is when it last had to run, up to $t.
-function every_since($every, $t) { return cron_ok($every) ? cron_last($every, $t) : period_start($every, $t); }
 
 // Default policies (autosnap_ keep counts), used until the user saves
 // their own.
@@ -79,10 +78,35 @@ function repl_job($r) {
 }
 // repl_key names a replication schedule: pool/rel>target.
 function repl_key($r) { return label($r['pool'], $r['rel']).'>'.$r['target']; }
+// repl_args names it for --job: source:<pool>/<rel>, then target:<pool> or
+// remote:<server>/<pool>. repl_named gives the key for those two, '' for a mistake.
+function repl_args($r) {
+  $remote = remote_target($r['target']);
+  return ['source:'.label($r['pool'], $r['rel']), $remote ? 'remote:'.implode('/', $remote) : "target:$r[target]"];
+}
+function repl_named($source, $target) {
+  if (!preg_match('#^source:(.+)$#D', $source, $from) || !preg_match('#^(?:target:([^:]+)|remote:([^:/]+)/([^:]+))$#D', $target, $to)) return '';
+  return "$from[1]>".($to[1] !== '' ? $to[1] : "remote:$to[2]:$to[3]");
+}
+// repl_lock is the name of the lock a run of $key holds, so it never runs twice
+// at a time. repl_running: one does now.
+function repl_lock($key) { return 'snapshot-browser-autorepl-'.md5($key); }
+function repl_running($key) {
+  $lock = @fopen('/var/run/'.repl_lock($key).'.lock', 'r');
+  return $lock && !flock($lock, LOCK_SH | LOCK_NB);
+}
+// repl_cron_file writes the cron lines of the replications with a cron schedule.
+function repl_cron_file() {
+  $lines = [];
+  foreach (schedules()['repls'] as $r) if ($r['enabled'] && cron_ok($r['every']))
+    $lines[] = [$r['every'], 'autorepl --cron --job '.implode(' ', array_map('escapeshellarg', repl_args($r)))];
+  return cron_file('replications', $lines);
+}
 
-// repl_covers: replication schedule $r sends $rel on $pool.
+// repl_covers: replication schedule $r sends $rel on $pool. Never the top of the
+// pool: a whole pool ('') is all that is in it.
 function repl_covers($r, $pool, $rel) {
-  return $r['pool'] === $pool && ($r['rel'] === $rel || $r['recursive'] && ($r['rel'] === '' || strpos($rel, "$r[rel]/") === 0));
+  return $rel !== '' && $r['pool'] === $pool && ($r['rel'] === $rel || $r['recursive'] && ($r['rel'] === '' || strpos($rel, "$r[rel]/") === 0));
 }
 
 // save_schedules checks the lists from the Schedules tab and saves them.
@@ -124,9 +148,8 @@ function repl_checked($r, $policies) {
   $target = $remote ? remote_name_ok($remote[0]) && valid_pool($remote[1])
     : valid_pool($r['target']) && $r['target'] !== $r['pool'];
   if ($r['rel'] !== '' && !valid_rel($r['rel'])) throw new RuntimeException("$label: ".NAME_RULE);
-  if (!valid_pool($r['pool']) || $r['rel'] === '' || !$target) throw new RuntimeException("Bad replication: $label");
-  if ($r['every'] !== $every || !every_since($every, time())) throw new RuntimeException("Bad period for $label: ".(is_string($every) ? $every : ''));
-  if (cron_ok($every) && cron_too_often($every)) throw new RuntimeException("$label: $every cannot run more than every 15 minutes");
+  if (!valid_pool($r['pool']) || $r['rel'] === '' && !$r['recursive'] || !$target) throw new RuntimeException("Bad replication: $label");
+  if ($r['every'] !== $every || cron_ok($every) && !cron_last($every, time())) throw new RuntimeException("Bad period for $label: ".(is_string($every) ? $every : ''));
   if ($r['dst'] !== 'mirror' && !isset($policies[$r['dst']]))
     throw new RuntimeException("$label keeps policy $r[dst] on the target, which does not exist");
   return $r;
@@ -226,7 +249,7 @@ function short_name($name) { return (bool)preg_match('/^autosnap_\d{8}-\d{6}_[a-
 
 function autosnap_parse($name, $taken = null) {
   // A base on btrfs counts as the autosnap it is.
-  if (base_for($name)) $name = own_name($name);
+  $name = unbased($name);
   if (!preg_match('/^autosnap_'.STAMP.'_([a-z]+)$/', $name, $m)) return null;
   $p = $m[2] == 'frequently' ? 'frequent' : $m[2];
   if (!in_array($p, PERIODS, true)) $p = array_search($p, SUFFIX, true);

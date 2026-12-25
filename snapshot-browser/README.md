@@ -12,13 +12,16 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   both kinds of pools are listed) above the table. New ones get the
   owner and permissions of an Unraid share (nobody:users, 777)
 - Rename; take and rename snapshots
+- Point at the icon of a subvolume or snapshot to see its UUID, its parent's and
+  the one it was received from (on zfs its GUID).
 - **Hold** a snapshot (the pin; held ones show orange) so Prune, schedules and
   Delete leave it alone until it is released.
   - zfs: a `zfs hold` tagged `snapshot-browser:manual`, so `zfs destroy` refuses
     it too
   - btrfs has no holds, so it is renamed: `autosnap_<time>_h` becomes
     `hold_<time>_h`, any other `<name>` becomes `hold_<name>`, and Release gives
-    the old name back. Only this plugin goes by it: `btrfs subvolume delete`
+    the old name back. A replication base keeps its pool: `base_<time>_h_<pool>`
+    becomes `hold_<time>_h_<pool>`, until a newer one was sent there. Only this plugin goes by it: `btrfs subvolume delete`
     still works. A held one takes none of the policy's counts, and once released
     the schedule prunes it as any other. One not replicated yet isn't sent while
     held. Deleting the subvolume leaves it, and Import Subvolume can use it
@@ -153,12 +156,16 @@ the newest of theirs. A copy keeps its `autosnap_` name.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, frequently (every 15 minutes), hourly, daily, weekly, monthly or
-on a cron schedule of your own (at most every 15 minutes), optionally recursive. The same
+on a cron schedule of your own, optionally recursive (a child with its own enabled
+row to that target goes by that one). A whole pool as the source sends everything in
+it, each to its own name, but not files at the top of the pool. The same
 cron check runs it (`scripts/autorepl`) after the snapshots are taken, in the
 background and with its own lock, so a long send never holds
 up snapshots. Each one runs once its period has begun and sends the source's
 new autosnaps, under the same names; one that is pruned while it waits to be
-sent is skipped. The target's **Prune
+sent is skipped. One on its own cron schedule is a cron job of its own
+(`replications.cron`), which waits for no check and no other replication; like one started by hand or by a
+script, it runs the snapshot check itself first, so what is due gets sent. The target's **Prune
 policy** keeps the copies the source still has (Mirror source) or its own
 counts per period; a snapshot schedule on the target never prunes received
 copies. The shared replication base is never deleted on either end, nor is a
@@ -171,8 +178,9 @@ Apply and Reset. Log (its own tab):
 `/boot/config/plugins/snapshot-browser/schedules.json` (kept on uninstall).
 Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
 `scripts/autosanoid [--dry-run]`,
-`scripts/autorepl [--dry-run] [--job 'pool/name>target']`. With
-`--job` a replication waits for one that is still running, and exits with 0 only
+`scripts/autorepl [--dry-run] [--job source:pool/name target:pool]`, with
+`remote:server/pool` for a target on a remote server and `source:pool` for a whole pool. With
+`--job` a replication waits while that same one is still running, and exits with 0 only
 when everything was sent and pruned; a mistake in the call exits with 1. One with send interval **user script** runs only that
 way, from a script of your own; the terminal icon by it shows the command.
 

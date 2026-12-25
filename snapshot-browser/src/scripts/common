@@ -72,7 +72,8 @@ drop_partial() {
             local ds=${partial%@*}
             zfs destroy "$partial"
             zfs rollback "$(zfs list -H -o name -t snapshot -S createtxg -d 1 "$ds" | head -1)"
-        else
+        # Not with copies of its children in it, sent at the same time.
+        elif [ "$(zfs list -H -o name -t filesystem -d 1 "$partial" | wc -l)" -eq 1 ]; then
             zfs destroy -r "$partial"
         fi
     fi
@@ -122,12 +123,13 @@ snaps_here() {
 # or as Unraid makes a share's folder when there is none.
 mkmirror() {
     local dir="/mnt/$1/.snapshots" ref="/mnt/${3:-$1}" part
-    [ -e "$dir" ] || btrfs subvolume create "$dir" >/dev/null || return 1
+    # Another replication may make them at the same time.
+    [ -e "$dir" ] || btrfs subvolume create "$dir" >/dev/null || [ -e "$dir" ] || return 1
     local IFS=/
     for part in $2; do
         dir="$dir/$part" ref="$ref/$part"
         [ -d "$dir" ] && continue
-        mkdir "$dir" || return 1
+        mkdir "$dir" || [ -d "$dir" ] || return 1
         if [ -d "$ref" ]; then chown --reference="$ref" "$dir" && chmod --reference="$ref" "$dir"
         else chown nobody:users "$dir" && chmod 777 "$dir"; fi
     done
@@ -188,7 +190,7 @@ deleted_here() {
 path_now() {
     local name own
     own=$(own_name "$1")
-    for name in "$(name_now "$1")" "hold_${own#autosnap_}" "autosnap_${own#hold_}" "${own#hold_}"; do
+    for name in "$(name_now "$1")" "$(name_now "hold_${own#autosnap_}")" "$(name_now "autosnap_${own#hold_}")" "${own#hold_}"; do
         [ -e "$sdir/$name" ] && { echo "$sdir/$name"; return; }
     done
     echo "$sdir/$1"
@@ -197,54 +199,60 @@ path_now() {
 # ---- Bases on btrfs ----
 # What the next send to a pool builds on is named base_<time>_<period>_<pool>
 # here, so that no schedule prunes it while that pool or server is away
-# (include/holds.php). One that is it for two: base_..._<pool>+<pool>.
+# (include/holds.php). One that is it for two: base_..._<pool>+<pool>. While held
+# it is hold_<time>_<period>_<pool>.
 
-# own_name <snapshot>: its name without that, autosnap_<time>_<period>.
+# own_name <snapshot>: its name without that, autosnap_<time>_<period> (hold_... when held).
 own_name() {
-    if [[ $1 =~ ^base_([0-9]{8}-[0-9]{6}_[a-z]+)_. ]]; then echo "autosnap_${BASH_REMATCH[1]}"; else echo "$1"; fi
+    if [[ $1 =~ ^(base|hold)_([0-9]{8}-[0-9]{6}_[a-z]+)_. ]]; then
+        if [ "${BASH_REMATCH[1]}" = hold ]; then echo "hold_${BASH_REMATCH[2]}"; else echo "autosnap_${BASH_REMATCH[2]}"; fi
+    else echo "$1"; fi
 }
 # name_now <snapshot>: its name now, which another replication may have changed.
 name_now() {
     local own path
     if [ "$fs" = btrfs ] && [ ! -e "$sdir/$1" ]; then
         own=$(own_name "$1")
-        for path in "$sdir/$own" "$sdir/base_${own#autosnap_}_"*; do
-            [ -e "$path" ] && { echo "${path##*/}"; return; }
+        for path in "$sdir/$own" "$sdir/base_${own#autosnap_}_"* "$sdir/${own}_"*; do
+            [ -e "$path" ] && [ "$(own_name "${path##*/}")" = "$own" ] && { echo "${path##*/}"; return; }
         done
     fi
     echo "$1"
 }
 # base_for <snapshot>: the pools it is the base for, joined with a +.
-base_for() { [ "$(own_name "$1")" = "$1" ] || echo "${1#base_*_*_}"; }
+base_for() { [ "$(own_name "$1")" = "$1" ] || echo "${1#*_*_*_}"; }
 # name_base <snapshot> <pools>: renames it to be the base for those.
 name_base() {
     local to
     to=$(own_name "$1")
-    [ -z "$2" ] || to="base_${to#autosnap_}_$2"
+    [ -z "$2" ] || to="${to/#autosnap_/base_}_$2"
     [ "$to" = "$1" ] || [ -e "$sdir/$to" ] || mv "$sdir/$1" "$sdir/$to" || say "Could not rename $1 to $to"
 }
 # mark_base <snapshot> <the one before> <pool>: the snapshot has arrived, so it
 # is the base for <pool> from now on, and only then the one before no longer is.
 # SB_SAME is how many targets have a pool of that name: with more than one, each
 # keeps its base, and never fewer than the oldest and the newest stay.
+# Several replications can go at once, so one at a time does this.
 mark_base() {
-    local new prev pool=${3##*/} pools name path others=() n had=0
+    flock 7
+    local new prev pool=${3##*/} pools name name_own path others=() n had=0
     if [ "$fs" != btrfs ] || [ -n "$older" ]; then return 0; fi
-    new=$(name_now "$1") prev=$(own_name "$2")
+    new=$(path_now "$1") prev=$(own_name "$2")
+    new=${new##*/}
     [[ $(own_name "$new") =~ ^autosnap_[0-9]{8}-[0-9]{6}_[a-z]+$ ]] || return 0
     pools=$(base_for "$new")
     if [[ +$pools+ == *"+$pool+"* ]]; then had=1; else name_base "$new" "${pools:+$pools+}$pool"; fi
-    # Oldest first, as the names sort.
-    for path in "$sdir"/base_*; do
-        name=${path##*/}
+    # Oldest first, as the times in their names sort.
+    while read -r name; do
         [ "$(own_name "$name")" = "$(own_name "$new")" ] && continue
         [[ +$(base_for "$name")+ == *"+$pool+"* ]] && others+=("$name")
-    done
+    done < <(for path in "$sdir"/base_* "$sdir"/hold_*; do echo "${path##*/}"; done | sort -t_ -k2)
     n=${#others[@]}
     # As many bases as targets: each has its own, so the one before was only this one's.
     if [ $((n + had)) -ge "${SB_SAME:-1}" ]; then
         for name in "${others[@]}"; do
-            [ "$(own_name "$name")" = "$prev" ] && not_base "$name" "$pool" && n=$((n - 1))
+            name_own=$(own_name "$name")
+            [ "${name_own#*_}" = "${prev#*_}" ] && not_base "$name" "$pool" && n=$((n - 1))
         done
     fi
     while [ "$n" -ge "${SB_SAME:-1}" ] && [ "$n" -gt 0 ]; do
@@ -254,7 +262,7 @@ mark_base() {
         not_base "$name" "$pool"
         n=$((n - 1))
     done
-}
+} 7>/var/run/snapshot-browser-bases.lock
 # not_base <snapshot> <pool>: it is no longer the base for <pool>.
 not_base() {
     local pools
@@ -272,6 +280,12 @@ skip_deleted() {
     [ "$1" != "$want" ] || fail "$1 was deleted or renamed here before it could be sent"
     say "  skipped $1: deleted or renamed here before it could be sent"
 }
+# only_one <source> <target>: one at a time for each two (a scheduled run and one
+# started by hand). The lock is held until the script ends.
+only_one() {
+    exec 8>"/var/run/snapshot-browser-remote-$(printf '%s' "$1>$2" | md5sum | cut -c1-16).lock"
+    flock -n 8 || fail "a replication of $1 to $2 is already running"
+}
 # take_autosnap <suffix>: takes one now, to be sent. Named as autosnap_name()
 # in schedules.php does: on zfs like sanoid.
 take_autosnap() {
@@ -282,12 +296,16 @@ take_autosnap() {
             w) period=weekly ;; m) period=monthly ;; y) period=yearly ;;
             *) fail "bad suffix $1" ;;
         esac
-        name="autosnap_$(date +%Y-%m-%d_%H:%M:%S)_$period"
-        zfs snapshot "$src@$name" || fail "snapshot $src@$name"
+        while name="autosnap_$(date +%Y-%m-%d_%H:%M:%S)_$period"; ! zfs snapshot "$src@$name"; do
+            zfs list -H "$src@$name" >/dev/null 2>&1 || fail "snapshot $src@$name"
+            sleep 1  # another replication took one this very second
+        done
         made="$src@$name"
     else
-        name="autosnap_$(date +%Y%m%d-%H%M%S)_$1"
-        btrfs subvolume snapshot -r "$src" "$sdir/$name" >/dev/null || fail "snapshot $sdir/$name"
+        while name="autosnap_$(date +%Y%m%d-%H%M%S)_$1"; ! btrfs subvolume snapshot -r "$src" "$sdir/$name" >/dev/null; do
+            [ -e "$sdir/$name" ] || fail "snapshot $sdir/$name"
+            sleep 1
+        done
         made="$sdir/$name"
         btrfs filesystem sync "/mnt/$spool"
     fi

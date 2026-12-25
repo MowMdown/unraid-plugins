@@ -24,7 +24,7 @@ $(() => {
   // ---- How things show ----
 
   const label = (job) => poolName(job.pool) + (job.rel === '' ? '' : `/${job.rel}`);
-  // Names as the scripts know them (--job, replstate): the full pool id,
+  // Names as the scripts know them (replstate): the full pool id,
   // disks/ included (label and repl_key in PHP).
   const jobKey = (job) => job.pool + (job.rel === '' ? '' : `/${job.rel}`);
   const replKey = (repl) => `${jobKey(repl)}>${repl.target}`;
@@ -120,15 +120,17 @@ $(() => {
     const prune = ['mirror', ...Object.keys(edited.policies)];
     if (!prune.includes(repl.dst)) prune.push(repl.dst);
     const select = (field, options) => `<td><select data-field="${field}">${options.join('')}</select></td>`;
-    const recursive =
-      'Also every child under it, each sent on its own, except received copies and anything under Exclusions';
+    const whole = repl.rel === '';
+    const recursive = whole
+      ? 'Everything in the pool, each sent on its own, except received copies and anything under Exclusions'
+      : 'Also every child under it, each sent on its own, except received copies and anything under Exclusions';
     return `<tr data-i="${i}">${checkbox('enabled', repl.enabled)}
-      <td>${esc(label(repl))}${sourceNote(repl)}</td><td>${icon('long-arrow-right')}</td>
+      <td>${esc(label(repl))}${whole ? ' (whole pool)' : ''}${sourceNote(repl)}</td><td>${icon('long-arrow-right')}</td>
       ${select(
         'target',
         targets.map((t) => option(t, targetName(t), t == repl.target)),
       )}
-      ${checkbox('recursive', repl.recursive, recursive)}
+      ${whole ? checkbox('recursive', true, recursive).replace('<input', '<input disabled') : checkbox('recursive', repl.recursive, recursive)}
       ${checkbox('quiet', repl.quiet, 'Skip while the source or target disks sleep')}
       <td><select data-field="every">${Object.keys(EVERY).map((e) => option(e, EVERY[e], e == repl.every)).join('')}
         ${option('custom', 'custom (cron)', !EVERY[repl.every])}</select>${EVERY[repl.every] ? '' : cronInput(repl.every)}
@@ -142,7 +144,8 @@ $(() => {
         ${button('remove', 'trash', 'Remove replication schedule (the replications stay)')}</td>
       <td>${lastRun(repl)}</td></tr>`;
   }
-  // A field for each part of a cron schedule, and what it comes to in words.
+  // A field for each part of a cron schedule, and what it comes to in words. readCron
+  // gives what is in them, after a change in one.
   function cronInput(when) {
     const parts = when.split(' ');
     const field = (name, i) => {
@@ -153,10 +156,24 @@ $(() => {
     return `<div class="cron">${['Minute', 'Hour', 'Day', 'Month', 'Weekday'].map(field).join('')}</div>
       <div class="sbs-when">${cronNote(when)}</div>`;
   }
+  function readCron(field) {
+    const $fields = $(field).closest('.cron').find('input');
+    // A whole schedule pasted into one goes into all five.
+    const pasted = field.value.trim().split(/\s+/);
+    if (pasted.length == 5) $fields.each((i, one) => $(one).val(pasted[i]));
+    return $fields.get().map((one) => one.value.replace(/\s/g, '')).join(' ');
+  }
   const cronNote = (when) => (cronBad(when) ? warning('', cronBad(when)) : `runs ${cronText(when)}`);
+  // What a replication sends: for a whole pool, all that is in it.
+  const sourcesOf = ({ pool, rel }) =>
+    (rel === '' ? (server.pools[pool]?.rels || []).filter((one) => one !== '') : [rel]).map((one) => ({ pool, rel: one }));
   // What the source of a replication keeps when no snapshot schedule prunes it.
   function sourceNote(repl) {
     if (bySanoid(repl.pool)) return '';
+    if (repl.rel === '') {
+      const rels = sourcesOf(repl).filter((one) => !scheduleOf(saved.jobs, one)?.enabled);
+      return rels.length ? warning(`No snapshot schedule is on for ${esc(rels.map((one) => one.rel).join(', '))}, so their autosnaps are never pruned.`) : '';
+    }
     const job = scheduleOf(saved.jobs, repl);
     if (job?.enabled) return '';
     const name = esc(label(repl));
@@ -168,7 +185,7 @@ $(() => {
   }
   function lastRun(repl) {
     const last = server.replstate?.[replKey(repl)];
-    if (server.replrunning && server.replrunning == replKey(repl)) return `${icon('spinner fa-spin')} running`;
+    if (server.replrunning.includes(replKey(repl))) return `${icon('spinner fa-spin')} running`;
     if (!last) return '<span class="sbs-empty">never</span>';
     const mark = last.ok ? icon('check', 'style="color:#3c3"') : icon('exclamation-triangle sb-warn');
     const took = last.secs >= 60 ? `, ${Math.round(last.secs / 60)} min` : '';
@@ -225,9 +242,9 @@ $(() => {
   }
   function fillReplRels() {
     const pool = $('#sbr-pool').val();
-    const rels = (server.pools[pool]?.rels || []).filter((rel) => rel !== '');
+    const rels = server.pools[pool]?.rels || [];
     const targets = targetsOf(pool);
-    $('#sbr-rel').html(rels.map((rel) => option(rel, rel)).join(''));
+    $('#sbr-rel').html(rels.map((rel) => option(rel, rel || '(whole pool)')).join(''));
     $('#sbr-target').html(targets.map((t) => option(t, targetName(t))).join(''));
     $('#sbr-add').prop('disabled', !rels.length || !targets.length);
   }
@@ -242,11 +259,13 @@ $(() => {
   });
   $('#sbr-add').click(() => {
     const target = $('#sbr-target').val();
+    const rel = $('#sbr-rel').val();
     const repl = {
       pool: $('#sbr-pool').val(),
-      rel: $('#sbr-rel').val(),
+      rel,
       target,
       ...NEW,
+      recursive: rel === '',
       every: 'daily',
       dst: 'mirror',
     };
@@ -279,14 +298,9 @@ $(() => {
     }),
   );
   $('#sbs-repls').on('input', '.cron input', (e) => {
-    const $cell = $(e.target).closest('td');
-    const $fields = $cell.find('.cron input');
-    // A whole schedule pasted into one goes into all five.
-    const pasted = e.target.value.trim().split(/\s+/);
-    if (pasted.length == 5) $fields.each((i, field) => $(field).val(pasted[i]));
-    const every = $fields.get().map((field) => field.value.replace(/\s/g, '')).join(' ');
+    const every = readCron(e.target);
     edited.repls[rowIndex(e.target)].every = every;
-    $cell.find('.sbs-when').html(cronNote(every));
+    $(e.target).closest('td').find('.sbs-when').html(cronNote(every));
     showChanges();
   });
   // Counts: a policy's, or a custom schedule's own. Only digits go in, typed or pasted.
@@ -326,14 +340,45 @@ $(() => {
 
   // showOutput: what the run or preview printed. type: the popup's when it
   // went well.
-  function showOutput(title, type, reply) {
-    const text = `<pre class="sb-output">${esc(reply.out)}</pre>`;
+  function showOutput(title, type, reply, html = esc(reply.out)) {
+    const text = `<pre class="sb-output">${html}</pre>`;
     later(() => swal({ title, type: reply.ok ? type : 'error', html: true, text }));
+  }
+  // planHtml: what a dry run printed, as lists. about: the name its lines start with. A line
+  // that isn't known shows as it is.
+  function planHtml(out, about) {
+    const sends = [];
+    const takes = [];
+    const gone = {}; // where: the snapshots
+    const other = [];
+    let ok = false;
+    out.split('\n').forEach((line) => {
+      const said = line.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /, '');
+      const text = said.startsWith(`${about}: `) ? said.slice(about.length + 2) : said;
+      const [, does, what] = /^(replicate|take|prune|ok,) (.+)$/.exec(text) || [];
+      if (does == 'replicate') sends.push(what);
+      else if (does == 'take') takes.push(what);
+      else if (does == 'prune') {
+        const [snap, where = about] = what.split(' @ ').reverse();
+        (gone[where] ??= []).push(snap);
+      } else if (does) ok = true;
+      else if (text) other.push(text);
+    });
+    const list = (title, items) => `<b>${esc(title)}</b>\n${items.map((item) => `  ${esc(item)}`).join('\n')}`;
+    const parts = Object.entries(gone).map(([where, snaps]) => list(`Deletes ${snaps.length} from ${where}`, snaps));
+    if (ok && !parts.length) parts.push('<b>Deletes nothing</b>');
+    if (sends.length) parts.unshift(list('Sends the new snapshots of', sends));
+    else if (takes.length) parts.unshift(list('Takes', takes));
+    else if (ok) parts.unshift('<b>Takes nothing</b>, none are due');
+    if (other.length) parts.unshift(esc(other.join('\n')));
+    return parts.join('\n\n');
   }
   function runJob(job, preview) {
     const args = { cmd: 'runschedule', job: jobKey(job) };
     if (preview) {
-      post({ ...args, dry: 1 }, (reply) => showOutput(`Preview of ${esc(label(job))}`, 'info', reply));
+      post({ ...args, dry: 1 }, (reply) => {
+        showOutput(`Preview of ${esc(label(job))}`, 'info', reply, planHtml(reply.out, jobKey(job)));
+      });
       return;
     }
     const text = `Takes the autosnap_ snapshots that are due and deletes the ones past the keep counts
@@ -346,7 +391,10 @@ $(() => {
     const name = `${label(repl)} to ${targetName(repl.target)}`;
     const args = { cmd: 'runrepl', job: replKey(repl) };
     if (preview) {
-      post({ ...args, dry: 1 }, (reply) => showOutput(`Preview of ${esc(name)}`, 'info', reply));
+      const about = `${jobKey(repl)} -> ${repl.target.replace(/^remote:([^:]+):/, '$1/')}`;
+      post({ ...args, dry: 1 }, (reply) => {
+        showOutput(`Preview of ${esc(name)}`, 'info', reply, planHtml(reply.out, about));
+      });
       return;
     }
     const keeps = repl.dst == 'mirror' ? `mirror ${poolName(repl.pool)}` : `policy ${repl.dst}`;
@@ -360,9 +408,15 @@ $(() => {
       }),
     );
   }
+  // The names as --job takes them (repl_args in schedules.php), quoted when they have a space.
+  function commandOf(repl) {
+    const m = /^remote:([^:]+):(.+)$/.exec(repl.target);
+    const names = [`source:${jobKey(repl)}`, m ? `remote:${m[1]}/${m[2]}` : `target:${repl.target}`];
+    return `${COMMAND} ${names.map((name) => (name.includes(' ') ? `'${name}'` : name)).join(' ')} --quiet >/dev/null 2>&1`;
+  }
   function showCommand(repl) {
-    const text = `<pre class="sb-output">${esc(`${COMMAND} '${replKey(repl)}'`)}</pre>
-      It waits for a replication that is still running, and exits with 0 only when everything was sent and pruned.`;
+    const text = `<pre class="sb-output">${esc(commandOf(repl))}</pre>
+      It waits when this same replication is still running, and exits with 0 only when everything was sent and pruned.`;
     swal({ title: 'Send from a user script', html: true, text });
   }
   [
@@ -461,7 +515,9 @@ $(() => {
     const text = `${lines.join('<br>') || 'none'}<br><br>The next check (every 15 minutes) takes what is due, then
       deletes autosnap_ snapshots past these counts, never a replication base.`;
     // Nothing prunes a source that is still replicated without one.
-    const lost = next.repls.filter((r) => r.enabled && scheduleOf(saved.jobs, r) && !scheduleOf(next.jobs, r));
+    const lost = next.repls.filter(
+      (r) => r.enabled && sourcesOf(r).some((one) => scheduleOf(saved.jobs, one) && !scheduleOf(next.jobs, one)),
+    );
     return {
       title: 'Apply scheduled snapshots?',
       type: lost.length ? 'warning' : 'info',
@@ -491,11 +547,18 @@ $(() => {
       return `<b>${esc(label(repl))}</b> → <b>${esc(targetName(repl.target))}</b>${repl.recursive ? ' (recursive)' : ''}:
         ${esc(what.join(', '))}`;
     });
-    return {
-      title: 'Apply scheduled replication?',
-      text: `${lines.join('<br>') || 'none'}<br><br>The next check (every 15 minutes) sends what is due, then prunes,
-        never a replication base.`,
-    };
+    return { title: 'Apply scheduled replication?', text: `${lines.join('<br>') || 'none'}<br><br>${whenText(edited.repls)}` };
+  }
+  // When the ones that are on run, by the kinds there are.
+  function whenText(repls) {
+    const on = repls.filter((repl) => repl.enabled).map(({ every }) => (every == 'script' || !EVERY[every] ? every : ''));
+    if (!on.length) return 'None are on, so nothing is sent.';
+    const when = [
+      on.includes('') && 'The next check (every 15 minutes) sends what is due.',
+      on.some((every) => !EVERY[every] && every) && 'Custom ones run at their own cron times.',
+      on.includes('script') && 'User script ones run when your script starts them.',
+    ];
+    return [...when.filter(Boolean), 'Each run then prunes the target, never a replication base.'].join('<br>');
   }
 
   // ---- Sanoid ----
@@ -539,11 +602,7 @@ $(() => {
     });
   // cronBad says what is wrong with one ('' when nothing is).
   function cronBad(when) {
-    if (!when || !cronOk(when)) return 'Not a cron schedule';
-    const [minutes, hours] = cronTimes(when);
-    const nextHour = hours.some((h) => hours.includes((h + 1) % 24));
-    const close = minutes.some((m, i) => (i ? m - minutes[i - 1] : nextHour ? m + 60 - minutes.at(-1) : 60) < 15);
-    return close ? 'Cannot run more than every 15 minutes' : '';
+    return when && cronOk(when) ? '' : 'Not a cron schedule';
   }
   // cronText says in words when a good one runs: every day at 4:00, or every Monday
   // and Wednesday every 20 minutes.
@@ -596,16 +655,14 @@ $(() => {
     } else if (some) days = `${days || 'every day'} in ${some}`;
     return `${days || (often ? '' : 'every day')} ${time}`.trim();
   }
-  function checkCron() {
-    const ok = cronOk(typed('#sbz-cron'));
-    $('#sbz-badcron').html(ok ? '' : warning('Five fields of numbers, * / - and , such as */15 * * * *', 'not a cron schedule'));
-    return ok;
-  }
+  // When sanoid runs, as the fields have it: '' with all of them empty.
+  let sanoidCron = '';
+  const showWhen = () => $('#sbz-cron .sbs-when').html(sanoidCron ? cronNote(sanoidCron) : 'empty: not run from here');
   // The path of sanoid.conf and the cron schedule matter only with a pool left
   // to sanoid.
   const showPath = () =>
     $('#sbz-path,#sbz-when').toggle(
-      sanoidPicked().length > 0 || typed('#sbz-conf') != sanoid.conf || typed('#sbz-cron') != sanoid.cron,
+      sanoidPicked().length > 0 || typed('#sbz-conf') != sanoid.conf || sanoidCron != sanoid.cron,
     );
   function showSanoid() {
     const { sanoid: pools, sanoid_conf: conf, sanoid_cron: cron } = server.settings;
@@ -618,8 +675,9 @@ $(() => {
         ${option('sanoid', 'sanoid', pools.includes(id))}</select></td></tr>`;
     $('#sbz-pools tbody').html(ids.map(row).join(''));
     $('#sbz-conf').val(conf);
-    $('#sbz-cron').val(cron);
-    checkCron();
+    sanoidCron = cron;
+    $('#sbz-cron').html(cronInput(cron));
+    showWhen();
     showPath();
     $('#sbz').toggle(ids.length > 0);
     $('#sbz-save,#sbz-undo').prop('disabled', true);
@@ -627,12 +685,16 @@ $(() => {
   const sanoidChanged = () =>
     !!sanoid &&
     (typed('#sbz-conf') != sanoid.conf ||
-      typed('#sbz-cron') != sanoid.cron ||
+      sanoidCron != sanoid.cron ||
       [...sanoidPicked()].sort().join('\n') != [...sanoid.pools].sort().join('\n'));
-  $('#sbz').on('input change', 'select,#sbz-conf,#sbz-cron', () => {
+  $('#sbz').on('input', '.cron input', (e) => {
+    sanoidCron = readCron(e.target).trim();
+    showWhen();
+  });
+  $('#sbz').on('input change', 'select,#sbz-conf,.cron input', () => {
     showPath();
     $('#sbz-undo').prop('disabled', !sanoidChanged());
-    $('#sbz-save').prop('disabled', !checkCron() || !sanoidChanged());
+    $('#sbz-save').prop('disabled', !cronOk(sanoidCron) || !sanoidChanged());
   });
   $('#sbz-undo').click(showSanoid);
   // Unraid's file picker, opened by a click in the path: only files named
@@ -724,7 +786,7 @@ $(() => {
     });
   });
   $('#sbz-save').click(() => {
-    const sent = { conf: typed('#sbz-conf'), cron: typed('#sbz-cron') };
+    const sent = { conf: typed('#sbz-conf'), cron: sanoidCron };
     post({ cmd: 'sanoid', pools: JSON.stringify(sanoidPicked()), ...sent }, () => {
       reloadTables();
       sanoid = null;

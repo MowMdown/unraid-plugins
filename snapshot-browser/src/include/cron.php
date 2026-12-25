@@ -3,22 +3,27 @@
 // and stopping, and pruning.
 //   -n, --dry-run   say what would be done, change nothing
 //   --job <name>    one saved schedule now, due or not, even one that is off
+//                   (autorepl: source:<pool>/<name> target:<pool>, or
+//                   source:<pool>/<name> remote:<server>/<pool>)
+//   --cron          autorepl: that one is run by its own cron schedule
 //   --quiet         no output but the log (cron)
 define('SNAPSHOT_BROWSER_CLI', 1);
 require_once __DIR__.'/lib.php';
 
 const LOG = '/var/log/snapshot-browser-autosnap.log';
-$dry = $quiet = false;
+$dry = $quiet = $cron = false;
+$repl = basename($argv[0]) == 'autorepl';
 $only = null;
 // A mistake must not pass for a run of cron: a script goes by the exit code.
 for ($i = 1; $i < count($argv); $i++) {
   if ($argv[$i] === '-n' || $argv[$i] === '--dry-run') $dry = true;
   elseif ($argv[$i] === '--quiet') $quiet = true;
-  elseif ($argv[$i] === '--job') $only = $argv[++$i] ?? '';
-  elseif (strpos($argv[$i], '--job=') === 0) $only = substr($argv[$i], 6);
+  elseif ($argv[$i] === '--cron' && $repl) $cron = true;
+  elseif ($argv[$i] === '--job') $only = $repl ? repl_named($argv[++$i] ?? '', $argv[++$i] ?? '') : $argv[++$i] ?? '';
+  elseif (strpos($argv[$i], '--job=') === 0 && !$repl) $only = substr($argv[$i], 6);
   elseif ($argv[$i] !== '--cron-file' || basename($argv[0]) != 'autosanoid') $only = '';
   if ($only === '') {
-    fwrite(STDERR, 'Use --job '.(basename($argv[0]) == 'autorepl' ? "'POOL/NAME>TARGET'" : "'POOL/NAME'")."\n");
+    fwrite(STDERR, 'Use --job '.($repl ? "source:POOL/NAME target:POOL (or remote:SERVER/POOL)" : "'POOL/NAME'")."\n");
     exit(1);
   }
 }
@@ -66,7 +71,7 @@ function skipped() {
 // middle of one. $wait: for that other run, instead of ending.
 function start($name, $busy, $wait = false) {
   global $lock, $stop;
-  $lock = fopen("/var/run/$name.lock", 'c');
+  $lock = open_lock($name);
   while (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
     if (!$lock || !$wait) { say($busy); skipped(); }
     wait_for($name, 'waiting for the run that is still going');
@@ -78,6 +83,7 @@ function start($name, $busy, $wait = false) {
   }
   if (stopping()) { say('the array is stopping; skipping'); skipped(); }
 }
+function open_lock($name) { return fopen("/var/run/$name.lock", 'c'); }
 // wait_for waits until no run has the lock $name ($busy is said when one does).
 function wait_for($name, $busy) {
   $other = fopen("/var/run/$name.lock", 'c');
@@ -96,11 +102,11 @@ class Stopped extends Exception {}
 function go_on() { if (stopping()) throw new Stopped('stopping, not finished'); }
 
 // left_asleep: a quiet schedule leaves its pools alone while any of their
-// disks sleep (never with --job). $key names it, so the log says so once per
+// disks sleep (never with --job, but that of cron). $key names it, so the log says so once per
 // sleep.
 function left_asleep($key, $label, $pools, $ids) {
-  global $only;
-  if ($only !== null) return false;
+  global $only, $cron;
+  if ($only !== null && !$cron) return false;
   $disks = array_unique(array_merge(...array_map(fn($id) => sleeping($pools, $id), $ids)));
   $said = asleep_once($key, (bool)$disks);
   if ($disks && !$said) say("$label: skipped while ".implode(', ', $disks).' sleeps (quiet)');

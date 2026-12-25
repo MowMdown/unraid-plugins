@@ -48,6 +48,7 @@ send_btrfs() {
 }
 
 say "Replicating $spool/$rel to $tpool ($fs)"
+only_one "$spool/$rel" "$tpool"
 theirs=()  # the target's snapshots
 raw=()     # an encrypted zfs dataset is sent as it is, never decrypted
 if [ "$fs" = zfs ]; then

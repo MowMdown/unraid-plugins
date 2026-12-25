@@ -1,6 +1,6 @@
 #!/usr/bin/php -q
 <?php
-// autorepl [-n|--dry-run] [--job "pool/name>target"] [--quiet]
+// autorepl [-n|--dry-run] [--job source:pool/name target:pool] [--quiet]
 // Run by cron every 15 minutes (--quiet): for each replication schedule that
 // is due (nothing sent to the target since its period started) it sends the
 // source's new autosnaps, taking one if there is none, received under the
@@ -11,20 +11,25 @@
 // A target is another pool here (scripts/replicate), or remote:<server>:<pool>
 // on a remote server (scripts/replicate-remote); copies there are pruned
 // with remote-serve's delete, which takes only copies this server sent.
-// Snapshots go first: cron starts it once autosnap is done, and it waits for
-// one still going. Its own lock, apart from autosnap's, so a long send never
+// One on a cron schedule of its own has a cron line of its own (repl_cron_file), and
+// the 15-minute run leaves it out, as it does one for a script of the user.
+// Snapshots go first: cron starts it once autosnap is done, one with --job runs
+// autosnap itself, and it waits for one still going. Its own lock, apart from autosnap's, so a long send never
 // holds up the scheduled snapshots; a run still going makes the next one skip.
+// Each replication has a lock too: several can go at once, none twice.
 require_once __DIR__.'/../include/cron.php';
 
-start('snapshot-browser-autorepl', 'a replication run is still going; skipping', $only !== null && !$dry);
+if ($only === null) start('snapshot-browser-autorepl', 'a replication run is still going; skipping');
+else start(repl_lock($only), "$only is still going; skipping", !$cron && !$dry);
+// Cron did so before the 15-minute run.
+if ($only !== null && !$dry) run([SCRIPTS.'/autosnap', '--quiet']);
 wait_for('snapshot-browser-autosnap', 'waiting for the snapshot run to finish');
 wait_for('snapshot-browser-autosanoid', 'waiting for sanoid to finish');
 
 // The last result of each schedule, for the Schedules tab: key => [time, ok,
 // msg, secs, and for a remote server upto: when the newest snapshot sent was
-// taken].
+// taken; for a whole pool: when something in it was last sent].
 const STATE = '/var/run/snapshot-browser-autorepl.json';
-const RUNNING = '/var/run/snapshot-browser-autorepl.running';
 $state = @json_decode(@file_get_contents(STATE), true) ?: [];
 $now = time();
 $schedules = schedules();
@@ -32,12 +37,15 @@ $found = false;
 $failed = false;
 foreach ($schedules['repls'] as $r) {
   $key = repl_key($r);
-  if ($only === null ? !$r['enabled'] || $r['every'] === 'script' : $key !== $only) continue;
+  if ($only === null ? !$r['enabled'] || $r['every'] === 'script' || cron_ok($r['every']) : $key !== $only) continue;
   $found = true;
   $remote = remote_target($r['target']);
   $label = label($r['pool'], $r['rel']).' -> '.($remote ? implode('/', $remote) : $r['target']);
   if (stopping()) { say("stopping: $label and the rest skipped"); $failed = $failed || $only !== null; break; }
-  @file_put_contents(RUNNING, $key);
+  if ($only === null) {
+    $mine = open_lock(repl_lock($key));  // until the next one, or the end
+    if (!$mine || !flock($mine, LOCK_EX | LOCK_NB)) { say("$label: still going; skipping"); continue; }
+  }
   $start = time();
   try {
     $msg = run_repl($r, $key, $label);
@@ -54,11 +62,18 @@ foreach ($schedules['repls'] as $r) {
   }
   if ($dry) continue;
   $state[$key] = ['time' => time(), 'ok' => $ok, 'msg' => $msg, 'secs' => time() - $start] + ($state[$key] ?? []);
-  @file_put_contents(STATE, json_encode($state));
+  save_result($key, $state[$key]);
 }
-@unlink(RUNNING);
 if ($only !== null && !$found) { say("no replication $only"); exit(1); }
 exit($failed ? 1 : 0);
+
+// save_result saves only this one: others may be going, and save theirs.
+function save_result($key, $result) {
+  $lock = open_lock('snapshot-browser-autorepl-results');
+  if ($lock) flock($lock, LOCK_EX);
+  $all = @json_decode(@file_get_contents(STATE), true) ?: [];
+  save_json(STATE, [$key => $result] + $all);
+}
 
 // run_repl does one schedule and returns what it did, or null when there is
 // nothing to do now.
@@ -73,9 +88,13 @@ function run_repl($r, $key, $label) {
   if ($r['quiet'] && left_asleep("repl:$key", $label, $pools, $to['server'] ? [$pool] : [$pool, $to['pool']])) return null;
   $items = listing("/mnt/$pool", $z, $fs, false);
   if (!isset($items[$rel]) || !empty($items[$rel]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
-  // Each one inside it is sent on its own.
+  // Each one inside it is sent on its own, unless a closer schedule sends it there.
   $hide = settings() + ['docker' => docker_dir($pool)];
-  $rels = array_merge([$rel], $r['recursive'] ? nested_in($items, $rel, $hide) : []);
+  $closer = fn($one) => array_filter($schedules['repls'], fn($s) => $s['enabled'] && $s['target'] === $r['target']
+    && strlen($s['rel']) > strlen($rel) && repl_covers($s, $pool, $one));
+  $in = $r['recursive'] ? array_filter(nested_in($items, $rel, $hide), fn($one) => !$closer($one)) : [];
+  $rels = array_merge($rel === '' ? [] : [$rel], $in);
+  $start = time();
   // Before what is due: nothing may prune the base between two sends.
   hold_bases($items, $rels, $to, $pools, $pool, $label);
   if ($only === null && !due($r, $key, $to, $items, $pools)) return null;
@@ -110,6 +129,8 @@ function run_repl($r, $key, $label) {
       $errors[] = $e->getMessage();
     }
   }
+  // A whole pool has no snapshot of its own that says when it was sent.
+  if ($rel === '' && ($sent || !$errors)) $GLOBALS['state'][$key]['upto'] = $start;
   if ($sent) hold_bases(null, $rels, $to, $pools, $pool, $label);
   if ($left) $errors[] = counted($left, 'snapshot').' could not be pruned';
   if ($errors) throw new RuntimeException(implode('; ', array_unique($errors)));
@@ -156,10 +177,8 @@ function check_offer($to, $fs) {
 // due: the newest snapshot both ends have is from before this period.
 function due($r, $key, $to, $items, $pools) {
   global $state, $now;
-  $since = every_since($r['every'], $now);
-  // What a custom one sent can be from before its time, as that is not when a period begins.
-  $last = $state[$key] ?? [];
-  if (cron_ok($r['every']) && !empty($last['ok']) && $last['time'] - $last['secs'] >= $since) return false;
+  $since = period_start($r['every'], $now);
+  if ($r['rel'] === '') return ($state[$key]['upto'] ?? 0) < $since;
   $snaps = $items[$r['rel']]['snaps'];
   if ($to['server']) {
     // Not asked again once a run sent it one this period.

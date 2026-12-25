@@ -98,7 +98,7 @@ $(() => {
     if (!was) return unsavedRow(row, i, 3);
     const noHost = !trimmed(was.host);
     const test = was.send ? icon('plug act test', 'title="Test the connection"') : '';
-    return `<tr data-i="${i}"${row.send ? '' : ' class="off"'}>${checkbox('send', row.send, noHost && !row.send)}
+    return `<tr data-i="${i}">${checkbox('send', row.send, noHost && !row.send)}
       <td class="nm">${listName(row, i)}</td><td>${noHost ? note('no host: add one above') : address(was)}</td>
       <td class="offer">${row.send ? offered(row.offer) : ''}</td><td>${test}<span class="res"></span></td></tr>`;
   }
@@ -119,7 +119,7 @@ $(() => {
       return `<label class="pl"><input type="checkbox" class="pool" value="${esc(pool)}"${checked}>${esc(poolName(pool))}
         ${note(`(${esc(myPools[pool] || 'not mounted')})`)}</label>`;
     });
-    return `<tr data-i="${i}"${row.accept ? '' : ' class="off"'}>${checkbox('accept', row.accept)}
+    return `<tr data-i="${i}">${checkbox('accept', row.accept)}
       <td class="nm">${listName(row, i)}</td><td class="onto"><details class="pick">
         <summary><span class="picked">${poolsPicked(row.pools)}</span></summary><div class="open"><div class="list">${pools.join('')}</div>
         <a class="close">...close</a></div></details></td>
