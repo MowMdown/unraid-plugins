@@ -26,6 +26,7 @@
 // zfs property snapshot-browser:from, or .snapshot-browser-from in the
 // btrfs folder.
 define('SNAPSHOT_BROWSER_CLI', 1);
+const QUIET_FOR = 600;  // seconds without data before the sender counts as gone
 require_once __DIR__.'/../include/lib.php';
 
 function bail($msg) { fwrite(STDERR, "snapshot-browser: $msg\n"); exit(1); }
@@ -348,7 +349,6 @@ function btrfs_recv($rel, $snap) {
   if (@file_put_contents(mark($rel, $snap), '') === false) bail("cannot mark $dir/$snap as receiving");
   return ['btrfs', 'receive', '-q', $dir];
 }
-const QUIET_FOR = 600;  // seconds without data before the sender counts as gone
 // take_in feeds the stream on stdin to $recv; returns its size and sha256.
 function take_in($recv, $rel, $snap) {
   global $peer, $pool;

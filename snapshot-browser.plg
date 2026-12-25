@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.24a">
-<!ENTITY md5       "2bfd39d37e6cff1a2d2e7b7868c8a027">
+<!ENTITY version   "2026.12.24b">
+<!ENTITY md5       "8e1aecb0496666eca06f49820ed096af">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,9 @@
 
 <CHANGES>
 ###&version;
+- Fixed: every copy received from another server failed (Undefined constant "QUIET_FOR")
+
+###2026.12.24a
 - Added: Keep newest: a policy never prunes the newest N autosnaps
 - Added: btrfs keeps what the next replication builds on, as base_…_POOL, also while its target is away
 - Changed: replication only prunes the target; the source goes by its snapshot schedule
