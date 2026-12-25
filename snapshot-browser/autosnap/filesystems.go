@@ -659,6 +659,9 @@ func makeStore(top string) error {
 		return nil
 	}
 	_, err := run("btrfs", "subvolume", "create", top+"/"+store)
+	if isDir(top + "/" + store) { // another replication may make it at the same time
+		return nil
+	}
 	return err
 }
 
@@ -959,7 +962,10 @@ func (h *here) receiveZFS(r *replication, send []string, snap string) error {
 func dropReceived(ds, snap string, whole bool) {
 	switch {
 	case whole && isDataset(ds):
-		_, _ = run("zfs", "destroy", "-r", ds)
+		// Not with copies of its children in it, sent at the same time.
+		if all, err := run("zfs", "list", "-H", "-o", "name", "-t", "filesystem", "-d", "1", ds); err == nil && len(lines(all)) == 1 {
+			_, _ = run("zfs", "destroy", "-r", ds)
+		}
 	case !whole && isDataset(ds+"@"+snap):
 		_, _ = run("zfs", "destroy", ds+"@"+snap)
 		out, _ := run("zfs", "list", "-H", "-o", "name", "-t", "snapshot", "-S", "createtxg", "-d", "1", ds)

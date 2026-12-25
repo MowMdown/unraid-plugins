@@ -1472,9 +1472,10 @@ func (s *server) drop(snap string) {
 	case s.staged:
 		s.dropStage()
 	case s.FS == "zfs":
-		// A dataset made by this receive goes whole; otherwise the snapshot.
-		out, _ := run("zfs", "list", "-H", "-o", "name", "-t", "snapshot", "-d", "1", s.ds())
-		if strings.TrimSpace(out) == s.ds()+"@"+snap {
+		// A dataset made by this receive goes whole, unless copies of its children are in it;
+		// otherwise the snapshot.
+		out, err := run("zfs", "list", "-H", "-o", "name", "-t", "filesystem,snapshot", "-d", "1", s.ds())
+		if err == nil && slices.Equal(lines(out), []string{s.ds(), s.ds() + "@" + snap}) {
 			_, _ = run("zfs", "destroy", "-r", s.ds())
 		} else {
 			_, _ = run("zfs", "destroy", s.ds()+"@"+snap)
