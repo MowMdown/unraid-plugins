@@ -27,6 +27,9 @@
     kept(policy)
       .map(([period, n]) => `${n}${(LONG_PERIODS[period] || 'n').toUpperCase()}`)
       .join(' ') || 'none';
+  // The most it keeps: the newest are among the others, or more than those.
+  const policyMost = ({ keep: { newest = 0, ...periods } }) =>
+    Math.max(newest, Object.values(periods).reduce((sum, n) => sum + n, 0));
   function policyTitle({ name, off, by, prune, ...policy }) {
     const counts = kept(policy).map(([period, n]) => `${n} ${period}`);
     if (by) {
@@ -380,15 +383,18 @@
         snaps: this.snapCount(
           counted.reduce((n, r) => n + Object.keys(this.items[r].snaps).length, 0),
           it.policy,
+          root,
         ),
         actions: this.itemActions(rel),
       });
     }
-    // How many snapshots there are, over what the policy keeps.
-    snapCount(n, policy) {
+    // How many snapshots there are of the most the policy keeps, over what it keeps. The pool
+    // row counts those of others too, and one that is off keeps to nothing.
+    snapCount(n, policy, root) {
       if (!policy) return n;
+      const most = root || policy.off ? '' : `<span class="sb-most">/${policyMost(policy)}</span>`;
       const cls = `sb-policy${policy.off ? ' sb-off' : ''}`;
-      return `<span class="sb-count">${n}</span><span class="${cls}" title="${esc(policyTitle(policy))}">${policyText(policy)}</span>`;
+      return `<span class="sb-count">${n}${most}</span><span class="${cls}" title="${esc(policyTitle(policy))}">${policyText(policy)}</span>`;
     }
     typeName(it, root) {
       if (root) return this.pool.includes('/') ? 'Drive' : this.page.array ? 'Disk' : 'Pool';
