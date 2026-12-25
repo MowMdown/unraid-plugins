@@ -44,7 +44,7 @@ window.sb = (() => {
 
   // Times are unix seconds, shown in the browser's own time zone.
   const two = (n) => String(n).padStart(2, '0');
-  // day: 2026-12-13, what snapshots are grouped by.
+  // day: 2026-12-13, what the snapshots of the current week are grouped by.
   function day(time) {
     if (!time) return '';
     const d = new Date(time * 1000);

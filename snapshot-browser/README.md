@@ -54,8 +54,9 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   subvolumes / child datasets; received copies are never snapshotted
 - Ticking a subvolume/dataset ticks its snapshots too, not those of others
   inside it. **Prune** deletes the ticked snapshots only: untick one to keep it
-- Snapshots are grouped by day; each day expands on its own. Scheduled ones
-  show their interval (Hourly, Daily, ...)
+- Snapshots are grouped by day in the current week (from Sunday), then by month
+  for this year, by quarter for last year and by year before that; each group
+  expands on its own. Scheduled ones show their interval (Hourly, Daily, ...)
 - The Replication column shows where a snapshot went (`→ backup/appdata`) or
   came from (`← cache/appdata`); the newest shared one, the **replication
   base**, is blue with a link icon, and Prune keeps it unless you tick *Also

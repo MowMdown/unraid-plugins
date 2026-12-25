@@ -1,6 +1,6 @@
 // One pool's rows in the snapshot tables: its subvolumes or datasets as a
-// tree, each with its snapshots grouped by day. What the icons on the rows do
-// is in pool-actions.js; the toolbar around the tables in pools.js.
+// tree, each with its snapshots grouped by day, month, quarter or year. What the
+// icons on the rows do is in pool-actions.js; the toolbar around the tables in pools.js.
 (() => {
   const { esc, icon, count, poolName, placeName, baseName, kindOf, notHere, createText, size, day, dayName, when } = sb;
   const { browseLink, post } = sb;
@@ -66,6 +66,30 @@
   // no filesystem, which those show.
   const COLUMNS = ['interval', 'fs', 'type', 'used', 'snaps', 'created', 'actions'];
   const MAIN_COLUMNS = ['interval', 'type', 'snaps', 'created', 'actions', 'used', 'free'];
+
+  // Snapshots are grouped by day in the current week (from Sunday), then by month in
+  // this year, by quarter in the past one and by year before that. A group's key is its
+  // day, or "month <2026-12>", "quarter <its first month>" or "year <2024>".
+  function groupOf(time) {
+    if (!time) return '';
+    const now = new Date();
+    const sunday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay(), 12);
+    if (day(time) >= day(sunday / 1000)) return day(time);
+    const [year, month] = day(time).split('-');
+    const age = now.getFullYear() - year;
+    if (age < 1) return `month ${year}-${month}`;
+    return age == 1 ? `quarter ${year}-${sb.two(month - ((month - 1) % 3))}` : `year ${year}`;
+  }
+  // What a group is called; a quarter by its months: "Oct \u2013 Dec 2025".
+  function groupName(group) {
+    const [kind, from] = group.split(' ');
+    const [year, month] = (from || '').split('-');
+    const show = (m, format) => new Date(year, m - 1, 1, 12).toLocaleDateString(undefined, format);
+    if (kind == 'year') return from;
+    if (kind == 'month') return show(month, { month: 'long', year: 'numeric' });
+    if (kind != 'quarter') return dayName(group);
+    return `${show(month, { month: 'short' })} \u2013 ${show(+month + 2, { month: 'short', year: 'numeric' })}`;
+  }
 
   const measure = document.createElement('canvas').getContext('2d');
 
@@ -469,24 +493,25 @@
       });
     }
 
-    // One row per day, newest first; expand a day to see its snapshots.
+    // One row per group (see groupOf), newest first; expand one to see its snapshots.
     drawSnaps(rel, depth) {
-      const days = new Map();
+      const groups = new Map();
       Object.entries(this.items[rel].snaps)
         .reverse()
         .forEach(([snap, sn]) => {
-          const d = day(sn.taken);
-          days.set(d, [...(days.get(d) || []), snap]);
+          const g = groupOf(sn.taken);
+          groups.set(g, [...(groups.get(g) || []), snap]);
         });
-      days.forEach((snaps, d) => {
-        const key = `day:${rel}\n${d}`;
+      groups.forEach((snaps, g) => {
+        const key = `group:${rel}\n${g}`;
         const all = snaps.every((s) => this.selected(rel, s));
+        const kind = /^(?:month|quarter|year)/.exec(g)?.[0] || 'day';
         this.rows.push(
           this.row(`data-key="${esc(key)}"`, {
-            check: checkbox('sb-day', `data-rel="${esc(rel)}" data-day="${esc(d)}"`, all, 'Select this day'),
+            check: checkbox('sb-group', `data-rel="${esc(rel)}" data-group="${esc(g)}"`, all, `Select this ${kind}`),
             toggles: true,
             depth,
-            name: `${this.caret(key, true)}${icon('calendar')} <b>${esc(dayName(d))}</b>`,
+            name: `${this.caret(key, true)}${icon('calendar')} <b>${esc(groupName(g))}</b>`,
             snaps: snaps.length,
           }),
         );
@@ -646,11 +671,14 @@
         // Names are bold (about a tenth wider than measured).
         const own = 8 + depth * INDENT + 50 + measure.measureText(text).width * 1.1;
         if (it.store) return [own];
-        // Snapshots sit under a day row, on btrfs also under .snapshots and
+        // Snapshots sit under their group's row, on btrfs also under .snapshots and
         // their folder. 60: spacer, camera icon and lock.
         const snapDepth = (this.inStore(rel) ? this.depthOf('.snapshots') + 2 : depth + 1) + 1;
         const wide = (snap) => 8 + snapDepth * INDENT + 60 + measure.measureText(snap).width;
-        return [own, ...Object.keys(it.snaps).map(wide)];
+        // The rows of the groups, a level up: bold too.
+        const groups = [...new Set(Object.values(it.snaps).map((sn) => groupOf(sn.taken)))];
+        const grouped = (g) => 8 + (snapDepth - 1) * INDENT + 60 + measure.measureText(groupName(g)).width * 1.1;
+        return [own, ...Object.keys(it.snaps).map(wide), ...groups.map(grouped)];
       });
       this.page.columnWidths(this.pool, Math.max(...widths), this.policyWidth());
     }
@@ -686,10 +714,10 @@
       onCheck('sb-sel', ({ rel }, on, { snap }) => this.select(rel, [snap], on));
       onCheck('sb-grp', ({ rel }, on) => this.selectSnaps(rel, on));
       onCheck('sb-vol', ({ rel }, on) => this.selectVol(rel, on));
-      onCheck('sb-day', ({ rel, day: d }, on) => {
+      onCheck('sb-group', ({ rel, group }, on) => {
         const { snaps } = this.items[rel];
-        const ofDay = Object.keys(snaps).filter((s) => day(snaps[s].taken) == d);
-        this.select(rel, ofDay, on);
+        const inGroup = Object.keys(snaps).filter((s) => groupOf(snaps[s].taken) == group);
+        this.select(rel, inGroup, on);
       });
       this.$body.on('click', '.sb-toggle', (e) => {
         const { key, rel } = $(e.target).closest('tr')[0].dataset;
