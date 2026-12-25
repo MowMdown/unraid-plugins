@@ -84,9 +84,9 @@
   // zfs: the snapshots taken since are of the rolled back version, so they go
   // with it. which: what it goes back to, when that is said.
   const revertText = (which = '') =>
-    `Puts this dataset back to how it was before the rollback${which}.<br><br>
-      Changes and snapshots made since the rollback are lost. <b>This cannot be undone.</b>`;
-  // zfs: one rollback at a time (rollDataset in actions.go).
+    `Puts this dataset back to how it was before the rollback or swap${which}.<br><br>
+      Changes and snapshots made since then are lost. <b>This cannot be undone.</b>`;
+  // zfs: one rollback at a time (notRolledBack in actions.go).
   const alreadyRolledBack = (rel, prev) =>
     info(`${baseName(rel)} is already rolled back`, `Revert it first, or delete ${baseName(prev)} to keep it as it is.`);
 
@@ -214,8 +214,8 @@
 
   // askProps asks for the name (not of the pool itself, rel '') and the properties, a selector
   // each. props: [{name, value, now, options}]; '' is not set here, and now what it is then.
-  // Gives save the name and what was changed.
-  function askProps({ rel, pool, fs, props }, save) {
+  // Gives save the name, what was changed, and whether to rewrite (canRewrite: offer it).
+  function askProps({ rel, pool, fs, props, canRewrite }, save) {
     const unset = fs == 'btrfs' ? 'mount default' : rel === '' ? 'default' : 'inherit';
     const select = ({ name, value, now, options }) => {
       const shown = (one) => {
@@ -231,15 +231,18 @@
     if (rel !== '') rows.unshift(`<tr><td title="Relative to the pool">name:</td><td>${box}</td></tr>`);
     const late = fs == 'btrfs' ? 'compression and copy-on-write' : 'compression and recordsize';
     const text = `<div class="sb-props"><table class="sb-pick">${rows.join('')}</table></div>
-      Changes to ${late} only apply to files written from now on.`;
+      Changes to ${late} only apply to files written from now on.
+      ${canRewrite ? `<div class="sb-snapopts">${checkbox('sb-rewrite', 'Rewrite: Copy all data into a new dataset with the selected properties.<br>After Swap, the existing dataset is renamed and unmounted. Use Revert to swap back.')}</div>` : ''}`;
     ask({ title: esc(rel || poolName(pool)), text, customClass: 'sb-pickw', confirmButtonText: 'Apply' }, () => {
       const changed = {};
       props.forEach(({ name, value }) => {
         const picked = $(`.sweet-alert select[data-prop="${name}"]`).val();
         if (picked !== value) changed[name] = picked;
       });
-      save(($('#sb-name').val() || '').trim() || rel, changed);
+      save(($('#sb-name').val() || '').trim() || rel, changed, !!canRewrite && $('#sb-rewrite').prop('checked'));
     });
+    // A rewrite has a name of its own.
+    $('#sb-rewrite').on('change', (e) => $('#sb-name').prop('disabled', e.target.checked));
   }
 
   // ---- Replicate ----

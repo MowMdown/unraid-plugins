@@ -221,6 +221,8 @@ var onPool = map[string]handler{
 	"revert":     revert,
 	"replicate":  replicateNow,
 	"convert":    convert,
+	"rewrite":    rewrite,
+	"swap":       swap,
 }
 
 var (
@@ -341,13 +343,13 @@ func (q *request) asTask(fields ...string) any {
 	return object{"task": unraid.TaskCommand(base64.RawURLEncoding.EncodeToString([]byte(v.Encode())))}
 }
 
-var tasks = []string{"restore", "replicate", "restorevol", "rollback", "convert", "restoreremote", "deletefolder"}
+var tasks = []string{"restore", "replicate", "restorevol", "rollback", "convert", "rewrite", "restoreremote", "deletefolder"}
 
 // taskName says what a task does and to what, for a notification.
 func taskName(arg string) (what, of string) {
 	raw, _ := base64.RawURLEncoding.DecodeString(arg)
 	v, _ := url.ParseQuery(string(raw))
-	what = map[string]string{"replicate": "Replication", "rollback": "Rollback", "convert": "Convert", "deletefolder": "Delete"}[v.Get("cmd")]
+	what = map[string]string{"replicate": "Replication", "rollback": "Rollback", "convert": "Convert", "rewrite": "Rewrite", "deletefolder": "Delete"}[v.Get("cmd")]
 	if what == "" {
 		what = "Restore"
 	}

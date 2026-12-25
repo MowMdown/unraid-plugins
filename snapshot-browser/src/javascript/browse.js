@@ -250,7 +250,7 @@ $(() => {
   function viewSnapshots(path) {
     const list = [...(browser.info.snaps[path] || [])].reverse();
     const row = (x) => `<tr><td>${icon('camera')} ${esc(x.name)}</td><td>${stamp(x.created)}</td>
-      <td>${size(x.used) || '—'}</td><td class="sb-acts">${browseLink(x.path)}</td></tr>`;
+      <td>${size(x.used, browser.info.fs == 'zfs') || '—'}</td><td class="sb-acts">${browseLink(x.path)}</td></tr>`;
     const days = dayOptions(list.map((x) => day(x.created)));
     const table = `<div class="sb-vfilt"><div><span>Date:</span><select id="sb-vsday">${days}</select></div></div>
       <div class="sb-scroll"><table class="sb-vtable">

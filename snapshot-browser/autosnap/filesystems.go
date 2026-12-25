@@ -1060,7 +1060,7 @@ func swapZFS(live, in, out, rel string, force bool) (after, err error) {
 func cloneOptions(ds string) ([]string, error) {
 	options := []string{"-o", "canmount=noauto"}
 	not := []string{"mountpoint", "canmount", "keylocation", "keyformat", "pbkdf2iters", "encryption"}
-	out, err := run("zfs", "get", "-H", "-p", "-s", "local", "-o", "property,value", "all", ds)
+	out, err := run("zfs", "get", "-H", "-p", "-s", "local,received", "-o", "property,value", "all", ds)
 	for _, l := range lines(out) {
 		property, value, _ := strings.Cut(l, "\t")
 		if !slices.Contains(not, property) && !strings.HasPrefix(property, "snapshot-browser:") {

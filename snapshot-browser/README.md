@@ -15,6 +15,18 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   compression, copy-on-write and readonly; on zfs those with a set of values, such
   as compression, recordsize, atime and sync (*inherit* unsets one). The pool has
   them too, but no rename or readonly
+- **Rewrite** a zfs dataset (in the wrench, with Destructive mode on): copies all files
+  into a new `<name>.rewrite` with the old one's settings and the ones picked, so they apply
+  to what is there already, such as a new compression or recordsize. It copies from a
+  snapshot, in the task window, after checking the free space
+  - the old one is left as it is, with its snapshots, which are not copied
+  - what is written to the old one meanwhile is not in the copy, so stop what uses it
+  - one with datasets inside it can't be rewritten
+  - **Swap** on the new one puts it in the old one's place. Stop the Docker and VM services
+    first: it refuses while anything uses either of them. The old one is kept, unmounted:
+    Revert puts it back (and deletes the new one), deleting it keeps the new one
+  - recursive schedules leave out `<name>.rewrite` until it is swapped in
+  - to replication the new one is another source: it is sent in full
 - Take and rename snapshots
 - Point at the icon of a subvolume or snapshot to see its UUID, its parent's and
   the one it was received from (on zfs its GUID).

@@ -57,26 +57,35 @@ func propsOf(q *request) (any, error) {
 }
 
 func setProps(q *request) (any, error) {
-	props, err := q.properties()
+	set, was, err := q.postedProps()
 	if err != nil {
 		return nil, err
-	}
-	set, was := map[string]string{}, map[string]string{}
-	if err := q.read("props", &set); err != nil {
-		return nil, err
-	}
-	for _, p := range props {
-		was[p.Name] = p.Value
-	}
-	for name, value := range set {
-		if !slices.ContainsFunc(props, func(p property) bool { return p.Name == name && slices.Contains(p.Options, value) }) {
-			return nil, fmt.Errorf("Bad value for %s", name)
-		}
 	}
 	if q.pool.FS == "zfs" {
 		return ok, setZFS(q.pool.dataset(q.rel), set)
 	}
 	return ok, setBtrfs(string(q.item.Mnt), set, was)
+}
+
+// postedProps reads the ones to change, checked, and gives what all were.
+func (q *request) postedProps() (set, was map[string]string, err error) {
+	props, err := q.properties()
+	if err == nil {
+		err = q.read("props", &set)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	was = map[string]string{}
+	for _, p := range props {
+		was[p.Name] = p.Value
+	}
+	for name, value := range set {
+		if !slices.ContainsFunc(props, func(p property) bool { return p.Name == name && slices.Contains(p.Options, value) }) {
+			return nil, nil, fmt.Errorf("Bad value for %s", name)
+		}
+	}
+	return set, was, nil
 }
 
 // zfsChoices: property => what it can be, as "zfs get" alone lists them, of those the pool can use.

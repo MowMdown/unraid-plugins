@@ -379,7 +379,7 @@
         fs: root ? this.data.fs : '',
         type: this.typeName(it, root),
         used: this.bar(it, 'used') || this.used(it.used),
-        free: this.bar(it, 'free') || size(it.recv ? null : it.free),
+        free: this.bar(it, 'free') || size(it.recv ? null : it.free, this.zfs),
         snaps: this.snapCount(
           counted.reduce((n, r) => n + Object.keys(this.items[r].snaps).length, 0),
           it.policy,
@@ -400,7 +400,7 @@
       if (root) return this.pool.includes('/') ? 'Drive' : this.page.array ? 'Disk' : 'Pool';
       if (it.fetched) return '<span title="Fetched from a remote server">Fetched</span>';
       if (it.recv) return received(it) ? 'Received' : 'Deleted';
-      if (it.prev !== undefined) return `<span title="${esc(it.prev)} before a rollback">Rollback</span>`;
+      if (it.prev !== undefined) return `<span title="${esc(it.prev)} before a rollback or swap">Rollback</span>`;
       return this.zfs ? 'Dataset' : 'Subvolume';
     }
 
@@ -433,6 +433,10 @@
       }
       if (this.data.destructive && prev)
         icons.back = action('revert', 'retweet', `Revert ${it.prev} to this`, 'sb-danger');
+      // zfs: a rewritten one can take the place of the one it was made from.
+      const old = rel.replace(/\.rewrite$/, '');
+      if (this.data.destructive && this.zfs && live && old != rel && this.items[old])
+        icons.back = action('swap', 'exchange', `Swap with ${old}`, 'sb-danger');
       return this.slots(icons);
     }
     // noDelete says why a subvolume/dataset can't be deleted yet: snapshots or
@@ -596,7 +600,7 @@
 
     // btrfs sizes need quotas: a dash then says why.
     used(bytes) {
-      const text = size(bytes) || '—';
+      const text = size(bytes, this.zfs) || '—';
       if (text != '—' || this.data.quota != 'off') return text;
       const where = this.top < 0 ? ' in the Snapshot Browser' : '';
       return `<span title="Sizes need btrfs quotas: use Show sizes (the pie icon) on the pool row${where}">—</span>`;
@@ -611,7 +615,7 @@
       const [bytes, percent] =
         which == 'used' ? [used, (100 * used) / (used + free)] : [free, (100 * free) / (used + free)];
       const fill = `<span style="width:${percent.toFixed(1)}%" class="${color(percent)}"></span>`;
-      return `<div class="usage-disk">${fill}<span>${size(bytes)}</span></div>`;
+      return `<div class="usage-disk">${fill}<span>${size(bytes, this.zfs)}</span></div>`;
     }
 
     // replication: where a snapshot went (-> backup/appdata) or, on the pool

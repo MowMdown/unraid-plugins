@@ -596,10 +596,8 @@ func (snaps Snaps) heldOnes() []string {
 // rollDataset swaps in a promoted clone, not zfs rollback, so newer snapshots are kept. The old
 // one is set aside as <name>_rollback_<time>, tagged snapshot-browser:prev=<rel>, for Revert.
 func (q *request) rollDataset() (any, error) {
-	for _, it := range q.items {
-		if it.Prev == q.rel {
-			return nil, fmt.Errorf("%s is already rolled back. Revert it first, or delete %s to keep it as it is.", q.rel, path.Base(it.Rel))
-		}
+	if err := q.items.notRolledBack(q.rel); err != nil {
+		return nil, err
 	}
 	// Datasets inside would go with the renamed one.
 	if inside := q.items.inside(q.rel); len(inside) > 0 {
@@ -634,6 +632,16 @@ func (q *request) rollDataset() (any, error) {
 		with = " with the " + counted(n, "newer snapshot")
 	}
 	return message("Rolled back %s to %s. The version before is saved as %s%s.", q.rel, snap, path.Base(out), with), nil
+}
+
+// notRolledBack: Revert only ever goes one back.
+func (items Items) notRolledBack(rel string) error {
+	for _, it := range items {
+		if it.Prev == rel {
+			return fmt.Errorf("%s is already rolled back. Revert it first, or delete %s to keep it as it is.", rel, path.Base(it.Rel))
+		}
+	}
+	return nil
 }
 
 // rollRoot: the pool's root dataset can't be renamed, so it uses zfs rollback, which
@@ -869,8 +877,16 @@ func (q *request) fits(folder string, free int64) (bool, error) {
 	if e != nil {
 		return false, fmt.Errorf("Cannot measure %s, nothing changed: %w", folder, errors.Join(err, e))
 	}
-	q.say("Space: needs %.1f GB, %.1f GB free", float64(n)/1e9, float64(free)/1e9)
-	return n <= free, nil
+	return q.room(n, free), nil
+}
+
+func (q *request) room(needs, free int64) bool {
+	unit, name := 1e9, " GB"
+	if q.pool.FS == "zfs" { // as zfs shows them
+		unit, name = 1<<30, "G"
+	}
+	q.say("Space: needs %.1f%s, %.1f%s free", float64(needs)/unit, name, float64(free)/unit, name)
+	return needs <= free
 }
 
 // clonesBlocks: zfs block cloning works on this pool, so copies take no space.
@@ -965,6 +981,7 @@ func (p Pool) using(path string, moves bool) []string {
 	if names := openFiles(inside); len(names) > 0 {
 		list = append(list, "Open files: "+strings.Join(names, ", "))
 	}
+	names, vms := []string{}, []string{}
 	for _, c := range containers() {
 		if slices.ContainsFunc(c.mounts, func(m mount) bool {
 			source := unraid.OnThis(p.ID, m.source)
@@ -972,7 +989,7 @@ func (p Pool) using(path string, moves bool) []string {
 				!strings.Contains(m.propagation, "slave") && !strings.Contains(m.propagation, "shared")
 			return inside(source) || loses
 		}) {
-			list = append(list, "Container: "+c.name)
+			names = append(names, c.name)
 		}
 	}
 	out, _ := run("virsh", "list", "--name")
@@ -985,10 +1002,16 @@ func (p Pool) using(path string, moves bool) []string {
 		for _, l := range lines(disks) {
 			_, file, _ := strings.Cut(strings.TrimSpace(l), " ")
 			if file = strings.TrimSpace(file); strings.HasPrefix(file, "/") && inside(unraid.OnThis(p.ID, file)) {
-				list = append(list, "VM: "+vm)
+				vms = append(vms, vm)
 				break
 			}
 		}
+	}
+	if len(names) > 0 {
+		list = append(list, "Containers: "+strings.Join(names, ", "))
+	}
+	if len(vms) > 0 {
+		list = append(list, "VMs: "+strings.Join(vms, ", "))
 	}
 	return list
 }

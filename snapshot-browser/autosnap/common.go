@@ -240,8 +240,11 @@ func (p Pool) list() (Items, error) {
 // leftOut says whether schedules and replications of all that is in another skip this one:
 // received copies, what a rollback set aside, the snapshot store and exclusions.
 func (it *Item) leftOut(set Settings) bool {
-	return it.Recv || it.Prev != "" || it.Rel == store || set.hidden(it.Rel)
+	return it.Recv || it.Prev != "" || it.Rel == store || makingRe.MatchString(it.Rel) || set.hidden(it.Rel)
 }
+
+// One still being made (staging), or a rewritten one that has not taken its place yet.
+var makingRe = regexp.MustCompile(`((^|/)\.[0-9a-f]{16}|\.rewrite)$`)
 
 // ---- Copies on other pools ----
 
