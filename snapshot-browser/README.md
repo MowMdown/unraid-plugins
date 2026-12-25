@@ -259,7 +259,7 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   At the end of its `sshd_config`, `Match Address <the other server>` with
   `LogLevel INFO` under it leaves only the logins.
 - **Footer**: on every page of Unraid, what is being sent to a remote server or
-  received from one, with its size and speed.
+  received from one, with its size and speed, and how far a rewrite is.
 - **Notifications**: Unraid shows one for each snapshot received here, and when a
   scheduled snapshot, a replication, a receive or a task fails: a warning when a
   pool or server is not there or a receive was cut off, an alert for the rest. A

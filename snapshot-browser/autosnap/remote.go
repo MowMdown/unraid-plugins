@@ -1686,13 +1686,28 @@ type counter struct{ atomic.Int64 }
 
 func (c *counter) Write(b []byte) (int, error) { c.Add(int64(len(b))); return len(b), nil }
 
+const every = 2 // seconds
+
 // showMoving tells the open pages every 2 seconds how much went to count, and at done how it
 // ended. The copy never waits for that.
 func showMoving(peer, name string, back bool) (count *counter, done func(err error)) {
-	const every = 2 // seconds
 	count = &counter{}
-	show := func(speed int64, done string) {
-		raw, _ := json.Marshal(moving{os.Getpid(), time.Now().Unix(), peer, back, name, size(count.Load()), size(speed), done})
+	last := int64(0)
+	return count, inFooter(func(done string) any {
+		now, speed := count.Load(), int64(0)
+		if done == "" {
+			speed = (now - last) / every
+		}
+		last = now
+		return moving{os.Getpid(), time.Now().Unix(), peer, back, name, size(now), size(speed), done}
+	})
+}
+
+// inFooter sends what say gives to the footer every 2 seconds, and at the end with done as ok or
+// failed.
+func inFooter(say func(done string) any) (ended func(err error)) {
+	show := func(done string) {
+		raw, _ := json.Marshal(say(done))
 		_ = unraid.Publish("snapshot-browser-moving", string(raw))
 	}
 	stop, stopped := make(chan struct{}), make(chan struct{})
@@ -1700,24 +1715,22 @@ func showMoving(peer, name string, back bool) (count *counter, done func(err err
 		defer close(stopped)
 		tick := time.NewTicker(every * time.Second)
 		defer tick.Stop()
-		for last := int64(0); ; {
+		for {
 			select {
 			case <-stop:
 				return
 			case <-tick.C:
-				now := count.Load()
-				show((now-last)/every, "")
-				last = now
+				show("")
 			}
 		}
 	}()
-	return count, func(err error) {
+	return func(err error) {
 		close(stop)
 		<-stopped
 		if err != nil {
-			show(0, "failed")
+			show("failed")
 		} else {
-			show(0, "ok")
+			show("ok")
 		}
 	}
 }

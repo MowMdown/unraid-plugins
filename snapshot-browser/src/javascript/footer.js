@@ -1,5 +1,5 @@
 // In Unraid's footer, on every page: the copies that go to a remote server now, or come from one,
-// and those one gets back for a restore there. The engine sends a message for each every 2 seconds
+// those one gets back for a restore there, and rewrites. The engine sends a message for each every 2 seconds
 // (showMoving in remote.go).
 (() => {
   const opened = Number(document.currentScript.dataset.now); // the server's time
@@ -12,7 +12,11 @@
       .hide().insertAfter('#statusraid')
       .on('click', () => { location.href = '/Settings/SnapshotManager'; });
 
-    const text = ({ peer, back, name, size, speed, done }) => {
+    const text = ({ peer, back, name, size, speed, percent, done }) => {
+      if (percent !== undefined) {
+        if (done === 'failed') return `Rewriting ${name} failed`;
+        return done ? `Rewrote ${name}` : `Rewriting ${name}: ${percent}%`;
+      }
       const what = back ? `${name} to ${peer}` : `${name} from ${peer}`;
       if (done === 'failed') return `${back ? 'Sending' : 'Receiving'} ${what} failed`;
       if (done) return `${back ? 'Sent' : 'Received'} ${what} (${size})`;
@@ -22,7 +26,8 @@
       const list = [...copies.values()];
       $line.empty().toggle(list.length > 0);
       list.forEach((copy, i) => {
-        const icon = `${i ? ' • ' : ''}<i class="fa fa-${copy.back ? 'upload' : 'download'}"></i> `;
+        const kind = copy.percent !== undefined ? 'clone' : copy.back ? 'upload' : 'download';
+        const icon = `${i ? ' • ' : ''}<i class="fa fa-${kind}"></i> `;
         $line.append(icon, document.createTextNode(text(copy)));
       });
     };

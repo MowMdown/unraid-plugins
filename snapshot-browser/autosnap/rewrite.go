@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ======== Rewrite ========
@@ -67,7 +68,7 @@ func rewrite(q *request) (any, error) {
 	if _, err := run("zfs", "snapshot", ds+"@"+snap); err != nil {
 		return nil, err
 	}
-	err = q.copyDataset(live+"/.zfs/snapshot/"+snap, q.pool.dataset(to), options)
+	err = q.copyDataset(live+"/.zfs/snapshot/"+snap, ds, q.pool.dataset(to), options)
 	_, kept := run("zfs", "destroy", ds+"@"+snap)
 	if err != nil {
 		return nil, fmt.Errorf("%w. %s is unchanged", err, rel)
@@ -84,10 +85,20 @@ func rewrite(q *request) (any, error) {
 	return message("Rewrote %s into %s%s. %s is unchanged: use Swap on %s to put it in its place.", rel, to, left, rel, to), nil
 }
 
-// copyDataset copies a folder into a new dataset, made under a staging name that goes again when
-// something fails.
-func (q *request) copyDataset(from, to string, options []string) (err error) {
+// copyDataset copies a snapshot of ds into a new dataset, made under a staging name that goes again
+// when something fails. The footer shows how much of the data is there, before compression.
+func (q *request) copyDataset(from, ds, to string, options []string) (err error) {
 	made := staging(path.Dir(to))
+	data := func(ds string) int64 {
+		value, _ := zfsGet(ds, "logicalreferenced")
+		n, _ := strconv.ParseInt(value, 10, 64)
+		return n
+	}
+	all := max(1, data(ds))
+	ended := inFooter(func(done string) any {
+		return object{"id": os.Getpid(), "at": time.Now().Unix(), "name": label(q.pool.ID, q.rel), "percent": min(99, data(made)*100/all), "done": done}
+	})
+	defer func() { ended(err) }()
 	defer func() {
 		if there, _ := zfsGet(made, "type"); err != nil && there != "" {
 			q.say("Undoing: deleting %s", made)
