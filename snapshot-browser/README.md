@@ -154,12 +154,16 @@ the newest of theirs. A copy keeps its `autosnap_` name.
 
 **Scheduled replication** (same tab): source subvolume/dataset → target pool of
 the same kind, frequently (every 15 minutes), hourly, daily, weekly, monthly or
-on a cron schedule of your own (at most every 15 minutes), optionally recursive. The same
+on a cron schedule of your own, optionally recursive (a child with its own enabled
+row to that target goes by that one). A whole pool as the source sends everything in
+it, each to its own name, but not files at the top of the pool. The same
 cron check runs it (`scripts/autosnap replicate`) after the snapshots are taken,
 in the background and with its own lock, so a long send never holds
 up snapshots. Each one runs once its period has begun and sends the source's
 new autosnaps, under the same names; one that is pruned while it waits to be
-sent is skipped. The target's **Prune
+sent is skipped. One on its own cron schedule is a cron job of its own
+(`replications.cron`), which waits for no check and no other replication; like one started by hand or by a
+script, it runs the snapshot check itself first, so what is due gets sent. The target's **Prune
 policy** keeps the copies the source still has (Mirror source) or its own
 counts per period; a snapshot schedule on the target never prunes received
 copies. The shared replication base is never deleted on either end, nor is a
@@ -172,8 +176,9 @@ Apply and Reset. Log (its own tab):
 `/boot/config/plugins/snapshot-browser/schedules.json` (kept on uninstall).
 Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
 `scripts/autosnap sanoid [--dry-run]`,
-`scripts/autosnap replicate [--dry-run] [--job 'pool/name>target']`. With
-`--job` a replication waits for one that is still running, and exits with 0 only
+`scripts/autosnap replicate [--dry-run] [--job source:pool/name target:pool]`, with
+`remote:server/pool` for a target on a remote server and `source:pool` for a whole pool. With
+`--job` a replication waits while that same one is still running, and exits with 0 only
 when everything was sent and pruned; a mistake in the call exits with 1. One with send interval **user script** runs only that
 way, from a script of your own; the terminal icon by it shows the command.
 
@@ -358,7 +363,9 @@ autosnap sanoid [options]     lets sanoid do the pools that are left to it
 
 -n, --dry-run   say what would be done, change nothing
 --job <name>    one saved schedule now, even one that is off: <pool>/<name>, and for
-                a replication <pool>/<name>><target>
+                a replication source:<pool>/<name> target:<pool>, or
+                source:<pool>/<name> remote:<server>/<pool>
+--cron          replicate: that --job is run by its own cron schedule
 --quiet         no output but the log
 ```
 
@@ -369,7 +376,8 @@ autosnap request         answers a page
 autosnap task <request>  does what takes long, in one of Unraid's task windows
 autosnap serve <server>  answers a remote server that logs in here
 autosnap install         writes what is kept outside the plugin's folders: the keys
-                         of the servers that may log in, and the cron line for sanoid
+                         of the servers that may log in, and the cron lines for
+                         sanoid and custom replications
 autosnap remove          stops everything and takes those keys away again
 autosnap start           the array was started
 autosnap stop            the array is stopping: stops everything within 20 seconds

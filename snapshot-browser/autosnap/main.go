@@ -40,24 +40,33 @@ func main() {
 }
 
 func newRun(command string, args []string) *runner {
-	r := &runner{mark: "run:" + command, out: os.Stdout}
+	r, wrong := &runner{mark: "run:" + command, out: os.Stdout}, false
 	f := flag.NewFlagSet("autosnap", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	f.BoolVar(&r.dry, "n", false, "the same as --dry-run")
 	f.BoolVar(&r.dry, "dry-run", false, "say what would be done, change nothing")
 	f.BoolVar(&r.quiet, "quiet", false, "no output but the log")
-	if command != "sanoid" {
+	if command == "replicate" {
+		f.BoolVar(&r.cron, "cron", false, "the one job is run by its own cron schedule")
+		// Its names are two words, which flag doesn't take.
+		if i := slices.Index(args, "--job"); i >= 0 {
+			names := append(slices.Clone(args[i+1:]), "", "")
+			r.only = replNamed(names[0], names[1])
+			args = slices.Concat(args[:i], args[min(i+3, len(args)):])
+			wrong = r.only == ""
+		}
+	} else if command == "" {
 		f.StringVar(&r.only, "job", "", "one saved schedule now, even one that is off, by its `name`")
 	}
 	// A mistake must not pass for a run of cron: a script goes by the exit code.
-	wrong := f.Parse(args) != nil || f.NArg() > 0
+	wrong = f.Parse(args) != nil || f.NArg() > 0 || wrong
 	f.Visit(func(one *flag.Flag) { wrong = wrong || one.Name == "job" && r.only == "" })
 	if wrong {
-		name := "POOL/NAME"
+		name := "'POOL/NAME'"
 		if command == "replicate" {
-			name += ">TARGET"
+			name = "source:POOL/NAME target:POOL (or remote:SERVER/POOL)"
 		}
-		fmt.Fprintf(os.Stderr, "Use --job '%s'\n", name)
+		fmt.Fprintf(os.Stderr, "Use --job %s\n", name)
 		os.Exit(1)
 	}
 	return r
@@ -116,7 +125,7 @@ func plugin(command string, args []string) error {
 		if err := checkSaved(); err != nil {
 			return err
 		}
-		return errors.Join(syncAuthorizedKeys(loadRemotes().Accept), loadSettings().writeSanoidCron())
+		return errors.Join(syncAuthorizedKeys(loadRemotes().Accept), loadSettings().writeSanoidCron(), writeReplCron(loadSchedules().Repls))
 	case "remove":
 		stopRuns(stopWait)
 		return syncAuthorizedKeys(nil)

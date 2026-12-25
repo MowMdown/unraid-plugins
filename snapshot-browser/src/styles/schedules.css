@@ -152,8 +152,9 @@
   width: 100%;
   box-sizing: border-box;
 }
-#sbs input#sbz-cron {
-  width: 160px;
+#sbs #sbz-cron {
+  display: inline-block;
+  vertical-align: top;
 }
 #sbs #sbz-editor {
   margin: 14px 0 0;

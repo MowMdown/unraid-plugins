@@ -50,7 +50,7 @@ echo "&name; &version; installed"
 # The cron entries first, then any run still going (each stops between two steps, and a
 # replication takes back its half-received copy). Remote servers can no longer log in;
 # the list stays in remotes.json.
-rm -f /boot/config/plugins/&name;/&name;.cron /boot/config/plugins/&name;/sanoid.cron
+rm -f /boot/config/plugins/&name;/&name;.cron /boot/config/plugins/&name;/sanoid.cron /boot/config/plugins/&name;/replications.cron
 /usr/local/sbin/update_cron
 [ -x &emhttp;/scripts/autosnap ] &amp;&amp; &emhttp;/scripts/autosnap remove
 rm -rf &emhttp; /var/run/snapshot-browser.stopping /var/run/snapshot-browser-*

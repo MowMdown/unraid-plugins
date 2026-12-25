@@ -554,12 +554,39 @@ func TestCronLast(t *testing.T) {
 		same(t, when, cronLast(when, now), at(want[0]).Unix())
 		same(t, when, cronPeriod(when), want[1])
 	}
-	for when, want := range map[string]bool{"*/15 * * * *": false, "7,22,37,52 * * * *": false, "* * * * *": true, "*/10 * * * *": true,
-		"0,5 3 * * *": true, "0,50 * * * *": true, "0,50 3,9 * * *": false, "0,50 23,0 * * *": true, "0 * * * *": false} {
-		same(t, "too often: "+when, cronTooOften(when), want)
-	}
 	same(t, "by script", Repl{Every: "script"}.period(), "daily")
 	same(t, "never", cronLast("0 0 31 2 *", now), int64(0))
+}
+
+func TestReplNames(t *testing.T) {
+	for _, r := range []Repl{{Pool: "cache", Rel: "appdata", Target: "backup"}, {Pool: "disks/usb", Rel: "a b/c:d", Target: "disks/x"},
+		{Pool: "cache", Rel: "appdata", Target: "remote:PlexRAID:cache"}, {Pool: "c", Rel: "x", Target: "remote:box:disks/usb"}} {
+		same(t, r.key(), replNamed(r.args()[0], r.args()[1]), r.key())
+		run := newRun("replicate", append(append([]string{"--cron", "--job"}, r.args()...), "--quiet"))
+		same(t, "options", []any{run.only, run.cron, run.quiet, run.dry}, []any{r.key(), true, true, false})
+	}
+	same(t, "remote", Repl{Pool: "cache", Rel: "appdata", Target: "remote:PlexRAID:cache"}.args(), []string{"source:cache/appdata", "remote:PlexRAID/cache"})
+	for _, bad := range [][2]string{{"cache/a", "target:b"}, {"source:a/b", ""}, {"source:a/b", "backup"}, {"target:b", "source:a/b"},
+		{"source:a/b", "remote:box"}, {"source:", "target:x"}, {"source:a/b", "--quiet"}} {
+		same(t, bad[0]+" "+bad[1], replNamed(bad[0], bad[1]), "")
+	}
+}
+
+func TestWholePool(t *testing.T) {
+	whole := Repl{Pool: "cache", Target: "backup", Recursive: true, Every: "daily", Dst: "mirror", Enabled: true}
+	own := Repl{Pool: "cache", Rel: "media", Target: "backup", Every: "script", Dst: "mirror", Enabled: true}
+	same(t, "key", replNamed(whole.args()[0], whole.args()[1]), "cache>backup")
+	same(t, "saved", whole.check(Policies{}), nil)
+	same(t, "never without what is in it", Repl{Pool: "cache", Target: "backup", Every: "daily", Dst: "mirror"}.check(Policies{}) != nil, true)
+	same(t, "covers", []bool{whole.covers("cache", "", "backup"), whole.covers("cache", "a/b", "backup"), whole.covers("cache", "a", "other")}, []bool{false, true, false})
+	s := &scheduled{runner: &runner{repls: []Repl{whole, own}, now: time.Now()}, Repl: whole, last: &replResult{}}
+	same(t, "own row wins", []bool{s.closer("media"), s.closer("media/tv"), s.closer("appdata")}, []bool{true, false, false})
+	s.repls[1].Enabled = false
+	same(t, "own row off", s.closer("media"), false)
+	due, _ := s.due(nil)
+	s.last.Upto = time.Now().Unix()
+	again, _ := s.due(nil)
+	same(t, "due once a period", []bool{due, again}, []bool{true, false})
 }
 
 const sanoidText = `# a comment

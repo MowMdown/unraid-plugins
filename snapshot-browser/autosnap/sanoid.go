@@ -165,20 +165,6 @@ func cronLast(when string, t time.Time) int64 {
 	return 0
 }
 
-// cronTooOften: it comes again within 15 minutes, and there is one check in those.
-func cronTooOften(when string) bool {
-	times := cronTimes(when)
-	minutes, hours := times[0], times[1]
-	for i := 1; i < len(minutes); i++ {
-		if minutes[i]-minutes[i-1] < 15 {
-			return true
-		}
-	}
-	// From one hour into the next.
-	return 60+minutes[0]-minutes[len(minutes)-1] < 15 &&
-		slices.ContainsFunc(hours, func(h int) bool { return slices.Contains(hours, (h+1)%24) })
-}
-
 // cronPeriod is the period closest to how often it comes.
 func cronPeriod(when string) string {
 	times, fields := cronTimes(when), strings.Split(when, " ")
@@ -198,15 +184,27 @@ func cronPeriod(when string) string {
 // writeSanoidCron writes the cron line that runs sanoid, there only while a pool is left to
 // it and there is a cron schedule.
 func (s Settings) writeSanoidCron() error {
-	file := unraid.Config("sanoid.cron")
 	if len(s.Sanoid) == 0 || s.SanoidCron == "" {
+		return writeCron("sanoid", nil)
+	}
+	return writeCron("sanoid", []string{cronLine(s.SanoidCron, "sanoid")})
+}
+
+// cronLine runs a command of this program with its options.
+func cronLine(when, command string) string {
+	return fmt.Sprintf("%s %s %s --quiet >/dev/null 2>&1\n", cronDays(when), unraid.Engine(), command)
+}
+
+// writeCron writes <name>.cron, or removes it when there are no lines.
+func writeCron(name string, lines []string) error {
+	file := unraid.Config(name + ".cron")
+	if len(lines) == 0 {
 		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return nil
 	}
-	line := fmt.Sprintf("# %s runs sanoid\n%s %s sanoid --quiet >/dev/null 2>&1\n", unraid.Plugin, cronDays(s.SanoidCron), unraid.Engine())
-	return os.WriteFile(file, []byte(line), 0o644)
+	return os.WriteFile(file, []byte("# "+unraid.Plugin+" runs "+name+"\n"+strings.Join(lines, "")), 0o644)
 }
 
 // ---- sanoid.conf ----

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/md5"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -176,6 +177,13 @@ func (r *replication) run() (sent []string, err error) {
 	if !r.isThere() {
 		return nil, fmt.Errorf("no %s %s", r.from.kind(), r.place())
 	}
+	// One at a time per source and target: a remote server drops an uncommitted copy when the next
+	// send of it starts, which must not be one still going.
+	lock, err := lockFile(fmt.Sprintf("remote-%x", md5.Sum([]byte(r.source()+">"+r.to.name()))), syscall.LOCK_EX|syscall.LOCK_NB)
+	if err != nil {
+		return nil, fmt.Errorf("a replication of %s to %s is already running", r.source(), r.to.name())
+	}
+	defer lock.Close()
 	defer r.to.close()
 	theirs, err := r.to.open(r)
 	if err != nil {
@@ -324,6 +332,12 @@ func (r *replication) markBase(snap, before string) error {
 	if r.from.FS != "btrfs" || r.older || r.same == 0 {
 		return nil
 	}
+	// Several replications can go at once, so one at a time does this.
+	lock, err := lockFile("bases", syscall.LOCK_EX)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	dir := snapPath(r.from.top(), r.rel)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -405,8 +419,16 @@ func sameName(repls []Repl, pool, rel, target string) int {
 // take takes an autosnap now, to be sent.
 func (r *replication) take() error {
 	name := autosnapName(time.Now(), r.every, r.from.FS)
-	if err := r.from.snapshot(r.rel, name, true); err != nil {
-		return fmt.Errorf("snapshot %s: %w", r.at(name), err)
+	for {
+		err := r.from.snapshot(r.rel, name, true)
+		if err == nil {
+			break
+		}
+		if there := r.from.FS == "zfs" && isDataset(r.at(name)) || r.from.FS == "btrfs" && exists(r.at(name)); !there {
+			return fmt.Errorf("snapshot %s: %w", r.at(name), err)
+		}
+		time.Sleep(time.Second) // another replication took one this very second
+		name = autosnapName(time.Now(), r.every, r.from.FS)
 	}
 	r.made = name
 	if r.from.FS == "btrfs" {
@@ -582,11 +604,13 @@ func (h *here) receive(r *replication, send []string, snap string) error {
 // Scheduled replication sends what is new, then prunes the target, but never a base. The source is
 // only pruned by its snapshot schedule. It waits for
 // the snapshot run, and has a lock of its own so a long send never holds that up.
+// One on a cron schedule of its own has a cron line of its own (writeReplCron), and the 15-minute
+// run leaves it out, as it does one for a script of the user. Each replication has a lock too:
+// several can go at once, none twice.
 
-var (
-	replState   = unraid.Run("autorepl.json")
-	replRunning = unraid.Run("autorepl.running") // the key of the one going on
-)
+var replState = unraid.Run("autorepl.json")
+
+func replLock(key string) string { return fmt.Sprintf("autorepl-%x", md5.Sum([]byte(key))) }
 
 // replResult is the last of a schedule, for the Schedules tab.
 type replResult struct {
@@ -594,7 +618,7 @@ type replResult struct {
 	OK   bool   `json:"ok"`
 	Msg  string `json:"msg"`
 	Secs int64  `json:"secs"`
-	Upto int64  `json:"upto,omitempty"` // when the newest snapshot sent was taken
+	Upto int64  `json:"upto,omitempty"` // when the newest snapshot sent was taken, or a whole pool sent
 }
 
 func loadResults() map[string]*replResult {
@@ -607,9 +631,46 @@ func loadResults() map[string]*replResult {
 // key names a replication schedule: pool/rel>target.
 func (r Repl) key() string { return label(r.Pool, r.Rel) + ">" + r.Target }
 
-// covers says whether it sends what is at rel on a pool to target.
+// args names it for --job: source:<pool>/<rel>, then target:<pool> or remote:<server>/<pool>.
+// replNamed gives the key for those two, "" for a mistake.
+func (r Repl) args() []string {
+	target := "target:" + r.Target
+	if m := remoteRe.FindStringSubmatch(r.Target); m != nil {
+		target = "remote:" + m[1] + "/" + m[2]
+	}
+	return []string{"source:" + label(r.Pool, r.Rel), target}
+}
+
+func replNamed(source, target string) string {
+	from, ok := strings.CutPrefix(source, "source:")
+	if !ok || from == "" {
+		return ""
+	}
+	if pool, ok := strings.CutPrefix(target, "target:"); ok && poolRe.MatchString(pool) {
+		return from + ">" + pool
+	}
+	server, pool, _ := strings.Cut(strings.TrimPrefix(target, "remote:"), "/")
+	if to := "remote:" + server + ":" + pool; strings.HasPrefix(target, "remote:") && remoteRe.MatchString(to) {
+		return from + ">" + to
+	}
+	return ""
+}
+
+// writeReplCron writes the cron lines of the replications with a cron schedule.
+func writeReplCron(repls []Repl) error {
+	lines := []string{}
+	for _, r := range repls {
+		if r.Enabled && r.custom() {
+			lines = append(lines, cronLine(r.Every, "replicate --cron --job '"+strings.Join(r.args(), "' '")+"'"))
+		}
+	}
+	return writeCron("replications", lines)
+}
+
+// covers says whether it sends what is at rel on a pool to target. Never the top of the pool: a
+// whole pool ("") is all that is in it.
 func (r Repl) covers(pool, rel, target string) bool {
-	return r.Pool == pool && r.Target == target && (r.Rel == rel || r.Recursive && within(rel, r.Rel))
+	return rel != "" && r.Pool == pool && r.Target == target && (r.Rel == rel || r.Recursive && within(rel, r.Rel))
 }
 
 // releaseBases releases the bases (holdBases) that no replication schedule needs any more, off
@@ -660,13 +721,20 @@ func (r *runner) replicate() int {
 	skipped := 0
 	if r.only != "" {
 		skipped = 1
-		r.patient = !r.dry
+		r.patient = !r.dry && !r.cron
 	}
-	done, ok := r.start("autorepl", "a replication run is still going; skipping")
+	lock, busy := "autorepl", "a replication run is still going; skipping"
+	if r.only != "" {
+		lock, busy = replLock(r.only), r.only+" is still going; skipping"
+	}
+	done, ok := r.start(lock, busy)
 	if r.skipped = !ok; !ok {
 		return skipped
 	}
 	defer done()
+	if r.only != "" && !r.dry { // cron did so before the 15-minute run
+		(&runner{quiet: true, out: r.out, mark: "run:"}).run((*runner).snapshots)
+	}
 	if !r.waitFor("autosnap", "waiting for the snapshot run to finish") || !r.waitFor("autosanoid", "waiting for sanoid to finish") {
 		r.skipped = true
 		return skipped
@@ -674,10 +742,11 @@ func (r *runner) replicate() int {
 	schedules := loadSchedules()
 	r.now, r.settings, r.repls, r.offers = time.Now(), loadSettings(), schedules.Repls, map[string]offers{}
 	results, code, found := loadResults(), 0, false
-	defer os.Remove(replRunning)
+	var mine *os.File // the lock of the one going on
+	defer func() { _ = mine.Close() }()
 	for _, s := range schedules.Repls {
 		key := s.key()
-		if r.only == "" && (!s.Enabled || s.Every == byScript) || r.only != "" && r.only != key {
+		if r.only == "" && (!s.Enabled || s.Every == byScript || s.custom()) || r.only != "" && r.only != key {
 			continue
 		}
 		found = true
@@ -690,7 +759,14 @@ func (r *runner) replicate() int {
 			code = max(code, skipped)
 			break
 		}
-		_ = os.WriteFile(replRunning, []byte(key), 0o644)
+		if r.only == "" {
+			_ = mine.Close()
+			var err error
+			if mine, err = lockFile(replLock(key), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+				r.say("%s: still going; skipping", name)
+				continue
+			}
+		}
 		begun, last := time.Now(), results[key]
 		if last == nil {
 			last = &replResult{}
@@ -713,14 +789,23 @@ func (r *runner) replicate() int {
 			continue
 		}
 		last.Time, last.OK, last.Msg, last.Secs = time.Now().Unix(), err == nil, msg, int64(time.Since(begun).Seconds())
-		results[key] = last
-		_ = writeJSON(replState, results)
+		saveResult(key, last)
 	}
 	if r.only != "" && !found {
 		r.say("no replication %s", r.only)
 		return 1
 	}
 	return code
+}
+
+// saveResult saves only this one: others may be going, and save theirs.
+func saveResult(key string, result *replResult) {
+	if lock, err := lockFile("autorepl-results", syscall.LOCK_EX); err == nil {
+		defer lock.Close()
+	}
+	all := loadResults()
+	all[key] = result
+	_ = writeJSON(replState, all)
 }
 
 // scheduled is one of them, being done.
@@ -767,9 +852,12 @@ func (s *scheduled) run() (string, error) {
 	if it == nil || it.Recv {
 		return "", errors.New("no such " + s.from.kind())
 	}
-	rels, set := []string{s.Rel}, s.settings.on(s.from)
+	rels, set, start := []string{}, s.settings.on(s.from), time.Now().Unix()
+	if s.Rel != "" {
+		rels = append(rels, s.Rel)
+	}
 	for _, in := range items { // each is sent on its own
-		if s.Recursive && within(in.Rel, s.Rel) && !in.leftOut(set) {
+		if s.Recursive && within(in.Rel, s.Rel) && !in.leftOut(set) && !s.closer(in.Rel) {
 			rels = append(rels, in.Rel)
 		}
 	}
@@ -808,6 +896,9 @@ func (s *scheduled) run() (string, error) {
 			}
 		}
 	}
+	if s.Rel == "" && (sent > 0 || len(wrong) == 0) {
+		s.last.Upto = start // it has no snapshot of its own that says so
+	}
 	if sent > 0 {
 		if items, err := s.list(); err == nil {
 			s.holdBases(items, rels)
@@ -823,6 +914,13 @@ func (s *scheduled) run() (string, error) {
 		return counted(len(rels), s.from.kind()) + " to replicate", nil
 	}
 	return fmt.Sprintf("%d sent, %d pruned", sent, pruned), nil
+}
+
+// closer says whether a closer schedule sends what is at rel to the same target.
+func (s *scheduled) closer(rel string) bool {
+	return slices.ContainsFunc(s.repls, func(r Repl) bool {
+		return r.Enabled && len(r.Rel) > len(s.Rel) && r.covers(s.Pool, rel, s.Target)
+	})
 }
 
 // offers are the pools a remote server offers now, by their kind, or why it can't be asked.
@@ -913,10 +1011,9 @@ func (s *scheduled) send(rel string) (int, error) {
 
 // due: the newest snapshot both ends have is from before this period.
 func (s *scheduled) due(snaps Snaps) (bool, error) {
-	since := s.since(s.now)
-	// What a custom one sent can be from before its time, as that is not when a period begins.
-	if s.custom() && s.last.OK && s.last.Time-s.last.Secs >= since {
-		return false, nil
+	since := periodStart(s.Every, s.now)
+	if s.Rel == "" {
+		return s.last.Upto < since, nil
 	}
 	both := []string{}
 	if s.remote != nil {

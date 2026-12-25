@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -584,7 +583,6 @@ type there struct {
 	*SendTo
 	pool string
 
-	lock  *os.File
 	space int64
 	aside bool // zfs: the next one is a full copy, to take the place of the one there
 }
@@ -594,14 +592,6 @@ func (t *there) name() string { return t.Name + "/" + t.pool }
 var remoteSent = unraid.Run("remote-sent")
 
 func (t *there) open(r *replication) ([]known, error) {
-	// One at a time per source and target: the other end drops an uncommitted copy when the next send
-	// of it starts, which must not be one still going.
-	id := md5.Sum([]byte(r.source() + ">" + t.name()))
-	lock, err := lockFile("remote-"+hex.EncodeToString(id[:8]), syscall.LOCK_EX|syscall.LOCK_NB)
-	if err != nil {
-		return nil, fmt.Errorf("a replication of %s to %s is already running", r.source(), t.name())
-	}
-	t.lock = lock
 	info, err := t.info(loginWait)
 	if err != nil {
 		return nil, err
@@ -622,11 +612,7 @@ func (t *there) open(r *replication) ([]known, error) {
 	return t.copiesOn(t.pool, r.rel)
 }
 
-func (t *there) close() {
-	if t.lock != nil {
-		_ = t.lock.Close()
-	}
-}
+func (t *there) close() {}
 
 func (t *there) free() int64 { return t.space }
 

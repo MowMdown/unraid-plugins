@@ -316,14 +316,6 @@ func (r Repl) period() string {
 	return r.Every
 }
 
-// since is when it last had to run, up to t.
-func (r Repl) since(t time.Time) int64 {
-	if r.custom() {
-		return cronLast(r.Every, t)
-	}
-	return periodStart(r.Every, t)
-}
-
 // Schedules is all of schedules.json.
 type Schedules struct {
 	Policies Policies `json:"policies"`
@@ -431,14 +423,11 @@ func (r Repl) check(p Policies) error {
 	if r.Rel != "" && !relRe.MatchString(r.Rel) {
 		return fmt.Errorf("%s: %w", name, errBadName)
 	}
-	if !poolRe.MatchString(r.Pool) || r.Rel == "" || !target {
+	if !poolRe.MatchString(r.Pool) || r.Rel == "" && !r.Recursive || !target {
 		return fmt.Errorf("Bad replication: %s", name)
 	}
-	if !slices.Contains(sendEvery, r.Every) && (!r.custom() || r.since(time.Now()) == 0) {
+	if !slices.Contains(sendEvery, r.Every) && (!r.custom() || cronLast(r.Every, time.Now()) == 0) {
 		return fmt.Errorf("Bad period for %s: %s", name, r.Every)
-	}
-	if r.custom() && cronTooOften(r.Every) {
-		return fmt.Errorf("%s: %s cannot run more than every 15 minutes", name, r.Every)
 	}
 	if _, ok := p.get(r.Dst); !ok && r.Dst != "mirror" {
 		return fmt.Errorf("%s keeps policy %s on the target, which does not exist", name, r.Dst)
@@ -513,14 +502,14 @@ func schedulesTab(q *request) (any, error) {
 	if _, err := sanoidPolicies(set.SanoidConf, nil); err != nil {
 		wrong = nullable(err.Error())
 	}
-	running := ""
-	if lock, err := lockFile("autorepl", syscall.LOCK_SH|syscall.LOCK_NB); err == nil {
-		_ = lock.Close()
-	} else {
-		now, _ := os.ReadFile(replRunning)
-		running = strings.TrimSpace(string(now))
+	schedules, running := loadSchedules(), []string{}
+	for _, r := range schedules.Repls {
+		if lock, err := lockFile(replLock(r.key()), syscall.LOCK_SH|syscall.LOCK_NB); err == nil {
+			_ = lock.Close()
+		} else {
+			running = append(running, r.key())
+		}
 	}
-	schedules := loadSchedules()
 	remotes := loadRemotes()
 	return struct {
 		savedSchedules
@@ -529,7 +518,7 @@ func schedulesTab(q *request) (any, error) {
 		Log         []string               `json:"log"`
 		SanoidWrong nullable               `json:"sanoidwrong"`
 		ReplState   map[string]*replResult `json:"replstate"`
-		ReplRunning string                 `json:"replrunning"`
+		ReplRunning []string               `json:"replrunning"`
 		Remotes     object                 `json:"remotes"`
 	}{savedSchedules{schedules, defaultPolicies}, can, set, log[max(0, len(log)-200):], wrong, loadResults(), running,
 		object{"btrfs": remotes.targets("btrfs"), "zfs": remotes.targets("zfs")}}, nil
@@ -550,6 +539,10 @@ func setSchedules(q *request) (any, error) {
 		return nil, err
 	}
 	releaseBases(was, s.Repls, mountedPools())
+	if err := writeReplCron(s.Repls); err != nil {
+		return nil, fmt.Errorf("Cannot save the cron schedules: %w", err)
+	}
+	unraid.UpdateCron()
 	return struct {
 		OK bool `json:"ok"`
 		savedSchedules
@@ -585,7 +578,8 @@ func ranNow(q *request, job string, do func(*runner) int) any {
 func runReplication(q *request) (any, error) {
 	job := q.Get("job")
 	schedules := loadSchedules()
-	if !slices.ContainsFunc(schedules.Repls, func(r Repl) bool { return r.key() == job }) {
+	i := slices.IndexFunc(schedules.Repls, func(r Repl) bool { return r.key() == job })
+	if i < 0 {
 		return nil, fmt.Errorf("No saved replication %s", job)
 	}
 	if unraid.Stopping() {
@@ -594,7 +588,7 @@ func runReplication(q *request) (any, error) {
 	if q.on("dry") {
 		return ranNow(q, job, (*runner).replicate), nil
 	}
-	cmd := exec.Command(unraid.Engine(), "replicate", "--quiet", "--job", job)
+	cmd := exec.Command(unraid.Engine(), append([]string{"replicate", "--quiet", "--job"}, schedules.Repls[i].args()...)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return ok, cmd.Start()
 }
@@ -611,6 +605,7 @@ const logMax = 2 << 20 // bytes, then the log starts over
 type runner struct {
 	dry     bool      // say what would be done, change nothing
 	only    string    // one schedule now, even one that is off
+	cron    bool      // that one is run by its own cron schedule
 	quiet   bool      // no output but the log
 	patient bool      // wait for a run that is still going
 	out     io.Writer // where the output goes
@@ -960,7 +955,7 @@ func (s Snap) isBase(fs, target string) bool {
 // asleep: a quiet schedule leaves its pools alone while any of their disks sleep, but not one run
 // by hand. key names it, so the log says so once per sleep.
 func (r *runner) asleep(key, name string, pools ...Pool) bool {
-	if r.only != "" {
+	if r.only != "" && !r.cron {
 		return false
 	}
 	disks := []string{}
