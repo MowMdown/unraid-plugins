@@ -513,11 +513,18 @@ $(() => {
       return `<b>${esc(label(repl))}</b> → <b>${esc(targetName(repl.target))}</b>${repl.recursive ? ' (recursive)' : ''}:
         ${esc(what.join(', '))}`;
     });
-    return {
-      title: 'Apply scheduled replication?',
-      text: `${lines.join('<br>') || 'none'}<br><br>The next check (every 15 minutes) sends what is due, then prunes,
-        never a replication base. Custom ones run at their own times instead.`,
-    };
+    return { title: 'Apply scheduled replication?', text: `${lines.join('<br>') || 'none'}<br><br>${whenText(edited.repls)}` };
+  }
+  // When the ones that are on run, by the kinds there are.
+  function whenText(repls) {
+    const on = repls.filter((repl) => repl.enabled).map(({ every }) => (every == 'script' || !EVERY[every] ? every : ''));
+    if (!on.length) return 'None are on, so nothing is sent.';
+    const when = [
+      on.includes('') && 'The next check (every 15 minutes) sends what is due.',
+      on.some((every) => !EVERY[every] && every) && 'Custom ones run at their own cron times.',
+      on.includes('script') && 'User script ones run when your script starts them.',
+    ];
+    return [...when.filter(Boolean), 'Each run then prunes the target, never a replication base.'].join('<br>');
   }
 
   // ---- Sanoid ----
