@@ -72,7 +72,8 @@ drop_partial() {
             local ds=${partial%@*}
             zfs destroy "$partial"
             zfs rollback "$(zfs list -H -o name -t snapshot -S createtxg -d 1 "$ds" | head -1)"
-        else
+        # Not with copies of its children in it, sent at the same time.
+        elif [ "$(zfs list -H -o name -t filesystem -d 1 "$partial" | wc -l)" -eq 1 ]; then
             zfs destroy -r "$partial"
         fi
     fi
@@ -122,12 +123,13 @@ snaps_here() {
 # or as Unraid makes a share's folder when there is none.
 mkmirror() {
     local dir="/mnt/$1/.snapshots" ref="/mnt/${3:-$1}" part
-    [ -e "$dir" ] || btrfs subvolume create "$dir" >/dev/null || return 1
+    # Another replication may make them at the same time.
+    [ -e "$dir" ] || btrfs subvolume create "$dir" >/dev/null || [ -e "$dir" ] || return 1
     local IFS=/
     for part in $2; do
         dir="$dir/$part" ref="$ref/$part"
         [ -d "$dir" ] && continue
-        mkdir "$dir" || return 1
+        mkdir "$dir" || [ -d "$dir" ] || return 1
         if [ -d "$ref" ]; then chown --reference="$ref" "$dir" && chmod --reference="$ref" "$dir"
         else chown nobody:users "$dir" && chmod 777 "$dir"; fi
     done
@@ -230,7 +232,9 @@ name_base() {
 # is the base for <pool> from now on, and only then the one before no longer is.
 # SB_SAME is how many targets have a pool of that name: with more than one, each
 # keeps its base, and never fewer than the oldest and the newest stay.
+# Several replications can go at once, so one at a time does this.
 mark_base() {
+    flock 7
     local new prev pool=${3##*/} pools name name_own path others=() n had=0
     if [ "$fs" != btrfs ] || [ -n "$older" ]; then return 0; fi
     new=$(path_now "$1") prev=$(own_name "$2")
@@ -258,7 +262,7 @@ mark_base() {
         not_base "$name" "$pool"
         n=$((n - 1))
     done
-}
+} 7>/var/run/snapshot-browser-bases.lock
 # not_base <snapshot> <pool>: it is no longer the base for <pool>.
 not_base() {
     local pools
@@ -276,6 +280,12 @@ skip_deleted() {
     [ "$1" != "$want" ] || fail "$1 was deleted or renamed here before it could be sent"
     say "  skipped $1: deleted or renamed here before it could be sent"
 }
+# only_one <source> <target>: one at a time for each two (a scheduled run and one
+# started by hand). The lock is held until the script ends.
+only_one() {
+    exec 8>"/var/run/snapshot-browser-remote-$(printf '%s' "$1>$2" | md5sum | cut -c1-16).lock"
+    flock -n 8 || fail "a replication of $1 to $2 is already running"
+}
 # take_autosnap <suffix>: takes one now, to be sent. Named as autosnap_name()
 # in schedules.php does: on zfs like sanoid.
 take_autosnap() {
@@ -286,12 +296,16 @@ take_autosnap() {
             w) period=weekly ;; m) period=monthly ;; y) period=yearly ;;
             *) fail "bad suffix $1" ;;
         esac
-        name="autosnap_$(date +%Y-%m-%d_%H:%M:%S)_$period"
-        zfs snapshot "$src@$name" || fail "snapshot $src@$name"
+        while name="autosnap_$(date +%Y-%m-%d_%H:%M:%S)_$period"; ! zfs snapshot "$src@$name"; do
+            zfs list -H "$src@$name" >/dev/null 2>&1 || fail "snapshot $src@$name"
+            sleep 1  # another replication took one this very second
+        done
         made="$src@$name"
     else
-        name="autosnap_$(date +%Y%m%d-%H%M%S)_$1"
-        btrfs subvolume snapshot -r "$src" "$sdir/$name" >/dev/null || fail "snapshot $sdir/$name"
+        while name="autosnap_$(date +%Y%m%d-%H%M%S)_$1"; ! btrfs subvolume snapshot -r "$src" "$sdir/$name" >/dev/null; do
+            [ -e "$sdir/$name" ] || fail "snapshot $sdir/$name"
+            sleep 1
+        done
         made="$sdir/$name"
         btrfs filesystem sync "/mnt/$spool"
     fi

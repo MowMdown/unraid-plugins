@@ -92,11 +92,9 @@ moving=$(dirname "$0")/moving showing=""
 trap '[ -z "$showing" ] || "$moving" $$ "$server" "$name" failed' EXIT
 
 say "Replicating $name to $to ($host)"
-# One at a time per source and target (a scheduled run and one started by
-# hand): the other end drops a copy left uncommitted when the next send
-# of it starts, which must not be one still going.
-exec 8>"/var/run/snapshot-browser-remote-$(printf '%s' "$name>$to" | md5sum | cut -c1-16).lock"
-flock -n 8 || fail "a replication of $name to $to is already running"
+# The other end drops a copy left uncommitted when the next send of it starts,
+# which must not be one still going.
+only_one "$name" "$to"
 check_server
 read_theirs
 

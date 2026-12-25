@@ -6,7 +6,7 @@
 //   --cron-file   only write that cron line, or take it away
 require_once __DIR__.'/../include/cron.php';
 
-if (in_array('--cron-file', $argv, true)) exit(sanoid_cron_file() ? 0 : 1);
+if (in_array('--cron-file', $argv, true)) exit(sanoid_cron_file() && repl_cron_file() ? 0 : 1);
 $pools = pools();
 $picked = array_filter(settings()['sanoid'], fn($id) => by_sanoid($id, $pools));
 if (!$picked || !sanoid_bin()) exit(0);

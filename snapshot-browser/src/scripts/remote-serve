@@ -229,9 +229,10 @@ function drop($rel, $snap) {
   global $fs, $staged;
   if ($staged) { drop_stage($rel); return; }
   if ($fs == 'zfs') {
-    // A dataset made by this receive goes whole; otherwise the snapshot.
-    [$rc, $out] = run(['zfs', 'list', '-H', '-o', 'name', '-t', 'snapshot', '-d', '1', ds($rel)]);
-    run($rc == 0 && trim($out) === ds($rel)."@$snap" ? ['zfs', 'destroy', '-r', ds($rel)] : ['zfs', 'destroy', ds($rel)."@$snap"]);
+    // A dataset made by this receive goes whole, unless copies of its children are
+    // in it; otherwise the snapshot.
+    [$rc, $out] = run(['zfs', 'list', '-H', '-o', 'name', '-t', 'filesystem,snapshot', '-d', '1', ds($rel)]);
+    run($rc == 0 && lines($out) == [ds($rel), ds($rel)."@$snap"] ? ['zfs', 'destroy', '-r', ds($rel)] : ['zfs', 'destroy', ds($rel)."@$snap"]);
     return;
   }
   // The mark stays if the delete fails, so a later receive tries again.

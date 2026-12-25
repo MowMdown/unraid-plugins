@@ -121,13 +121,6 @@
 #sbm details.pick label.pl {
   padding: 3px 0;
 }
-/* Seen through, the open list could not be read. */
-#sbm tr.off td.onto {
-  opacity: 1;
-}
-#sbm tr.off td.onto summary {
-  opacity: 0.6;
-}
 #sbm i.act {
   cursor: pointer;
   margin: 0 6px;

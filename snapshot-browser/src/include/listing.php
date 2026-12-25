@@ -8,6 +8,8 @@
 //           when not known (btrfs: quotas off)
 //   mnt     where it is mounted, or null
 //   ro      read-only
+//   uuids   btrfs: its uuid, its parent's and the one it was received from ('' for
+//           none); zfs: its guid. Snapshots have them too
 //   snaps   its snapshots, oldest first: name => [used, created, taken, ro,
 //           path, holds (the tags of a held one, see holds.php), on zfs
 //           guid, and on btrfs ahead: going to it is a fast forward]
@@ -36,14 +38,14 @@ function try_listing($top, $z, $fs, $sizes = true) {
 function zfs_listing($z) {
   $items = [];
   $props = 'name,used,available,mountpoint,readonly,mounted,'
-    .'snapshot-browser:from,snapshot-browser:prev,snapshot-browser:fetched';
+    .'snapshot-browser:from,snapshot-browser:prev,snapshot-browser:fetched,guid';
   foreach (lines(must(['zfs', 'list', '-H', '-p', '-o', $props, '-t', 'filesystem', '-r', $z])) as $l) {
-    [$ds, $used, $free, $mnt, $ro, $mounted, $from, $prev, $fetched] =
-      explode("\t", $l) + ['', '', '', '', '', '', '-', '-', '-'];
+    [$ds, $used, $free, $mnt, $ro, $mounted, $from, $prev, $fetched, $guid] =
+      explode("\t", $l) + ['', '', '', '', '', '', '-', '-', '-', ''];
     $rel = rel_of($z, $ds);
     $path = $mnt[0] == '/' ? $mnt : null;
     $it = ['used' => (int)$used, 'free' => (int)$free, 'snaps' => [], 'ro' => $ro == 'on',
-      'from' => $from, 'mp' => $path];
+      'from' => $from, 'mp' => $path, 'uuids' => [$guid]];
     // A received dataset is often not mounted (replicate uses recv -u): it
     // and its snapshots are listed, with nothing to browse.
     $it['mnt'] = $mounted == 'yes' ? $path : null;
@@ -65,7 +67,7 @@ function zfs_listing($z) {
     $mnt = $items[$rel]['mnt'];
     // zfs snapshots are always read-only.
     $items[$rel]['snaps'][$snap] = ['used' => (int)$used, 'created' => (int)$created, 'taken' => (int)$created,
-      'ro' => true, 'guid' => $guid, 'path' => $mnt ? "$mnt/.zfs/snapshot/$snap" : null];
+      'ro' => true, 'guid' => $guid, 'uuids' => [$guid], 'path' => $mnt ? "$mnt/.zfs/snapshot/$snap" : null];
   }
   // Held snapshots get holds => [tags]: zfs won't destroy them.
   foreach (hold_tags($held) as [$name, $tag]) {
@@ -99,7 +101,8 @@ function btrfs_listing($top, $sizes) {
   $free = @disk_free_space($top);
   $items = ['' => ['used' => $total !== false && $free !== false ? (int)($total - $free) : null,
     'free' => $free !== false ? (int)$free : null, 'snaps' => [], 'mnt' => $top, 'ro' => false]];
-  $all = btrfs_subvols($top, ['-u', '-q']);
+  $all = btrfs_subvols($top, ['-u', '-q', '-R']);
+  $uuids = fn($sv) => array_map(fn($k) => ($sv[$k] ?? '-') == '-' ? '' : $sv[$k], ['uuid', 'parent_uuid', 'received_uuid']);
   $ro = btrfs_subvols($top, ['-r']);
   // Sizes come from qgroups, which exist only with quotas on: what a
   // subvolume holds, and what deleting a snapshot would free, as zfs shows.
@@ -109,7 +112,7 @@ function btrfs_listing($top, $sizes) {
     $size = $sized[$sv['id']] ?? null;
     $items[$p] = ['used' => $size['referenced'] ?? null,
       'free' => $size && $free !== false ? (int)min($free, $size['left']) : null,
-      'snaps' => [], 'mnt' => "$top/$p", 'ro' => isset($ro[$p])];
+      'snaps' => [], 'mnt' => "$top/$p", 'ro' => isset($ro[$p]), 'uuids' => $uuids($sv)];
   }
   // When each was created (otime, printed in local time).
   $made = btrfs_subvols($top, ['-s']);
@@ -130,7 +133,7 @@ function btrfs_listing($top, $sizes) {
     // A received copy was created when it arrived; taken is when the
     // snapshot it copies was (the time in its name).
     $items[$rel]['snaps'][$name] = ['used' => $sized[$sv['id']]['exclusive'] ?? null, 'ro' => isset($ro[$p]),
-      'created' => $created, 'taken' => named_time($name) ?? $created, 'path' => "$top/$p"];
+      'created' => $created, 'taken' => named_time($name) ?? $created, 'path' => "$top/$p", 'uuids' => $uuids($sv)];
     if (is_held_name($name)) $items[$rel]['snaps'][$name]['holds'] = [HOLD_TAG];
   }
   foreach ($items as $rel => &$it) {

@@ -26,12 +26,9 @@ if ($cmd == 'schedules') {
   catch (RuntimeException $e) { $wrong = $e->getMessage(); }
   uksort($can, fn($a, $b) => strnatcasecmp(basename($a), basename($b)));
   $log = @file('/var/log/snapshot-browser-autosnap.log', FILE_IGNORE_NEW_LINES) ?: [];
-  // Replication results (scripts/autorepl), and the one running now.
+  // Replication results (scripts/autorepl), and those running now.
   $replstate = @json_decode(@file_get_contents('/var/run/snapshot-browser-autorepl.json'), true) ?: [];
-  $running = '';
-  $lock = @fopen('/var/run/snapshot-browser-autorepl.lock', 'r');
-  if ($lock && !flock($lock, LOCK_SH | LOCK_NB))
-    $running = trim((string)@file_get_contents('/var/run/snapshot-browser-autorepl.running'));
+  $running = array_values(array_filter(array_map('repl_key', schedules()['repls']), 'repl_running'));
   reply(schedules() + ['pools' => (object)$can,
     'defaults' => array_map('keep_counts', POLICIES), 'settings' => $set, 'log' => array_slice($log, -200),
     'sanoidwrong' => $wrong, 'replstate' => (object)$replstate, 'replrunning' => $running,
@@ -43,6 +40,8 @@ if ($cmd == 'saveschedules') {
   $was = schedules()['repls'];
   try { save_schedules(...$lists); } catch (RuntimeException $e) { fail($e->getMessage()); }
   release_bases($was, schedules()['repls'], $pools);
+  if (!repl_cron_file()) fail('Cannot save the cron schedules');
+  update_cron();
   reply(['ok' => true] + schedules());
 }
 if ($cmd == 'sanoid') {
@@ -66,7 +65,7 @@ if ($cmd == 'sanoid') {
   }
   if (!save_settings(['sanoid' => array_values(array_unique($picked)), 'sanoid_conf' => $conf, 'sanoid_cron' => $cron] + $set)) fail('Cannot save settings');
   if (!sanoid_cron_file()) fail('Cannot save the cron schedule');
-  run(['/usr/local/sbin/update_cron']);
+  update_cron();
   reply(['ok' => true]);
 }
 if ($cmd == 'sanoidconf' || $cmd == 'savesanoidconf') {
@@ -105,13 +104,14 @@ if ($cmd == 'runrepl') {
   // Preview a saved replication schedule (waits for the answer), or start
   // it now in the background: a send can take hours.
   $job = (string)($_POST['job'] ?? '');
-  if (!in_array($job, array_map('repl_key', schedules()['repls']), true)) fail("No saved replication $job");
+  $repls = array_column(array_map(fn($r) => [repl_key($r), $r], schedules()['repls']), 1, 0);
+  if (!isset($repls[$job])) fail("No saved replication $job");
   if (file_exists(STOPPING)) fail('The array is stopping');
-  $script = SCRIPTS.'/autorepl';
+  $argv = [SCRIPTS.'/autorepl', '--job', ...repl_args($repls[$job])];
   if (!empty($_POST['dry'])) {
-    [$rc, $out, $err] = run([$script, '--job', $job, '--dry-run']);
+    [$rc, $out, $err] = run([...$argv, '--dry-run']);
     reply(['ok' => $rc == 0, 'out' => trim($out."\n".$err)]);
   }
-  exec('setsid '.escapeshellarg($script).' --quiet --job '.escapeshellarg($job).' >/dev/null 2>&1 &');
+  exec('setsid '.implode(' ', array_map('escapeshellarg', $argv)).' --quiet >/dev/null 2>&1 &');
   reply(['ok' => true]);
 }
