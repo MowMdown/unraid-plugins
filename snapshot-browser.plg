@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.24b">
-<!ENTITY md5       "8e1aecb0496666eca06f49820ed096af">
+<!ENTITY version   "2026.12.25">
+<!ENTITY md5       "1377cdca5061f9f7236ce851307ec9c6">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,21 @@
 
 <CHANGES>
 ###&version;
+- Added: replicate a whole pool
+- Added: a replication on a custom cron schedule is its own cron job, as often as you like
+- Changed: user scripts start one with --job source:POOL/NAME target:POOL (or remote:SERVER/POOL); update scripts that use the old form
+- Changed: replications no longer wait for each other
+- Changed: a recursive replication leaves out what has its own row to the same target
+- Changed: the sanoid schedule has a field for each part
+- Changed: Remote tab rows no longer turn gray when unticked
+- Added: point at a snapshot or subvolume icon to see its UUIDs
+- Changed: Preview shows short lists instead of log lines
+- Changed: the trash can is gray on held snapshots
+- Fixed: a changed sanoid schedule goes into the crontab at once
+- Changed: the Interval column shows Hold for held snapshots
+- Fixed: a held replication base on btrfs is the base again once released
+
+###2026.12.24b
 - Fixed: every copy received from another server failed (Undefined constant "QUIET_FOR")
 
 ###2026.12.24a
@@ -332,7 +347,8 @@ find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.
 # whose last run is still going, and a long send must not hold up snapshots.
 echo '# snapshot-browser scheduled snapshots
 */15 * * * * &emhttp;/scripts/autosnap --quiet &gt;/dev/null 2&gt;&amp;1; &emhttp;/scripts/autorepl --quiet &gt;/dev/null 2&gt;&amp;1 &amp;' &gt; /boot/config/plugins/&name;/&name;.cron
-# And the line that runs sanoid, if a pool is left to it (sanoid.cron).
+# And the lines that run sanoid, if a pool is left to it (sanoid.cron), and custom
+# replications (replications.cron).
 &emhttp;/scripts/autosanoid --cron-file
 /usr/local/sbin/update_cron
 # A fresh install is not in /var/log/plugins yet, so update_cron leaves
@@ -349,7 +365,7 @@ echo "&name; &version; installed"
 <INLINE>
 # Stop the cron entry first, then any run still going (autosnap stops
 # between steps, replication takes back its half-received copy).
-rm -f /boot/config/plugins/&name;/&name;.cron /boot/config/plugins/&name;/sanoid.cron
+rm -f /boot/config/plugins/&name;/&name;.cron /boot/config/plugins/&name;/sanoid.cron /boot/config/plugins/&name;/replications.cron
 /usr/local/sbin/update_cron
 [ -x &emhttp;/scripts/stop-runs ] &amp;&amp; &emhttp;/scripts/stop-runs 20
 # Remote servers can no longer log in; the list stays in remotes.json.
