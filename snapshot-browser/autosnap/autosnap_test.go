@@ -240,7 +240,7 @@ func TestParseZFS(t *testing.T) {
 	same(t, "set aside", prev, []string{"app_rollback"})
 	app, small := items.get("app"), int64(2)
 	same(t, "a snapshot", app.Snaps[1], Snap{Name: "two", Path: "/mnt/tank/app/.zfs/snapshot/two", RO: true, Used: &small,
-		Created: 200, Taken: 200, IDs: []string{"22"}, held: true})
+		Created: 200, Taken: 200, IDs: []string{"22"}, UUIDs: []string{"22"}, held: true})
 	copied := items.get("copy")
 	if copied.Mnt != "" || copied.place != "/mnt/tank/copy" || copied.Snaps[0].Path != "" || items.get("tagged").Mnt != "" {
 		t.Error("one that isn't mounted has a path")

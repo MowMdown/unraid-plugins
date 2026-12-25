@@ -201,6 +201,9 @@ func (p Pool) subvols(options ...string) ([]subvol, error) {
 	return parseSubvols(out), err
 }
 
+// uuids: its own, its parent's and the one it was received from ("" for none).
+func (sv subvol) uuids() []string { return []string{sv.uuid, sv.parent, sv.received} }
+
 // split takes the path of a snapshot apart: .snapshots/<rel>/<name> is one of
 // <rel>, .snapshots/.root/<name> one of the top level.
 func (sv subvol) split() (rel, name string, ok bool) {
@@ -272,7 +275,7 @@ func (b btrfsPool) items() Items {
 	}
 	for _, sv := range b.all {
 		if sv.path != store && !strings.HasPrefix(sv.path, store+"/") {
-			it := put(&Item{Rel: sv.path, Mnt: b.path(sv), RO: b.ro[sv.path], id: sv.id})
+			it := put(&Item{Rel: sv.path, Mnt: b.path(sv), RO: b.ro[sv.path], UUIDs: sv.uuids(), id: sv.id})
 			subvols[it] = sv
 		}
 	}
@@ -290,7 +293,7 @@ func (b btrfsPool) items() Items {
 		if it == nil {
 			it = put(&Item{Rel: rel, Orphan: true, Recv: true, From: b.from(rel)})
 		}
-		s := Snap{Name: name, Path: b.path(sv), RO: b.ro[sv.path], Created: b.created(sv), IDs: []string{sv.uuid},
+		s := Snap{Name: name, Path: b.path(sv), RO: b.ro[sv.path], Created: b.created(sv), IDs: []string{sv.uuid}, UUIDs: sv.uuids(),
 			Recv: rel != "" && sv.received != "", held: heldRe.MatchString(name), id: sv.id}
 		if s.Taken, ok = namedTime(name); !ok {
 			s.Taken = s.Created
@@ -679,7 +682,7 @@ func makeFolder(dir, other string) error {
 
 const (
 	zfsProps = "name,used,available,mountpoint,readonly,mounted," +
-		"snapshot-browser:from,snapshot-browser:prev,snapshot-browser:fetched"
+		"snapshot-browser:from,snapshot-browser:prev,snapshot-browser:fetched,guid"
 	zfsSnapProps = "name,used,creation,guid,userrefs"
 )
 
@@ -716,9 +719,9 @@ func parseZFS(root, datasets, snaps string) Items {
 		return s
 	}
 	for _, l := range lines(datasets) {
-		f := append(strings.Split(l, "\t"), "", "", "", "", "", "", "", "")
+		f := append(strings.Split(l, "\t"), "", "", "", "", "", "", "", "", "")
 		it := &Item{Rel: relOf(root, f[0]), Used: bytes(f[1]), Free: bytes(f[2]), RO: f[4] == "on",
-			From: set(f[6]), Prev: set(f[7]), Fetched: set(f[8])}
+			From: set(f[6]), Prev: set(f[7]), Fetched: set(f[8]), UUIDs: []string{f[9]}}
 		if strings.HasPrefix(f[3], "/") {
 			it.place = nullable(f[3])
 		}
@@ -743,7 +746,7 @@ func parseZFS(root, datasets, snaps string) Items {
 			continue
 		}
 		taken, _ := strconv.ParseInt(f[2], 10, 64)
-		s := Snap{Name: name, RO: true, Used: bytes(f[1]), Created: taken, Taken: taken, IDs: []string{f[3]},
+		s := Snap{Name: name, RO: true, Used: bytes(f[1]), Created: taken, Taken: taken, IDs: []string{f[3]}, UUIDs: []string{f[3]},
 			Recv: it.Recv, held: f[4] != "0"}
 		if it.Mnt != "" {
 			s.Path = it.Mnt + "/.zfs/snapshot/" + nullable(name)

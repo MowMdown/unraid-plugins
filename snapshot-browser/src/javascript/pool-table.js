@@ -323,6 +323,11 @@
         `<td class="sb-repl">${repl}</td>${this.columns.map(cell).join('')}</tr>`
       );
     }
+    // ids: the tooltip of an icon, what btrfs or zfs knows it by.
+    ids({ uuids }) {
+      const names = this.zfs ? ['GUID'] : ['UUID', 'Parent UUID', 'Received UUID'];
+      return uuids ? `title="${esc(names.map((name, i) => `${name}: ${uuids[i] || 'none'}`).join('\n'))}"` : '';
+    }
     itemRow(rel, depth, parent, opens, stored) {
       const it = this.items[rel];
       const root = rel === '';
@@ -342,7 +347,7 @@
         depth,
         name:
           (collapses ? this.caret(rel, opens || root) : '') +
-          `${icon('database', 'style="color:#486dba"')} <b>${esc(name)}</b>${lock(it)}${root ? this.notes() : ''}`,
+          `${icon('database', `style="color:#486dba" ${this.ids(it)}`)} <b>${esc(name)}</b>${lock(it)}${root ? this.notes() : ''}`,
         repl: from && (this.sentFrom(rel) ? this.fromServer(rel) : direction(`${LEFT} ${from}`)),
         fs: root ? this.data.fs : '',
         type: this.typeName(it, root),
@@ -494,7 +499,7 @@
       return this.row(`data-rel="${esc(rel)}" data-snap="${esc(snap)}"`, {
         check: checkbox('sb-sel', `data-rel="${esc(rel)}"`, this.selected(rel, snap)),
         depth,
-        name: `${this.caret('', false)}${icon('camera')} ${this.snapName(snap, sn)}${lock(sn)}`,
+        name: `${this.caret('', false)}${icon('camera', this.ids(sn))} ${this.snapName(snap, sn)}${lock(sn)}`,
         repl: this.replication(rel, sn),
         interval: [interval(snap), otherHolds(sn).length ? 'Hold' : ''].filter(Boolean).join(', '),
         type: 'Snapshot',
@@ -540,8 +545,10 @@
       if (sn.ro && rel !== '' && this.canReplicate)
         icons.send = action('replicate', 'random', 'Send this snapshot to another pool or a remote server');
       icons.rename = action('renamesnap', 'pencil', 'Rename');
-      // Delete and Rollback only in Destructive mode.
-      if (this.data.destructive) icons.delete = action('deletesnap', 'trash', 'Delete', 'sb-danger');
+      // Delete and Rollback only in Destructive mode. Delete is grayed while it is held.
+      const held = sn.holds?.length;
+      if (this.data.destructive)
+        icons.delete = action('deletesnap', 'trash', held ? 'Held: release it first' : 'Delete', held ? 'sb-blocked' : 'sb-danger');
       if (this.data.destructive && live)
         icons.back = this.isNewer(rel, snap)
           ? action('rollback', 'fast-forward', 'Fast forward to this snapshot', 'sb-danger')

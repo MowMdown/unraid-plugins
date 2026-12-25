@@ -12,6 +12,8 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   both kinds of pools are listed) above the table. New ones get the
   owner and permissions of an Unraid share (nobody:users, 777)
 - Rename; take and rename snapshots
+- Point at the icon of a subvolume or snapshot to see its UUID, its parent's and
+  the one it was received from (on zfs its GUID).
 - **Hold** a snapshot (the pin; held ones show orange) so Prune, schedules and
   Delete leave it alone until it is released.
   - zfs: a `zfs hold` tagged `snapshot-browser:manual`, so `zfs destroy` refuses

@@ -340,14 +340,45 @@ $(() => {
 
   // showOutput: what the run or preview printed. type: the popup's when it
   // went well.
-  function showOutput(title, type, reply) {
-    const text = `<pre class="sb-output">${esc(reply.out)}</pre>`;
+  function showOutput(title, type, reply, html = esc(reply.out)) {
+    const text = `<pre class="sb-output">${html}</pre>`;
     later(() => swal({ title, type: reply.ok ? type : 'error', html: true, text }));
+  }
+  // planHtml: what a dry run printed, as lists. about: the name its lines start with. A line
+  // that isn't known shows as it is.
+  function planHtml(out, about) {
+    const sends = [];
+    const takes = [];
+    const gone = {}; // where: the snapshots
+    const other = [];
+    let ok = false;
+    out.split('\n').forEach((line) => {
+      const said = line.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /, '');
+      const text = said.startsWith(`${about}: `) ? said.slice(about.length + 2) : said;
+      const [, does, what] = /^(replicate|take|prune|ok,) (.+)$/.exec(text) || [];
+      if (does == 'replicate') sends.push(what);
+      else if (does == 'take') takes.push(what);
+      else if (does == 'prune') {
+        const [snap, where = about] = what.split(' @ ').reverse();
+        (gone[where] ??= []).push(snap);
+      } else if (does) ok = true;
+      else if (text) other.push(text);
+    });
+    const list = (title, items) => `<b>${esc(title)}</b>\n${items.map((item) => `  ${esc(item)}`).join('\n')}`;
+    const parts = Object.entries(gone).map(([where, snaps]) => list(`Deletes ${snaps.length} from ${where}`, snaps));
+    if (ok && !parts.length) parts.push('<b>Deletes nothing</b>');
+    if (sends.length) parts.unshift(list('Sends the new snapshots of', sends));
+    else if (takes.length) parts.unshift(list('Takes', takes));
+    else if (ok) parts.unshift('<b>Takes nothing</b>, none are due');
+    if (other.length) parts.unshift(esc(other.join('\n')));
+    return parts.join('\n\n');
   }
   function runJob(job, preview) {
     const args = { cmd: 'runschedule', job: jobKey(job) };
     if (preview) {
-      post({ ...args, dry: 1 }, (reply) => showOutput(`Preview of ${esc(label(job))}`, 'info', reply));
+      post({ ...args, dry: 1 }, (reply) => {
+        showOutput(`Preview of ${esc(label(job))}`, 'info', reply, planHtml(reply.out, jobKey(job)));
+      });
       return;
     }
     const text = `Takes the autosnap_ snapshots that are due and deletes the ones past the keep counts
@@ -360,7 +391,10 @@ $(() => {
     const name = `${label(repl)} to ${targetName(repl.target)}`;
     const args = { cmd: 'runrepl', job: replKey(repl) };
     if (preview) {
-      post({ ...args, dry: 1 }, (reply) => showOutput(`Preview of ${esc(name)}`, 'info', reply));
+      const about = `${jobKey(repl)} -> ${repl.target.replace(/^remote:([^:]+):/, '$1/')}`;
+      post({ ...args, dry: 1 }, (reply) => {
+        showOutput(`Preview of ${esc(name)}`, 'info', reply, planHtml(reply.out, about));
+      });
       return;
     }
     const keeps = repl.dst == 'mirror' ? `mirror ${poolName(repl.pool)}` : `policy ${repl.dst}`;

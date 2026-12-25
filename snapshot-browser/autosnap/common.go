@@ -155,6 +155,7 @@ type Item struct {
 	Mnt    nullable `json:"mnt"`
 	RO     bool     `json:"ro"`
 	Snaps  Snaps    `json:"snaps"`            // oldest first
+	UUIDs  []string `json:"uuids,omitempty"`  // for the page: subvol.uuids, or the zfs guid
 	Recv   bool     `json:"recv,omitempty"`   // received by a replication, not the pool's own
 	Orphan bool     `json:"orphan,omitempty"` // btrfs: only a .snapshots/<rel> folder, no subvolume
 	// From is where a received one came from: <pool>/<rel>, or
@@ -194,7 +195,8 @@ type Snap struct {
 	Recv    bool     `json:"recv"`            // received by a replication
 	// IDs are what a copy elsewhere is known by: the zfs guid, or the btrfs uuid
 	// and the received_uuid of one received here.
-	IDs []string `json:"ids,omitempty"`
+	IDs   []string `json:"ids,omitempty"`
+	UUIDs []string `json:"uuids,omitempty"` // as an Item's
 
 	// Set by markShared: the other pools that have it too, its name there (a held
 	// one has another), and those whose next replication builds on it.
