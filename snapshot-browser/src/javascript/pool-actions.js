@@ -23,13 +23,13 @@
     ask({ title, text, type: 'input', inputValue: old }, (name) => {
       if (name.trim() && name.trim() != old) rename(name.trim());
     });
-  // askTyped asks to type name before something is removed for good.
-  function askTyped(title, text, name, yes) {
-    const type = `<br><br>Type <b>${esc(name)}</b> to confirm.`;
+  // askDelete asks to type DELETE before something is removed for good.
+  function askDelete(title, text, yes) {
+    const type = '<br><br>Type <b>DELETE</b> to confirm.';
     const options = { type: 'input', confirmButtonText: 'Delete', closeOnConfirm: false };
     ask({ ...options, title, text: text + type }, (typed) => {
-      if (typed.trim() !== name) {
-        swal.showInputError(`Type ${esc(name)} to confirm`);
+      if (typed.trim() !== 'DELETE') {
+        swal.showInputError('Type DELETE to confirm');
         return;
       }
       swal.close();
@@ -137,7 +137,7 @@
       else if (!table.zfs && n)
         text += ` Its ${count(n, 'snapshot')} ${n == 1 ? 'stays' : 'stay'} in .snapshots, and Import Subvolume can
           bring it back from ${n == 1 ? 'it' : 'them'}.`;
-      askTyped(`Delete ${esc(rel)}?`, text, rel, () => table.post({ cmd: 'delete', rel }, reload(table)));
+      askDelete(`Delete ${esc(rel)}?`, text, () => table.post({ cmd: 'delete', rel }, reload(table)));
     },
 
     deletefolder(table, rel, snap, folder) {
@@ -147,7 +147,7 @@
         return;
       }
       const text = `This deletes <b>${esc(`${table.items[rel].mnt}/${folder}`)}</b> and everything in it. ${NO_UNDO}`;
-      askTyped(`Delete folder ${esc(folder)}?`, text, folder, () =>
+      askDelete(`Delete folder ${esc(folder)}?`, text, () =>
         table.post({ cmd: 'deletefolder', rel, name: folder }, (reply) => {
           if (reply.task) runTask(table, reply, `Delete ${folder}`);
           else table.load();
