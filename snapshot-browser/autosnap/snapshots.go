@@ -542,7 +542,9 @@ func setSchedules(q *request) (any, error) {
 	if err := writeReplCron(s.Repls); err != nil {
 		return nil, fmt.Errorf("Cannot save the cron schedules: %w", err)
 	}
-	unraid.UpdateCron()
+	if err := unraid.UpdateCron(); err != nil {
+		return nil, err
+	}
 	return struct {
 		OK bool `json:"ok"`
 		savedSchedules

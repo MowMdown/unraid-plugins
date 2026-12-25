@@ -172,15 +172,21 @@ func LikeShare(dir string) {
 // folders; update_cron does that again.
 const crontab = "/etc/cron.d/root"
 
-// UpdateCron puts changed .cron files in the crontab.
-func UpdateCron() { _ = exec.Command("/usr/local/sbin/update_cron").Run() }
+// UpdateCron puts changed .cron files in the crontab. With bash, as Unraid's script has no valid
+// #! line to start it by.
+func UpdateCron() error {
+	if err := exec.Command("bash", "/usr/local/sbin/update_cron").Run(); err != nil {
+		return fmt.Errorf("Saved, but the crontab could not be updated: %w", err)
+	}
+	return nil
+}
 
 // RestoreCron puts the plugin's lines back when the crontab lost them: another
 // plugin or a script can rewrite it without the .cron files.
 func RestoreCron() {
 	_, err := os.Stat(Config(Plugin + ".cron"))
 	if now, _ := os.ReadFile(crontab); err == nil && !strings.Contains(string(now), Engine()) {
-		UpdateCron()
+		_ = UpdateCron()
 	}
 }
 

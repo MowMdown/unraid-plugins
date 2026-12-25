@@ -678,7 +678,9 @@ func setSanoid(q *request) (any, error) {
 	if err := set.writeSanoidCron(); err != nil {
 		return nil, fmt.Errorf("Cannot save the cron schedule: %w", err)
 	}
-	unraid.UpdateCron()
+	if err := unraid.UpdateCron(); err != nil {
+		return nil, err
+	}
 	return ok, nil
 }
 
