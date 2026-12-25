@@ -881,11 +881,11 @@ func (q *request) fits(folder string, free int64) (bool, error) {
 }
 
 func (q *request) room(needs, free int64) bool {
-	unit, name := 1e9, " GB"
-	if q.pool.FS == "zfs" { // as zfs shows them
-		unit, name = 1<<30, "G"
+	unit, name := 1e9, "GB"
+	if q.pool.FS == "zfs" { // as the table shows them
+		unit, name = 1<<30, "GiB"
 	}
-	q.say("Space: needs %.1f%s, %.1f%s free", float64(needs)/unit, name, float64(free)/unit, name)
+	q.say("Space: needs %.1f %s, %.1f %s free", float64(needs)/unit, name, float64(free)/unit, name)
 	return needs <= free
 }
 

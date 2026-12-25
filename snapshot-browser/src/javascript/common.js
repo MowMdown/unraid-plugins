@@ -34,20 +34,15 @@ window.sb = (() => {
   const notHere = (fs) =>
     `This ${kindOf(fs)} doesn't exist here, but this pool has snapshots of it. ${createText(fs)} makes a writable copy.`;
 
-  // zfs: as zfs list shows it, in units of 1024: 28.2G, 139K, 1.06T.
+  // As Unraid shows them: 768 GB, 30.3 GB, 1.16 TB. zfs: as zfs list counts them, 28.2 GiB.
   function size(bytes, zfs = false) {
     if (bytes === null || bytes === undefined) return '';
-    if (zfs) {
-      let i = 0;
-      for (; bytes >= 1024 && i < 6; i++) bytes /= 1024;
-      if (Number.isInteger(bytes)) return `${bytes}${'BKMGTPE'[i]}`;
-      const digits = [2, 1, 0].find((d) => bytes.toFixed(d).length <= 4) ?? 0;
-      return `${bytes.toFixed(digits)}${'BKMGTPE'[i]}`;
-    }
-    const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+    const units = zfs ? ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] : ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+    const kilo = zfs ? 1024 : 1000;
     let u = 0;
-    for (; bytes >= 1000 && u < units.length - 1; u++) bytes /= 1000;
-    return `${u ? bytes.toFixed(1) : bytes} ${units[u]}`;
+    for (; bytes >= kilo - 0.5 && u < units.length - 1; u++) bytes /= kilo;
+    const digits = bytes >= 100 || Math.round(bytes * 100) % 100 == 0 ? 0 : bytes >= 10 ? 1 : 2;
+    return `${bytes.toFixed(digits)} ${units[u]}`;
   }
 
   // Times are unix seconds, shown in the browser's own time zone.
