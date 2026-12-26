@@ -6,6 +6,7 @@
 // new dataset, filled with cp (free space as big as the folder, unless the
 // pool has block cloning). Then the folder becomes .<name>.old-<time>, kept until
 // the user deletes it, and the new one takes its name. Runs as a task.
+require_once __DIR__.'/../copy.php';
 $kind = $fs == 'zfs' ? 'dataset' : 'subvolume';
 $name = $new;
 $folder = plain_folder($items, $rel, $name, $fs, $ds);
@@ -43,12 +44,12 @@ $undo = function($why) use ($new, $delete) {
 };
 
 if (!is_dir($tmp)) $undo("The new $kind is not mounted, nothing changed");
-if (!copy_into($folder, $tmp, $fs)) {
-  if ($fs == 'zfs') $undo('Copy failed, nothing changed');
+if (!copy_into($folder, $tmp, $fs == 'btrfs' ? 'always' : 'auto')) {
+  if ($fs == 'zfs' || aborted()) $undo(why('Copy failed').', nothing changed');
   // Files with copy-on-write on and off: a real copy of what can't be shared.
   out("btrfs can't share all of its data, so it is copied\n");
-  if (!fits($folder, disk_free_space($top) - (1 << 30))) $undo('Not enough free space to convert, free up space first.');
-  if (!copy_into($folder, $tmp, 'any')) $undo('Copy failed, nothing changed');
+  if (!fits($folder, disk_free_space($top) - (1 << 30))) $undo(why('Not enough free space').', nothing changed');
+  if (!copy_into($folder, $tmp, 'auto')) $undo(why('Copy failed').', nothing changed');
 }
 out("Setting owner and permissions from $folder\n");
 foreach (['chown', 'chmod'] as $c) {
@@ -56,6 +57,7 @@ foreach (['chown', 'chmod'] as $c) {
   if ($rc != 0) $undo('Cannot set owner and permissions, nothing changed: '.trim($err));
 }
 
+if (aborted()) $undo('Aborted, nothing changed');
 out("Renaming $folder to $old\n");
 if (!@rename($folder, $old)) $undo("Cannot rename $folder, nothing changed");
 out("Putting the new $kind in its place\n");
@@ -84,54 +86,5 @@ function convert_risks($folder) {
 function check_space($folder, $fs, $ds) {
   if ($fs == 'btrfs') { out("Space: reflink copy, no extra space needed\n"); return; }
   if (bclone($ds)) { out("Space: block cloning is on, no extra space needed\n"); return; }
-  if (!fits($folder, (int)zprop($ds, 'available')[0])) fail('Not enough free space, nothing changed');
-}
-// fits: a real copy of $folder takes no more than $free bytes.
-function fits($folder, $free) {
-  out("Space: measuring $folder...\n");
-  $need = (int)run(['du', '-sxB1', $folder])[1];
-  out(sprintf("Space: needs %.1f GB, %.1f GB free\n", $need / 1e9, $free / 1e9));
-  return $need <= $free;
-}
-
-// copy_into copies what is in $folder into $dest, with a progress bar. cp -v
-// prints a line per file: they are counted, and the bar is redrawn in place at
-// most twice a second, instead of sending every name to the task window
-// (thousands of messages stall the page).
-function copy_into($folder, $dest, $fs) {
-  out("Counting files in $folder...\n");
-  $total = max(1, count_files($folder));
-  out("Copying $total files and folders from $folder/ to $dest/\n");
-  $start = time();
-  $done = 0;
-  $drawn = 0.0;
-  $each = function($line) use (&$done, &$drawn, $total) {
-    // Anything else cp prints (errors) is passed through. It quotes names as
-    // '...', "..." (name has a ') or $'...' (both, or control characters), so
-    // go by its error prefix instead of the quotes.
-    if (strncmp($line, 'cp: ', 4) === 0 || strpos($line, ' -> ') === false) return $line;
-    $done++;
-    $now = microtime(true);
-    if ($now - $drawn < 0.5) return null;
-    $drawn = $now;
-    return progress($done, $total)."\r";
-  };
-  $reflink = $fs == 'btrfs' ? '--reflink=always' : '--reflink=auto';
-  if (stream(['env', 'LC_ALL=C', 'cp', '-av', $reflink, "$folder/.", "$dest/"], $each) != 0) {
-    out("\n");
-    return false;
-  }
-  out(progress($total, $total)."\n");
-  out(sprintf("Copied %d files and folders in %ds\n", count_files($dest), time() - $start));
-  return true;
-}
-function count_files($dir) {
-  [, $dots] = run(['find', $dir, '-xdev', '-mindepth', '1', '-printf', '.']);
-  return strlen($dots);
-}
-function progress($n, $total) {
-  $n = min($n, $total);
-  $percent = intdiv($n * 100, $total);
-  $bar = str_pad(str_repeat('#', intdiv($percent * 40, 100)), 40, '.');
-  return sprintf('[%s] %3d%%  %d/%d', $bar, $percent, $n, $total);
+  if (!fits($folder, (int)zprop($ds, 'available')[0])) fail(why('Not enough free space').', nothing changed');
 }

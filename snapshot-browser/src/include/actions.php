@@ -18,12 +18,13 @@ const ACTIONS = [
   'browse'    => ['history', 'versions', 'download', 'restore'],
   'list'      => ['list'],
   'diff'      => ['diff'],
-  'subvol'    => ['create', 'rename', 'delete', 'deletefolder', 'quota'],
+  'subvol'    => ['create', 'rename', 'props', 'setprops', 'delete', 'deletefolder', 'quota'],
   'snapshot'  => ['snapshot', 'snapshots', 'renamesnap', 'hold', 'release', 'releasesent', 'deletesnap', 'deletesnaps'],
   'restore'   => ['restorevol'],
-  'rollback'  => ['rollback', 'revert'],
+  'rollback'  => ['rollback', 'revert', 'swap'],
   'replicate' => ['replicate'],
   'convert'   => ['convert'],
+  'rewrite'   => ['rewrite'],
 ];
 function action_file($cmd) {
   foreach (ACTIONS as $file => $cmds) if (in_array($cmd, $cmds, true)) return __DIR__."/actions/$file.php";

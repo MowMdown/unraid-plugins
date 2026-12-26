@@ -85,12 +85,19 @@ function run(array $argv) {
 // window, and returns its exit code. Whole lines are sent; a progress update
 // (rsync starts it with \r) is sent ending in \r, which the window redraws
 // in place. $each, if given, gets each line (with its ending) and returns
-// what to send instead, or null to send nothing.
-function stream(array $argv, $each = null) {
+// what to send instead, or null to send nothing. $tick, if given, is called at
+// least every 2 seconds.
+function stream(array $argv, $each = null, $tick = null) {
   $p = proc_open($argv, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
   if (!is_resource($p)) return 127;
   $buf = '';
-  while (($c = fread($pipes[1], 8192)) !== false && $c !== '') {
+  while (true) {
+    $ready = [$pipes[1]];
+    $none = null;
+    $came = @stream_select($ready, $none, $none, $tick ? 2 : null);
+    if ($tick) $tick();
+    if (!$came) continue;  // nothing yet, or a signal
+    if (($c = fread($pipes[1], 8192)) === false || $c === '') break;
     $buf .= $c;
     while (preg_match('/^([^\r\n]*)([\r\n])/', $buf, $m)) {
       $buf = substr($buf, strlen($m[0]));
@@ -213,14 +220,14 @@ function settings() {
   $s = read_json(SETTINGS);
   $hide = array_filter(array_map('strval', (array)($s['hide'] ?? [])), 'strlen');
   // sanoid: the pools whose snapshots sanoid takes, its sanoid.conf, and when
-  // it runs ('': not from here).
+  // it and this plugin's schedules run ('': sanoid not from here, those every 15 minutes).
   $sanoid = array_filter(array_map('strval', (array)($s['sanoid'] ?? [])), 'valid_pool');
   $conf = (string)($s['sanoid_conf'] ?? '');
   $cron = (string)($s['sanoid_cron'] ?? SANOID_CRON);
   return ['hide_docker' => (bool)($s['hide_docker'] ?? true), 'hide' => array_values($hide),
     'destructive' => (bool)($s['destructive'] ?? false), 'main' => (bool)($s['main'] ?? true),
     'sanoid' => array_values($sanoid), 'sanoid_conf' => sanoid_conf_ok($conf) ? $conf : SANOID_CONF,
-    'sanoid_cron' => $cron === '' || cron_ok($cron) ? $cron : SANOID_CRON];
+    'sanoid_cron' => $cron === '' || check_ok($cron) ? $cron : SANOID_CRON];
 }
 
 function save_settings($set) { return save_json(SETTINGS, $set); }

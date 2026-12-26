@@ -32,17 +32,20 @@ window.sb = (() => {
   const notHere = (fs) =>
     `This ${kindOf(fs)} doesn't exist here, but this pool has snapshots of it. ${createText(fs)} makes a writable copy.`;
 
-  function size(bytes) {
+  // As Unraid shows them: 768 GB, 30.3 GB, 1.16 TB. zfs: as zfs list counts them, 28.2 GiB.
+  function size(bytes, zfs = false) {
     if (bytes === null || bytes === undefined) return '';
-    const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+    const units = zfs ? ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] : ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+    const kilo = zfs ? 1024 : 1000;
     let u = 0;
-    for (; bytes >= 1000 && u < units.length - 1; u++) bytes /= 1000;
-    return `${u ? bytes.toFixed(1) : bytes} ${units[u]}`;
+    for (; bytes >= kilo - 0.5 && u < units.length - 1; u++) bytes /= kilo;
+    const digits = bytes >= 100 || Math.round(bytes * 100) % 100 == 0 ? 0 : bytes >= 10 ? 1 : 2;
+    return `${bytes.toFixed(digits)} ${units[u]}`;
   }
 
   // Times are unix seconds, shown in the browser's own time zone.
   const two = (n) => String(n).padStart(2, '0');
-  // day: 2026-12-13, what snapshots are grouped by.
+  // day: 2026-12-13, what the snapshots of the current week are grouped by.
   function day(time) {
     if (!time) return '';
     const d = new Date(time * 1000);
@@ -128,7 +131,7 @@ window.sb = (() => {
       ask(
         {
           title: esc(reply.title),
-          text: `${reply.inuse.map(esc).join('<br>')}<br><br>${esc(reply.risk)}`,
+          text: `${reply.inuse.map(esc).join('<br>')}<br><br>${esc(reply.risk).replace('\n', '<br>')}`,
           type: 'warning',
           confirmButtonText: 'Continue',
           cancelButtonText: 'Abort',

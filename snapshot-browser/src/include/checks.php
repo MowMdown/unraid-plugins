@@ -29,11 +29,14 @@ function in_use($path, $moves = false) {
 
   $res = [];
   if ($procs = open_files($inside)) $res[] = 'Open files: '.implode(', ', $procs);
+  $containers = $vms = [];
   foreach (container_mounts() as $name => $mounts)
     foreach ($mounts as [$source, $propagation])
-      if ($inside($on_pool($source)) || $loses($on_pool($source), $propagation)) { $res[] = "Container: $name"; break; }
+      if ($inside($on_pool($source)) || $loses($on_pool($source), $propagation)) { $containers[] = $name; break; }
   foreach (vm_disks() as $vm => $disks)
-    foreach ($disks as $disk) if ($inside($on_pool($disk))) { $res[] = "VM: $vm"; break; }
+    foreach ($disks as $disk) if ($inside($on_pool($disk))) { $vms[] = $vm; break; }
+  if ($containers) $res[] = 'Containers: '.implode(', ', $containers);
+  if ($vms) $res[] = 'VMs: '.implode(', ', $vms);
   return $res;
 }
 // open_files: the names of the processes with an open file or working folder

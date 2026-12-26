@@ -16,7 +16,7 @@ case 'settings':
   reply(['ok' => true, 'settings' => $set]);
 
 case 'destructive':
-  // Destructive mode: Delete and Rollback show, and are allowed.
+  // Destructive mode: Delete, Rollback and the properties show, and are allowed.
   $set = ['destructive' => !empty($_POST['on'])] + settings();
   if (!save_settings($set)) fail('Cannot save settings');
   reply(['ok' => true, 'destructive' => $set['destructive']]);

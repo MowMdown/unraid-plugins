@@ -11,9 +11,28 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
 - **+Add Dataset** / **+Add Subvolume** (one **+Add Dataset/Subvol** button where
   both kinds of pools are listed) above the table. New ones get the
   owner and permissions of an Unraid share (nobody:users, 777)
-- Rename; take and rename snapshots
+- The pencil renames a subvolume or dataset. With Destructive mode on it is a wrench,
+  which changes the properties too: on btrfs compression, copy-on-write and
+  readonly; on zfs those with a set of values, such as compression, recordsize,
+  atime and sync (*inherit* unsets one). The pool has them too, but no rename or
+  readonly
+- **Rewrite** a zfs dataset (in the wrench): copies all files
+  into a new `<name>.rewrite` with the old one's settings and the ones picked, so they apply
+  to what is there already, such as a new compression or recordsize. It copies from a
+  snapshot, in the task window, after checking the free space
+  - the old one is left as it is, with its snapshots, which are not copied
+  - what is written to the old one meanwhile is not in the copy, so stop what uses it
+  - one with datasets inside it can't be rewritten
+  - **Swap** on the new one puts it in the old one's place. Stop the Docker and VM services
+    first: it refuses while anything uses either of them. The old one is kept, unmounted:
+    Revert puts it back (and deletes the new one), deleting it keeps the new one
+  - recursive schedules leave out `<name>.rewrite` until it is swapped in
+  - to replication the new one is another source: it is sent in full. On another pool here,
+    rename the old copy first (`zfs rename`), as it has the same name
+- Take and rename snapshots
 - Point at the icon of a subvolume or snapshot to see its UUID, its parent's and
-  the one it was received from (on zfs its GUID).
+  the one it was received from (on zfs its GUID, a dataset's
+  properties and the tags of a held snapshot).
 - **Hold** a snapshot (the pin; held ones show orange) so Prune, schedules and
   Delete leave it alone until it is released.
   - zfs: a `zfs hold` tagged `snapshot-browser:manual`, so `zfs destroy` refuses
@@ -25,8 +44,8 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
     still works. A held one takes none of the policy's counts, and once released
     the schedule prunes it as any other. One not replicated yet isn't sent while
     held. Deleting the subvolume leaves it, and Import Subvolume can use it
-- **Destructive mode** (switch above the table, off by default) shows Delete,
-  also for the plain folders of Show folders (with all that is in them),
+- **Destructive mode** (switch above the table, off by default) shows the wrench,
+  and Delete, also for the plain folders of Show folders (with all that is in them),
   and on each snapshot **Rollback**. zfs keeps what the dataset was as
   `<name>_rollback_<time>` beside it (not mounted, so it isn't a share),
   with its newer snapshots, and **Revert** puts it back and deletes the rolled
@@ -49,13 +68,14 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
     snapshot's row sends that one, and schedules never prune it on the target
 - Under the number of snapshots, the Snapshots column shows what the schedule's
   policy keeps: `24H 7D 4W 3M` is 24 hourly, 7 daily, 4 weekly and 3 monthly
-  (F is frequent, Y yearly, N keep newest); dimmed when that schedule is off
+  (F is frequent, Y yearly, N number); dimmed when that schedule is off
 - Snapshots (take, or Snapshot for the selection) can include nested
   subvolumes / child datasets; received copies are never snapshotted
 - Ticking a subvolume/dataset ticks its snapshots too, not those of others
   inside it. **Prune** deletes the ticked snapshots only: untick one to keep it
-- Snapshots are grouped by day; each day expands on its own. Scheduled ones
-  show their interval (Hourly, Daily, ...)
+- Snapshots are grouped by day in the current week (from Sunday), then by month
+  for this year, by quarter for last year and by year before that; each group
+  expands on its own. Scheduled ones show their interval (Hourly, Daily, ...)
 - The Replication column shows where a snapshot went (`→ backup/appdata`) or
   came from (`← cache/appdata`); the newest shared one, the **replication
   base**, is blue with a link icon, and Prune keeps it unless you tick *Also
@@ -81,8 +101,8 @@ Under each pool's disks, **Datasets and snapshots** (btrfs: **Subvolumes and
 snapshots**) opens that pool's tree, with the same icons on its rows as in the
 Snapshot Browser and, beside the line, **Add Dataset** (btrfs: **Add
 Subvolume**). The Snapshot Browser's Show folders, Relative and Destructive mode
-count here too: folders have Convert, and Destructive mode adds Delete (folders too), Rollback
-and Revert. The icon beside the line opens the Snapshot Browser, for ticking
+count here too: folders have Convert, and Destructive mode adds the wrench, Delete (folders
+too), Rollback and Revert. The icon beside the line opens the Snapshot Browser, for ticking
 several rows at once. It starts collapsed, and nothing is read from a pool
 until you open it. Used and Free show as bars or text, as Unraid's own rows do
 (Display Settings). Free is what the dataset or subvolume can still grow by,
@@ -112,19 +132,19 @@ size, date and owner (an `rsync` dry run), which takes longer.
 
 Scheduled `autosnap_` snapshots. On zfs they are named as sanoid does,
 `autosnap_YYYY-MM-DD_HH:MM:SS_hourly` (or `_frequently`, `_daily`, `_weekly`,
-`_monthly`, `_yearly`); on btrfs `autosnap_YYYYMMDD-HHMMSS_<period>` (period
-`f`, `h`, `d`, `w`, `m` or `y`). Zfs ones with a short name, from older
-versions, still count and are pruned the same. One cron check every 15 minutes
-(`scripts/autosnap`, installed via the plugin's .cron file) takes what is due
-for each enabled schedule and prunes the oldest past its keep counts: frequent
-(15 min), hourly, daily, weekly, monthly, yearly. Schedules are set per
-subvolume/dataset (optionally recursive; the closest schedule wins, on or off)
-and use a named policy (default, frequent, archive, your own) or custom counts.
-**Keep newest** N never prunes the newest N autosnaps, of any kind and whatever
-the other counts are (a minimum, not N extra; 0 is off).
-Only `autosnap_` snapshots are deleted by them, and the replication base is
-always kept. A **Quiet** schedule skips a pool while any of its hard drives is
-spun down (read without waking it), and takes what is due once it is awake.
+`_monthly`, `_yearly`); on btrfs `autosnap_YYYYMMDD-HHMMSS_<period>` (period `f`,
+`h`, `d`, `w`, `m` or `y`). Zfs ones with a short name, from older versions, still
+count and are pruned the same. One cron check, every 15 minutes or on the cron
+schedule under Policy Engine (`scripts/autosnap`), takes what is due for each
+enabled schedule and prunes the oldest past its keep counts: frequent (every time
+the check runs), hourly, daily, weekly, monthly, yearly. Schedules are set per
+subvolume/dataset (optionally recursive; the closest schedule wins, on or off) and
+use a named policy (default, frequent, archive, your own) or custom counts.
+**Number** N never prunes the newest N autosnaps, of any kind and whatever the other
+counts are (a minimum, not N extra; 0 is off). Only `autosnap_` snapshots are
+pruned by them, and the replication base is always kept. A **Quiet** schedule skips
+a pool while any of its hard drives is spun down (read without waking it), and takes
+what is due once it is awake.
 
 **Coming from sanoid and syncoid**: sanoid's snapshots
 (`autosnap_YYYY-MM-DD_HH:MM:SS_hourly`, `_frequently` and so on) count as this
@@ -133,56 +153,62 @@ Turn sanoid off first, or both will prune. Syncoid's (`syncoid_<host>_<time>`)
 show as Syncoid and can be the replication base, but no schedule sends or
 deletes them: delete them yourself once syncoid no longer runs.
 
-**Running alongside sanoid** (Policy Engine section, zfs pools only): set a
-pool's snapshots to be managed by sanoid and this plugin's schedules skip it,
-so the two never prune the same snapshots. Install sanoid yourself;
-`scripts/autosanoid` then runs it on the cron schedule given there (default
-every 15 minutes), or not at all with that field empty, for a script of your
-own to do it. It isn't run while `sanoid.conf` also covers a pool this plugin
-manages. The Snapshots column then shows what `sanoid.conf` keeps (default
-`/etc/sanoid/sanoid.conf`). Edit opens that file, and saves it only if sanoid
-could read it, and Preview asks sanoid what a run now would do (`--readonly`).
-Replication still sends sanoid's autosnaps and prunes its targets, so leave
-replicated copies out of `sanoid.conf`. Held snapshots can't be deleted by
-sanoid. That includes the last one sent by a scheduled replication, to a remote
-server or (`snapshot-browser:./<pool>`) another pool here, as the next send
-builds on it. Without sanoid it is held too, so it is still there after the
-other pool was away; deleting the replication schedule to that pool releases it.
-btrfs has no holds: there `autosnap_<time>_d` becomes `base_<time>_d_<pool>` once it
-was sent to that pool or a server's, and gets its name back when a newer one was. It is
-never pruned, and counts as the autosnap it is. One that is the base for two
-ends in `_<pool>+<pool>`; targets with pools of the same name keep the oldest and
-the newest of theirs. A copy keeps its `autosnap_` name.
+**Policy Engine** has the cron schedule of that check, which sanoid runs on too.
+Runs are at least 5 minutes apart, and nothing is taken more often than that.
+Empty is every 15 minutes, without sanoid.
 
-**Scheduled replication** (same tab): source subvolume/dataset → target pool of
-the same kind, frequently (every 15 minutes), hourly, daily, weekly, monthly or
-on a cron schedule of your own, optionally recursive (a child with its own enabled
-row to that target goes by that one). A whole pool as the source sends everything in
-it, each to its own name, but not files at the top of the pool. The same
-cron check runs it (`scripts/autorepl`) after the snapshots are taken, in the
-background and with its own lock, so a long send never holds
-up snapshots. Each one runs once its period has begun and sends the source's
-new autosnaps, under the same names; one that is pruned while it waits to be
-sent is skipped. One on its own cron schedule is a cron job of its own
-(`replications.cron`), which waits for no check and no other replication; like one started by hand or by a
-script, it runs the snapshot check itself first, so what is due gets sent. The target's **Prune
-policy** keeps the copies the source still has (Mirror source) or its own
-counts per period; a snapshot schedule on the target never prunes received
-copies. The shared replication base is never deleted on either end, nor is a
-held snapshot. Only the source's snapshot schedule prunes the source:
-with none, or one that is off, its autosnaps stay. Removing the schedule of a source
-that is still replicated warns first. **Quiet** replications wait while either end's hard drives
-sleep, then send everything since the last one. Each section has its own
-Apply and Reset. Log (its own tab):
-`/var/log/snapshot-browser-autosnap.log`; config:
-`/boot/config/plugins/snapshot-browser/schedules.json` (kept on uninstall).
-Run by hand: `scripts/autosnap [--dry-run] [--job pool/name]`,
-`scripts/autosanoid [--dry-run]`,
-`scripts/autorepl [--dry-run] [--job source:pool/name target:pool]`, with
-`remote:server/pool` for a target on a remote server and `source:pool` for a whole pool. With
-`--job` a replication waits while that same one is still running, and exits with 0 only
-when everything was sent and pruned; a mistake in the call exits with 1. One with send interval **user script** runs only that
-way, from a script of your own; the terminal icon by it shows the command.
+**Running alongside sanoid** (same section, zfs pools only): set a pool's snapshots
+to be managed by sanoid and this plugin's schedules skip it, so the two never prune
+the same snapshots. Install sanoid yourself; `scripts/autosanoid` then runs it on
+that cron schedule, or not at all with it empty, for a script of your own to do it.
+If sanoid is removed, a yellow triangle by the pool says it won't run. It isn't run
+while `sanoid.conf` also covers a pool this plugin manages. The Snapshots column
+then shows what `sanoid.conf` keeps (default `/etc/sanoid/sanoid.conf`). Edit opens
+that file, and saves it only if sanoid could read it, and Preview asks sanoid what a
+run now would do (`--readonly`). Replication still sends sanoid's autosnaps and
+prunes its targets, so leave replicated copies out of `sanoid.conf`. Held snapshots
+can't be deleted by sanoid. That includes the last one sent by a scheduled
+replication, to a remote server or (`snapshot-browser:./<pool>`) another pool here,
+as the next send builds on it. Without sanoid it is held too, so it is still there
+after the other pool was away; deleting the replication schedule to that pool
+releases it. btrfs has no holds: there `autosnap_<time>_d` becomes
+`base_<time>_d_<pool>` once it was sent to that pool or a server's, and gets its
+name back when a newer one was. It is never pruned, and counts as the autosnap it
+is. One that is the base for two ends in `_<pool>+<pool>`; targets with pools of the
+same name keep the oldest and the newest of theirs. A copy keeps its `autosnap_`
+name.
+
+**Scheduled replication** (same tab): source subvolume/dataset → target pool of the
+same kind, frequently (at every check), hourly, daily, weekly, monthly or on a cron
+schedule of your own, optionally recursive (a child with its own enabled row to that
+target goes by that one). A whole pool as the source sends everything in it, each to
+its own name, but not files at the top of the pool. The same cron check runs it
+(`scripts/autorepl`) after the snapshots are taken, in the background and with its
+own lock, so a long send never holds up snapshots. Each one runs once its period has
+begun and sends the source's new autosnaps, under the same names; one that is pruned
+while it waits to be sent is skipped. One on its own cron schedule is a cron job of
+its own (`replications.cron`), which waits for no check and no other replication;
+like one started by hand or by a script, it runs the snapshot check itself first, so
+what is due gets sent. Snapshots are sent oldest first. With no new autosnap it
+takes one, marked with its own period (for a cron schedule the closest, for user
+script daily). Manual snapshots are not sent: use the Replicate icon on their row.
+One still running at its next time is left to finish. Weeks start on Sunday. The
+target's **Prune policy** keeps the copies the source still has (Mirror source) or
+its own counts per period; a snapshot schedule on the target never prunes received
+copies. The shared replication base is never deleted on either end, nor is a held
+snapshot. Only the source's snapshot schedule prunes the source: with none, or one
+that is off, its autosnaps stay. Removing the schedule of a source that is still
+replicated warns first. **Quiet** replications wait while either end's hard drives
+sleep, then send everything since the last one. Each section has its own Apply and
+Reset. Log (its own tab): `/var/log/snapshot-browser-autosnap.log`; config:
+`/boot/config/plugins/snapshot-browser/schedules.json` (kept on uninstall). Run by
+hand: `scripts/autosnap [--dry-run] [--job pool/name]`, `scripts/autosanoid
+[--dry-run]`, `scripts/autorepl [--dry-run] [--job source:pool/name target:pool]`,
+with `remote:server/pool` for a target on a remote server and `source:pool` for a
+whole pool. With `--job` a replication waits while that same one is still running,
+and exits with 0 only when everything was sent and pruned; a mistake in the call
+exits with 1. One with send interval **user script** runs only that way, from a
+script of your own; the terminal icon by it shows the command.
 
 ### Remote tab: remote servers
 
@@ -201,7 +227,8 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   shows in Replicate under **Remote Servers** as `server/pool` for sources of
   the same kind (btrfs to btrfs, zfs to zfs).
 - **Accept from**: tick the servers allowed to send here, the pools or disks
-  each may send to and, optionally, the hosts it may connect from. Its key
+  each may send to and, optionally, the hosts it may connect from
+  (comma separated; `*` and CIDR work). Its key
   goes into root's authorized_keys locked down: one forced command
   (`scripts/remote-serve <name>`), `restrict` (no shell, pty or forwarding)
   and `from=` when hosts are set. That command only receives onto the ticked
@@ -242,7 +269,7 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
   At the end of its `sshd_config`, `Match Address <the other server>` with
   `LogLevel INFO` under it leaves only the logins.
 - **Footer**: on every page of Unraid, what is being sent to a remote server or
-  received from one, with its size and speed.
+  received from one, with its size and speed, and how far a rewrite is.
 - **Notifications**: Unraid shows one for each snapshot received here, and when a
   scheduled snapshot, a replication, a receive or a task fails: a warning when a
   pool or server is not there or a receive was cut off, an alert for the rest. A

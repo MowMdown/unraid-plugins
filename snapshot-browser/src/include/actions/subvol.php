@@ -1,6 +1,8 @@
 <?php
-// Subvolumes/datasets: create, rename, delete, quota; and delete a plain folder.
+// Subvolumes/datasets: create, rename, properties, delete, quota; and delete a plain folder.
 // Included by actions.php, which has checked the pool and listed it ($items).
+
+const RECORDSIZES = ['4K', '8K', '16K', '32K', '64K', '128K', '256K', '512K', '1M', '2M', '4M', '8M', '16M'];
 switch ($cmd) {
 case 'create':
   if (!valid_rel($new)) fail(NAME_RULE);
@@ -32,6 +34,16 @@ case 'rename':
       if (!@rename("$top/.snapshots/$rel", "$top/.snapshots/$new")) fail("Renamed, but its snapshots could not be moved: they are still in $top/.snapshots/$rel");
     }
   }
+  break;
+
+case 'props':
+case 'setprops':
+  if (!settings()['destructive']) fail('Turn on Destructive mode first');
+  if (!$isItem || !empty($items[$rel]['recv']) || isset($items[$rel]['prev'])) fail('Unknown item');
+  $props = $fs == 'zfs' ? zfs_props($ds, $rel === '') : btrfs_props($path, $rel === '', $items[$rel]['ro']);
+  if ($cmd == 'props') reply(['props' => $props]);
+  $set = posted_props($props);
+  $fs == 'zfs' ? set_zfs_props($ds, $set) : set_btrfs_props($path, $set, array_column($props, 'value', 'name'));
   break;
 
 case 'delete':
@@ -92,4 +104,89 @@ case 'quota':
   if ($fs != 'btrfs') fail('Only btrfs pools use quotas for sizes');
   must(['btrfs', 'quota', 'enable', $top]);
   break;
+}
+
+// prop is one for the page: its value, '' when not set here (then $now is what it is), and
+// what it can be.
+function prop($name, $value, $now, $options) {
+  if (!in_array($value, $options, true)) $options[] = $value;
+  return ['name' => $name, 'value' => $value, 'now' => $now, 'options' => $options];
+}
+
+// zfs_choices: property => what it can be, as "zfs get" alone lists them, of those the
+// pool can use.
+function zfs_choices($pool) {
+  [, $out, $err] = run(['zfs', 'get']);
+  [, $features] = run(['zpool', 'get', '-H', '-o', 'property,value', 'feature@zstd_compress,feature@large_blocks', $pool]);
+  $lacks = fn($feature) => strpos($features, "feature@$feature\tdisabled") !== false;
+  $can = [];
+  foreach (lines("$out\n$err") as $l) {
+    if (!preg_match('/^\s*(\w+)\s+YES\s+YES\s+(.+)$/', $l, $m)) continue;
+    [, $p, $values] = $m;
+    if ($p == 'recordsize') {  // 512 to 16M, power of 2
+      $max = $lacks('large_blocks') || !preg_match('/ to (\w+)/', $values, $m) ? '128K' : $m[1];
+      $can[$p] = array_slice(RECORDSIZES, 0, (int)array_search($max, RECORDSIZES) + 1);
+    // Without the ranges, such as gzip-[1-9].
+    } else $can[$p] = array_values(array_filter(explode(' | ', trim($values)), fn($v) => strpos($v, '[') === false));
+  }
+  if ($lacks('zstd_compress')) $can['compression'] = array_values(array_filter($can['compression'] ?? [], fn($v) => strpos($v, 'zstd') !== 0));
+  // Not disabled: the snapshots are opened through .zfs.
+  $can['snapdir'] = ['hidden', 'visible'];
+  // Only for a cache device.
+  if (!preg_match('/^\tcache\s*$/m', run(['zpool', 'status', $pool])[1])) unset($can['secondarycache']);
+  return $can;
+}
+// posted_props reads the ones to change, checked: name => value.
+function posted_props($props) {
+  $set = posted('props');
+  $options = array_column($props, 'options', 'name');
+  foreach ($set as $p => $v) if (!in_array($v, $options[$p] ?? [], true)) fail("Bad value for $p");
+  return $set;
+}
+
+function zfs_props($ds, $root) {
+  $can = zfs_choices(explode('/', $ds)[0]);
+  if ($root) unset($can['readonly']);  // everything on the pool would be
+  $props = [];
+  $out = must(['zfs', 'get', '-H', '-o', 'property,value,source', implode(',', ZFS_PROPS), $ds]);
+  foreach (lines($out) as $l) {
+    [$p, $v, $from] = explode("\t", $l);
+    if ($p == 'atime' && $v == 'off') unset($can['relatime']);  // it is about atime
+    if ($v === '-' || !isset($can[$p])) continue;
+    // The pool inherits from nothing, so once set it only gets another value.
+    $unset = $root && $from == 'local' ? [] : [''];
+    $props[] = prop($p, $from == 'local' ? $v : '', $v, array_merge($unset, $can[$p]));
+  }
+  return $props;
+}
+function set_zfs_props($ds, $set) {
+  $values = array_filter($set, 'strlen');
+  if ($values) must(array_merge(['zfs', 'set'], array_map(fn($p, $v) => "$p=$v", array_keys($values), $values), [$ds]));
+  foreach (array_diff_key($set, $values) as $p => $v) must(['zfs', 'inherit', $p, $ds]);
+}
+
+function btrfs_props($path, $root, $ro) {
+  $compression = trim(str_replace('compression=', '', must(['btrfs', 'property', 'get', $path, 'compression'])));
+  $flags = explode(' ', must(['lsattr', '-d', $path]))[0];
+  preg_match('/compress(?:-force)?=([\w:-]+)/', run(['findmnt', '-n', '-o', 'OPTIONS', '-T', $path])[1], $mount);
+  $props = [
+    prop('compression', $compression, $mount[1] ?? 'none', ['', 'zstd', 'lzo', 'zlib', 'none']),
+    prop('copy-on-write', strpos($flags, 'C') === false ? 'on' : 'off', '', ['on', 'off']),
+  ];
+  if (!$root) $props[] = prop('readonly', $ro ? 'on' : 'off', '', ['on', 'off']);
+  return $props;
+}
+// set_btrfs_props: nothing else can be changed while it is read-only, and btrfs takes no
+// compression where copy-on-write is off.
+function set_btrfs_props($path, $set, $was) {
+  $is = $set + $was;
+  if ((isset($set['copy-on-write']) || isset($set['compression'])) && $is['copy-on-write'] == 'off' && $is['compression'] !== '')
+    fail('btrfs does not compress without copy-on-write: set compression to mount default');
+  $ro = $set['readonly'] ?? '';
+  if ($ro == 'off') must(['btrfs', 'property', 'set', $path, 'ro', 'false']);
+  $cow = $set['copy-on-write'] ?? '';
+  if ($cow == 'on') must(['chattr', '-C', $path]);
+  if (isset($set['compression'])) must(['btrfs', 'property', 'set', $path, 'compression', $set['compression']]);
+  if ($cow == 'off') must(['chattr', '+C', $path]);
+  if ($ro == 'on') must(['btrfs', 'property', 'set', $path, 'ro', 'true']);
 }

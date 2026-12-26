@@ -56,7 +56,7 @@
       const [nameWidth, snapsWidth] = [widest('name', 400), widest('snaps', 85)];
       $find('col.c-name').css('width', `${nameWidth}px`);
       $find('col.c-snaps').css('width', `${snapsWidth}px`);
-      $find('.sb-table').css('width', `${nameWidth + snapsWidth + 870}px`);
+      $find('.sb-table').css('width', `${nameWidth + snapsWidth + 874}px`);
     },
   };
 
@@ -169,7 +169,7 @@
       return;
     }
     this.checked = false;
-    const text = `Shows <b>Delete</b> and <b>Rollback</b>. A rollback replaces the current data with the snapshot's.
+    const text = `Shows <b>Delete</b>, <b>Rollback</b> and the <b>properties</b>. A rollback replaces the current data with the snapshot's.
       The old data is kept so you can undo it, except on a zfs pool's root, which also loses newer snapshots.`;
     ask({ title: 'Turn on Destructive mode?', type: 'warning', confirmButtonText: 'Turn on', text }, () => save(true));
   }

@@ -3,7 +3,7 @@
 // dataset (rel), its snapshot and, on a plain folder's row, the folder.
 (() => {
   const { esc, count, poolName, when, ask, error, info, success } = sb;
-  const { askSnapshot, askCreate, askReplicate, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
+  const { askSnapshot, askCreate, askReplicate, askProps, undoNote, FORWARD_NOTE, revertText, alreadyRolledBack } = sb;
   const { sentTo } = SbPoolTable;
 
   const BASE_WARNING =
@@ -23,13 +23,13 @@
     ask({ title, text, type: 'input', inputValue: old }, (name) => {
       if (name.trim() && name.trim() != old) rename(name.trim());
     });
-  // askTyped asks to type name before something is removed for good.
-  function askTyped(title, text, name, yes) {
-    const type = `<br><br>Type <b>${esc(name)}</b> to confirm.`;
+  // askDelete asks to type DELETE before something is removed for good.
+  function askDelete(title, text, yes) {
+    const type = '<br><br>Type <b>DELETE</b> to confirm.';
     const options = { type: 'input', confirmButtonText: 'Delete', closeOnConfirm: false };
     ask({ ...options, title, text: text + type }, (typed) => {
-      if (typed.trim() !== name) {
-        swal.showInputError(`Type ${esc(name)} to confirm`);
+      if (typed.trim() !== 'DELETE') {
+        swal.showInputError('Type DELETE to confirm');
         return;
       }
       swal.close();
@@ -103,6 +103,30 @@
       );
     },
 
+    // The name, and the properties that have a set of values (subvol.php). Destructive mode only.
+    props(table, rel) {
+      const { pool } = table;
+      const rename = (name) => table.post({ cmd: 'rename', rel, name }, reload(table));
+      table.post({ cmd: 'props', rel }, ({ props }) =>
+        askProps({ rel, pool, fs: table.data.fs, props, canRewrite: table.zfs && rel !== '' }, (name, changed, rewrite) => {
+          if (rewrite) {
+            table.post({ cmd: 'rewrite', rel, props: JSON.stringify(changed) }, (reply) =>
+              runTask(table, reply, `Rewrite ${rel}`),
+            );
+            return;
+          }
+          if (!Object.keys(changed).length) {
+            if (name != rel) rename(name);
+            return;
+          }
+          table.post({ cmd: 'setprops', rel, props: JSON.stringify(changed) }, () => {
+            table.load();
+            if (name != rel) rename(name);
+          });
+        }),
+      );
+    },
+
     delete(table, rel) {
       const why = table.noDelete(rel);
       if (why) {
@@ -119,7 +143,7 @@
       else if (!table.zfs && n)
         text += ` Its ${count(n, 'snapshot')} ${n == 1 ? 'stays' : 'stay'} in .snapshots, and Import Subvolume can
           bring it back from ${n == 1 ? 'it' : 'them'}.`;
-      askTyped(`Delete ${esc(rel)}?`, text, rel, () => table.post({ cmd: 'delete', rel }, reload(table)));
+      askDelete(`Delete ${esc(rel)}?`, text, () => table.post({ cmd: 'delete', rel }, reload(table)));
     },
 
     deletefolder(table, rel, snap, folder) {
@@ -129,7 +153,7 @@
         return;
       }
       const text = `This deletes <b>${esc(`${table.items[rel].mnt}/${folder}`)}</b> and everything in it. ${NO_UNDO}`;
-      askTyped(`Delete folder ${esc(folder)}?`, text, folder, () =>
+      askDelete(`Delete folder ${esc(folder)}?`, text, () =>
         table.post({ cmd: 'deletefolder', rel, name: folder }, (reply) => {
           if (reply.task) runTask(table, reply, `Delete ${folder}`);
           else table.load();
@@ -153,7 +177,27 @@
       );
     },
 
-    // zfs: rel is what the rollback set aside.
+    // zfs: rel is a rewritten one.
+    swap(table, rel) {
+      const old = rel.replace(/\.rewrite$/, '');
+      const prev = Object.keys(table.items).find((r) => table.items[r].prev === old);
+      if (prev !== undefined) {
+        alreadyRolledBack(old, prev);
+        return;
+      }
+      const text = `Puts <b>${esc(rel)}</b> in the place of <b>${esc(old)}</b>.<br><br>
+        <b>Stop the Docker and VM services first.</b><br><br>
+        What was written to ${esc(old)} since the rewrite started is not in it.
+        The old one is kept, unmounted, with its snapshots: Revert puts it back.`;
+      ask({ title: `Swap ${esc(old)}?`, text, type: 'warning', confirmButtonText: 'Swap' }, () =>
+        table.post({ cmd: 'swap', rel }, (reply) => {
+          table.load();
+          success('Swapped', reply.msg);
+        }),
+      );
+    },
+
+    // zfs: rel is what the rollback or swap set aside.
     revert(table, rel) {
       const live = table.items[rel].prev;
       const text = revertText(` (<b>${esc(rel)}</b>)`);

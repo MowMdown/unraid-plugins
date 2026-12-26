@@ -1,7 +1,7 @@
 #!/usr/bin/php -q
 <?php
 // autosnap [-n|--dry-run] [--job pool/name] [--quiet]
-// Run by cron every 15 minutes (--quiet): takes the scheduled autosnap_
+// Run by cron as set in Policy Engine (--quiet): takes the scheduled autosnap_
 // snapshots that are due and prunes the ones past their keep counts (see
 // include/schedules.php; the options are in include/cron.php). One run at a
 // time.

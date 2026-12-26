@@ -23,7 +23,7 @@ for ($i = 1; $i < count($argv); $i++) {
   elseif (strpos($argv[$i], '--job=') === 0 && !$repl) $only = substr($argv[$i], 6);
   elseif ($argv[$i] !== '--cron-file' || basename($argv[0]) != 'autosanoid') $only = '';
   if ($only === '') {
-    fwrite(STDERR, 'Use --job '.($repl ? "source:POOL/NAME target:POOL (or remote:SERVER/POOL)" : "'POOL/NAME'")."\n");
+    fwrite(STDERR, 'Use --job '.($repl ? "source:POOL/DATASET target:POOL (or remote:SERVER/POOL)" : "'POOL/DATASET'")."\n");
     exit(1);
   }
 }

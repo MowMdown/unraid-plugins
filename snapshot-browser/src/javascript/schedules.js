@@ -43,6 +43,7 @@ $(() => {
     const date = d.toDateString() == new Date().toDateString() ? 'today' : d.toLocaleDateString();
     return `${date} ${two(d.getHours())}:${two(d.getMinutes())}`;
   }
+  const SANOID_GONE = "Sanoid was removed and won't run";
   // Sanoid takes the snapshots of this pool (as saved), so its schedules rest.
   const bySanoid = (pool) => server.pools[pool]?.fs == 'zfs' && server.settings.sanoid.includes(pool);
   const shorten = (text) => (text.length > 50 ? `${text.slice(0, 50)}…` : text);
@@ -87,7 +88,7 @@ $(() => {
   function jobRow(job, i) {
     const custom = job.policy == 'custom';
     const policies = Object.keys(edited.policies).map((name) => option(name, name, name == job.policy));
-    const own = `<table class="sbs-own"><tr>${COUNTS.map((p) => `<td>${p == 'newest' ? 'keep newest' : p}</td>`).join('')}</tr>
+    const own = `<table class="sbs-own"><tr>${COUNTS.map((p) => `<td>${p == 'newest' ? 'number' : p}</td>`).join('')}</tr>
       <tr>${countInputs(job.own, `data-job="${i}"`)}</tr></table>`;
     const recursive =
       'Also snapshots and prunes every child under it, except received copies, anything under Exclusions and what a ' +
@@ -96,7 +97,8 @@ $(() => {
     // policy stays saved.
     const rests = bySanoid(job.pool);
     const picks = rests ? option('', 'sanoid', true) : policies.join('') + option('custom', 'custom…', custom);
-    const note = rests ? warning('Sanoid takes the snapshots of this pool: this does not run') : '';
+    const why = server.sanoidgone ? SANOID_GONE : 'Sanoid takes the snapshots of this pool';
+    const note = rests ? warning(`${why}: this does not run`) : '';
     const keeps = custom ? own : esc(keepText(keepOf(job, edited.policies)));
     return `<tr data-i="${i}"${rests ? ' class="sbs-rests"' : ''}>${checkbox('enabled', job.enabled)}
       <td>${esc(label(job))}${missing(job)}</td>
@@ -104,7 +106,7 @@ $(() => {
       ${checkbox('quiet', job.quiet, "Skip while the pool's disks sleep")}
       <td><select data-field="policy">${picks}</select></td>
       <td>${rests ? 'set in sanoid.conf' : keeps}</td>
-      <td>${button('preview', 'eye', 'Preview: what a run now would take and delete')}
+      <td>${button('preview', 'eye', 'Preview: what a run now would take and prune')}
         ${button('run', 'play', 'Run now')}
         ${button('remove', 'trash', 'Remove schedule (its snapshots stay)')}${note}</td></tr>`;
   }
@@ -139,7 +141,7 @@ $(() => {
         'dst',
         prune.map((p) => option(p, p == 'mirror' ? 'Mirror source' : p, p == repl.dst)),
       )}
-      <td>${button('preview', 'eye', 'Preview: what a run now would send and delete')}
+      <td>${button('preview', 'eye', 'Preview: what a run now would send and prune')}
         ${button('run', 'play', 'Run now')}
         ${button('remove', 'trash', 'Remove replication schedule (the replications stay)')}</td>
       <td>${lastRun(repl)}</td></tr>`;
@@ -179,7 +181,7 @@ $(() => {
     const name = esc(label(repl));
     return warning(
       job
-        ? `The snapshot schedule of ${name} is off: replication still takes and sends an autosnap each time, and none are deleted on the source until it is on again`
+        ? `The snapshot schedule of ${name} is off: replication still takes and sends an autosnap each time, and none are pruned on the source until it is on again`
         : 'No snapshot schedule for this source, so its autosnaps are never pruned.',
     );
   }
@@ -365,8 +367,8 @@ $(() => {
       else if (text) other.push(text);
     });
     const list = (title, items) => `<b>${esc(title)}</b>\n${items.map((item) => `  ${esc(item)}`).join('\n')}`;
-    const parts = Object.entries(gone).map(([where, snaps]) => list(`Deletes ${snaps.length} from ${where}`, snaps));
-    if (ok && !parts.length) parts.push('<b>Deletes nothing</b>');
+    const parts = Object.entries(gone).map(([where, snaps]) => list(`Prunes ${snaps.length} from ${where}`, snaps));
+    if (ok && !parts.length) parts.push('<b>Prunes nothing</b>');
     if (sends.length) parts.unshift(list('Sends the new snapshots of', sends));
     else if (takes.length) parts.unshift(list('Takes', takes));
     else if (ok) parts.unshift('<b>Takes nothing</b>, none are due');
@@ -381,7 +383,7 @@ $(() => {
       });
       return;
     }
-    const text = `Takes the autosnap_ snapshots that are due and deletes the ones past the keep counts
+    const text = `Takes the autosnap_ snapshots that are due and prunes the ones past the keep counts
       (${esc(keepText(keepOf(job, edited.policies)))}).`;
     ask({ title: `Run ${esc(label(job))} now?`, type: 'info', confirmButtonText: 'Run', text }, () =>
       post(args, (reply) => showOutput(esc(label(job)), 'success', reply)),
@@ -496,7 +498,7 @@ $(() => {
     const lines = Object.entries(edited.policies).map(([name, keep]) => `<b>${esc(name)}</b>: ${esc(keepText(keep))}`);
     return {
       title: 'Apply retention policies?',
-      text: `${lines.join('<br>')}<br><br>Schedules using them delete autosnap_ snapshots past these counts at the next
+      text: `${lines.join('<br>')}<br><br>Schedules using them prune autosnap_ snapshots past these counts at the next
         check.`,
     };
   }
@@ -512,8 +514,8 @@ $(() => {
       const what = [...flags(job), job.policy == 'custom' ? keeps : `${job.policy} = ${keeps}`];
       return `<b>${esc(label(job))}</b>${job.recursive ? ' (recursive)' : ''}: ${esc(what.join(', '))}`;
     });
-    const text = `${lines.join('<br>') || 'none'}<br><br>The next check (every 15 minutes) takes what is due, then
-      deletes autosnap_ snapshots past these counts, never a replication base.`;
+    const text = `${lines.join('<br>') || 'none'}<br><br>The next check (${checkText()}) takes what is due, then
+      prunes autosnap_ snapshots past these counts, never a replication base.`;
     // Nothing prunes a source that is still replicated without one.
     const lost = next.repls.filter(
       (r) => r.enabled && sourcesOf(r).some((one) => scheduleOf(saved.jobs, one) && !scheduleOf(next.jobs, one)),
@@ -554,7 +556,7 @@ $(() => {
     const on = repls.filter((repl) => repl.enabled).map(({ every }) => (every == 'script' || !EVERY[every] ? every : ''));
     if (!on.length) return 'None are on, so nothing is sent.';
     const when = [
-      on.includes('') && 'The next check (every 15 minutes) sends what is due.',
+      on.includes('') && `The next check (${checkText()}) sends what is due.`,
       on.some((every) => !EVERY[every] && every) && 'Custom ones run at their own cron times.',
       on.includes('script') && 'User script ones run when your script starts them.',
     ];
@@ -563,8 +565,8 @@ $(() => {
 
   // ---- Sanoid ----
 
-  // Which zfs pools leave their snapshots to sanoid (settings.json). Shown
-  // when there is a zfs pool, or one that was left to it.
+  // Which zfs pools leave their snapshots to sanoid, and when that and the schedules
+  // run (settings.json).
   let sanoid = null;
   const sanoidPicked = () =>
     $('#sbz-pools select')
@@ -573,10 +575,9 @@ $(() => {
       .get();
   const typed = (id) => $(id).val().trim();
   // cronOk: five fields of numbers, * / - and , each in its range (cron_ok in
-  // sanoid.php is the same). Empty: not run from here.
+  // sanoid.php is the same).
   const CRON_RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
   function cronOk(when) {
-    if (!when) return true;
     const fields = when.split(/\s+/);
     if (fields.length != 5) return false;
     const partOk = (part, [min, max]) => {
@@ -600,6 +601,14 @@ $(() => {
       });
       return [...new Set(all)].sort((a, b) => a - b);
     });
+  // tooOften: less than 5 minutes between two runs (check_ok in sanoid.php is the same).
+  const tooOften = (when) =>
+    cronTimes(when)[0].some((minute, i, all) => (all[i + 1] ?? all[0] + 60) - minute < 5);
+  // checkBad says what is wrong with when the schedules are checked ('' when nothing is).
+  function checkBad(when) {
+    if (!when) return '';
+    return cronBad(when) || (tooOften(when) ? 'Cannot be less than 5 minutes' : '');
+  }
   // cronBad says what is wrong with one ('' when nothing is).
   function cronBad(when) {
     return when && cronOk(when) ? '' : 'Not a cron schedule';
@@ -619,7 +628,7 @@ $(() => {
     const inRow = (list) => list.length > 2 && list.at(-1) - list[0] == list.length - 1;
     const every = (n, unit) => (n == 1 ? `every ${unit}` : `every ${n} ${unit}s`);
 
-    let time = '';
+    let time;
     let often = true; // it says how often: that is every day, without saying so
     const perHour = even(minutes, 60);
     const span = inRow(hours) ? ` from ${clock(hours[0], minutes[0])} to ${clock(hours.at(-1), minutes.at(-1))}` : '';
@@ -655,31 +664,37 @@ $(() => {
     } else if (some) days = `${days || 'every day'} in ${some}`;
     return `${days || (often ? '' : 'every day')} ${time}`.trim();
   }
-  // When sanoid runs, as the fields have it: '' with all of them empty.
+  // checkText: when the saved schedules are checked, every 15 minutes by default.
+  const checkText = () => cronText(server.settings.sanoid_cron || '*/15 * * * *');
+  // When the schedules and sanoid run, as the fields have it: '' with all of them empty.
   let sanoidCron = '';
-  const showWhen = () => $('#sbz-cron .sbs-when').html(sanoidCron ? cronNote(sanoidCron) : 'empty: not run from here');
-  // The path of sanoid.conf and the cron schedule matter only with a pool left
-  // to sanoid.
-  const showPath = () =>
-    $('#sbz-path,#sbz-when').toggle(
-      sanoidPicked().length > 0 || typed('#sbz-conf') != sanoid.conf || sanoidCron != sanoid.cron,
-    );
+  const showWhen = () => {
+    const empty = `runs every 15 minutes${sanoidPicked().length ? '; sanoid is not run from here' : ''}`;
+    const bad = checkBad(sanoidCron);
+    $('#sbz-cron .sbs-when').html(bad ? warning('', bad) : sanoidCron ? cronNote(sanoidCron) : empty);
+  };
+  // The path of sanoid.conf matters only with a pool left to sanoid.
+  const showPath = () => $('#sbz-path').toggle(sanoidPicked().length > 0 || typed('#sbz-conf') != sanoid.conf);
   function showSanoid() {
     const { sanoid: pools, sanoid_conf: conf, sanoid_cron: cron } = server.settings;
     sanoid = { pools, conf, cron };
     const zfs = Object.keys(server.pools).filter((id) => server.pools[id].fs == 'zfs');
     const ids = [...zfs, ...pools.filter((id) => !server.pools[id])];
     const gone = (id) => (server.pools[id] ? '' : warning('This pool is not mounted', 'not mounted'));
+    const removed = (id) =>
+      server.sanoidgone && pools.includes(id)
+        ? warning('This pool gets no snapshots. Install sanoid again, or set it to snapshot-browser', SANOID_GONE)
+        : '';
     const row = (id) => `<tr><td>${esc(poolName(id))}${gone(id)}</td>
       <td><select data-pool="${esc(id)}">${option('plugin', 'snapshot-browser', !pools.includes(id))}
-        ${option('sanoid', 'sanoid', pools.includes(id))}</select></td></tr>`;
+        ${option('sanoid', 'sanoid', pools.includes(id))}</select>${removed(id)}</td></tr>`;
     $('#sbz-pools tbody').html(ids.map(row).join(''));
     $('#sbz-conf').val(conf);
     sanoidCron = cron;
     $('#sbz-cron').html(cronInput(cron));
     showWhen();
     showPath();
-    $('#sbz').toggle(ids.length > 0);
+    $('#sbz-pools').toggle(ids.length > 0);
     $('#sbz-save,#sbz-undo').prop('disabled', true);
   }
   const sanoidChanged = () =>
@@ -689,12 +704,12 @@ $(() => {
       [...sanoidPicked()].sort().join('\n') != [...sanoid.pools].sort().join('\n'));
   $('#sbz').on('input', '.cron input', (e) => {
     sanoidCron = readCron(e.target).trim();
-    showWhen();
   });
   $('#sbz').on('input change', 'select,#sbz-conf,.cron input', () => {
+    showWhen();
     showPath();
     $('#sbz-undo').prop('disabled', !sanoidChanged());
-    $('#sbz-save').prop('disabled', !cronOk(sanoidCron) || !sanoidChanged());
+    $('#sbz-save').prop('disabled', !!checkBad(sanoidCron) || !sanoidChanged());
   });
   $('#sbz-undo').click(showSanoid);
   // Unraid's file picker, opened by a click in the path: only files named
@@ -733,7 +748,7 @@ $(() => {
     const start = () => {
       try {
         editor ??= window.ace ? aceEditor() : plainEditor();
-      } catch (e) {
+      } catch {
         editor = plainEditor();
       }
       go();

@@ -6,10 +6,11 @@ Markdown="false"
 <div id="sbs">
 <div class="title"><span class="left"><i class="fa fa-clock-o title"></i>Scheduled snapshots</span></div>
 <blockquote class="inline_help">
-<p>One check runs every 15 minutes. For each schedule that is on, it takes the <b>autosnap_</b> snapshots that are due and deletes the oldest ones past the keep counts of its policy: <b>frequent</b> every 15 minutes, then <b>hourly</b>, <b>daily</b>, <b>weekly</b> (from Monday), <b>monthly</b> and <b>yearly</b>. A count of 0 takes none of that kind.</p>
-<p><b>Recursive</b> also snapshots and prunes every child dataset or subvolume, except copies received by replication and anything under Exclusions below. The closest schedule wins: a child goes by its own schedule, else by the nearest recursive one above it. That holds for a schedule that is off too: it leaves what it covers alone, neither snapshotted nor pruned.</p>
-<p><b>Quiet</b> skips a schedule while any hard drive of its pool is spun down, so it never wakes them; due snapshots are taken once it is awake again. <b>Run now</b> still runs.</p>
-<p>Only snapshots named <b>autosnap_…</b> are deleted here; replications are pruned by their own schedules below. The last snapshot sent to another pool or server (the replication base) is always kept, and so are held ones (the pin). On btrfs a base is named <b>base_…_POOL</b> until a newer one was sent, and counts toward the policy; a held one is named <b>hold_…</b> and doesn't.</p>
+<p><b>Schedule:</b> Takes snapshots of a subvolume or dataset, and prunes the oldest ones past what its policy keeps.</p>
+<p><b>Policy:</b> How many frequent, hourly, daily, weekly, monthly and yearly snapshots to keep. 0 takes none of that kind.</p>
+<p><b>Recursive:</b> Includes everything inside it. Anything inside with its own schedule uses that one instead, even if it's off.</p>
+<p><b>Quiet:</b> Skips the pool while any of its hard drives are asleep, and catches up once they're awake.</p>
+<p><b>What gets pruned:</b> Only snapshots named <code>autosnap_</code>. Held snapshots and the last one replicated are always kept.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbs-jobs">
@@ -24,26 +25,27 @@ Markdown="false"
 <td><input type="button" id="sbs-add" value="Add schedule"></td>
 </tr></tbody>
 </table>
-<blockquote class="inline_help"><p>Pick a pool or drive, then the subvolume or dataset to snapshot. Ones that already have a schedule are not listed.</p></blockquote>
 <div class="sbs-row"><input type="button" class="sbs-save" data-section="jobs" value="Apply" disabled><input type="button" class="sbs-undo" data-section="jobs" value="Reset" disabled></div>
 </div>
 
 <div class="title"><span class="left"><i class="fa fa-exchange title"></i>Scheduled replication</span></div>
 <blockquote class="inline_help">
-<p>Each row sends a subvolume or dataset to the same name on another pool or drive of the same kind (btrfs to btrfs, zfs to zfs), on its own schedule: <b>frequently</b> (every 15 minutes), <b>hourly</b>, <b>daily</b>, <b>weekly</b> (from Monday), <b>monthly</b>, or <b>custom</b>: a cron schedule, with a field for each part (a whole one can be pasted into any of them), such as <code>0 */6 * * *</code> for every 6 hours. A custom one is a cron job of its own: it runs at exactly those times, as often as you like, and doesn't wait for the 15-minute check or for other replications. <b>User script</b> never runs by itself: a script of yours starts it, with the command under <i class="fa fa-terminal"></i>. The 15-minute check starts the others once their period has begun and nothing was sent in it yet. However it is started, the scheduled snapshots that are due are taken first. It sends the source's new autosnap_ snapshots, oldest first, each as the changes since the one before; on the target each keeps its name, as btrfs and zfs receive it. With no new autosnap it first takes one, marked with the replication's period (for a custom one the closest: hourly for every 6 hours; daily for user script). Manual snapshots are not sent, as the next autosnap carries their changes; send one with the Replicate icon on its row. One still running when its next time comes is left to finish; it is never started twice. With <b>Recursive</b>, every child is sent too, each on its own (not received copies or anything under Exclusions); one with a row of its own to the same target, switched on, goes by that row. <b>(whole pool)</b> sends everything in the pool that way, new ones included, but not files or plain folders at the top of the pool.</p>
-<p>To start a replication from a script of yours, any time, call it by its source and target:</p>
+<p><b>Replication:</b> Creates a clone of a snapshot and sends it to another pool of the same filesystem (btrfs → btrfs, zfs → zfs).<br>Future snapshots send changes incrementally when possible.</p>
+<p><b>Whole pool:</b> Takes a snapshot of the pool, including all datasets or subvolumes and their children. Recursive is enabled by default.</p>
+<p><b>Interval:</b> How often snapshots are sent. <b>Custom</b> runs on its own cron timer. <b>User script</b> mode allows you to call the task from your own script.</p>
+<p><b>Recursive:</b> Takes a snapshot of the subvolume or dataset and its children. Nested datasets or subvolumes on their own policy are skipped.</p>
+<p><b>Quiet Mode:</b> Skips the job while any hard drive of the source or target is asleep.</p>
+<p><b>Prune policy:</b> How many snapshots to keep on the target pool or remote server. <b>Mirror source:</b> snapshots are kept in sync with the source snapshots.</p>
+<p><b>Source:</b> Replication never prunes snapshots on the source. Only its snapshot schedule does.</p>
+<p><b>Target not available:</b> The replication is skipped, and picks up from the last snapshot sent once the target is back.</p>
+<p><b>Run from a script:</b> Use this command. It works for any saved replication, even one that's off, and exits with 0 only if everything worked.</p>
 <pre>#!/bin/bash
-if /usr/local/emhttp/plugins/snapshot-browser/scripts/autorepl --job source:POOL/NAME target:POOL --quiet &gt;/dev/null 2&gt;&amp;1; then
+if /usr/local/emhttp/plugins/snapshot-browser/scripts/autorepl --job source:POOL/DATASET target:POOL --quiet &gt;/dev/null 2&gt;&amp;1; then
   echo "Sent"
 else
   echo "Failed, see the Log tab"
 fi</pre>
-<p>For a pool on a remote server, <b>remote:SERVER/POOL</b> takes the place of <b>target:POOL</b>. For a whole pool, leave out <b>/NAME</b>. Put quotes around a name with a space: <b>'source:POOL/MY NAME'</b>. It works for every saved replication, whatever its interval, also one that is off. It waits when that same replication is still running, and exits with 0 only when everything was sent and pruned.</p>
-<p>A target can also be a pool on a remote server (<b>server:pool</b>, set up on the Remote tab). While that server is off, the source is pruned as usual; the last autosnap sent is kept until the next one is, and when nothing is shared any more a full copy goes. It is pruned the same way, through the locked-down SSH command, which deletes only copies this server sent there and never the newest one. Quiet then only looks at this server's disks.</p>
-<p>Replication never prunes the source: only its snapshot schedule does. Without one, or with one that is off (a <i class="fa fa-exclamation-triangle"></i> by the source), the autosnaps replication takes stay on the source.</p>
-<p><b>Prune policy</b> is what the target keeps. <b>Mirror source</b> keeps the copies of the autosnaps the source still has, so the target matches it. A retention policy keeps its own counts per period (e.g. 30 dailies, 12 monthlies), so the target can hold more history than the source.</p>
-<p>The newest snapshot both ends share (the replication base) is never deleted on either end, so the next send can always be incremental. A target that is not mounted (an unplugged Unassigned Devices drive) is skipped and shown under Last run; the base is kept until the next one is sent or the schedule is deleted. Stopping the array stops a running replication within seconds and removes its unfinished copy.</p>
-<p><b>Quiet</b> skips a replication while any hard drive of its source or target is spun down, so it never wakes them; it runs once both are awake. <b>Run now</b> still runs.</p>
+<p><b>Script names:</b> For a remote server, use <code>remote:SERVER/POOL</code> instead of <code>target:POOL</code>. For a whole pool, leave out <code>/DATASET</code>. Put quotes around names with spaces.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbs-repls">
@@ -64,32 +66,40 @@ fi</pre>
 </div>
 
 <div class="title"><span class="left"><i class="fa fa-history title"></i>Retention policies</span></div>
-<blockquote class="inline_help"><p>How many snapshots of each kind a snapshot schedule keeps, or a replication keeps on its target (Prune policy). Rename or add your own; a policy in use cannot be removed.</p>
-<p><b>Keep newest</b>: the newest N autosnaps of each subvolume or dataset are never pruned, of any kind and whatever the other counts are. It is a minimum, not N extra; 0 turns it off. A target that mirrors its source goes by the source only.</p>
+<blockquote class="inline_help">
+<p><b>Policy:</b> How many snapshots of each kind to keep, for a schedule or a replication's target. Policies in use cannot be removed.</p>
+<p><b>Frequent:</b> How many frequent snapshots to keep. Takes a snapshot every time the policy engine runs.</p>
+<p><b>Hourly:</b> How many hourly snapshots to keep.</p>
+<p><b>Daily:</b> How many daily snapshots to keep.</p>
+<p><b>Weekly:</b> How many weekly snapshots to keep. Week starts on Sunday.</p>
+<p><b>Monthly:</b> How many monthly snapshots to keep.</p>
+<p><b>Yearly:</b> How many yearly snapshots to keep.</p>
+<p><b>Number:</b> The newest snapshots to always keep, of any kind, even when the counts above would prune them. 0 turns it off.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbs-policies">
-<thead><tr><td>Name</td><td>Frequent</td><td>Hourly</td><td>Daily</td><td>Weekly</td><td>Monthly</td><td>Yearly</td><td>Keep newest</td><td></td></tr></thead>
+<thead><tr><td>Name</td><td>Frequent</td><td>Hourly</td><td>Daily</td><td>Weekly</td><td>Monthly</td><td>Yearly</td><td>Number</td><td></td></tr></thead>
 <tbody></tbody>
 </table>
 <div class="sbs-row"><input type="button" id="sbs-addpolicy" value="Add policy"></div>
 <div class="sbs-row"><input type="button" class="sbs-save" data-section="policies" value="Apply" disabled><input type="button" class="sbs-undo" data-section="policies" value="Reset" disabled></div>
 </div>
-<blockquote class="inline_help"><p>Each section has its own <b>Apply</b> and <b>Reset</b>: Apply saves only that section, Reset puts back what is saved for it.</p></blockquote>
 
-<div id="sbz" style="display:none">
-<div class="title"><span class="left"><i class="fa fa-camera title"></i>Policy Engine</span></div>
+<div id="sbz">
+<div class="title"><span class="left"><i class="fa fa-camera title"></i>Policy Engine <span class="sbz-what">(how often snapshots and replications are checked and run)</span></span></div>
 <blockquote class="inline_help">
-<p>For zfs pools whose snapshots <b>sanoid</b> takes. Install sanoid yourself; this plugin then runs it on the cron schedule given here (a whole one can be pasted into any of its fields). Leave them all empty to run it yourself, from a script or cron job of your own. On a pool managed by sanoid, the scheduled snapshots above don't run, so the two never prune the same snapshots, and the Snapshots column shows what <b>sanoid.conf</b> keeps. <b>Edit</b> opens that file. It is saved only when sanoid could read it: every line, setting and template name is checked. Sanoid uses it the next time it runs. <b>Preview</b> asks sanoid what a run now would take and delete, without doing it.</p>
-<p>Scheduled replication still works: it sends sanoid's autosnap_ snapshots and prunes the target, so leave replicated copies out of sanoid.conf. A held snapshot, and the last one sent to another pool or server (the lock by its name), can't be deleted by sanoid until it is let go; the log shows an error for it until then.</p>
+<p><b>Policy Engine Timer:</b> Controls how often to check for due snapshots and run replications. The default is every 15 minutes, the minimum is 5 minutes.</p>
+<p><b>Snapshots managed by:</b> Who takes a zfs pool's snapshots. Choose between snapshot-browser's policy engine or sanoid's own engine. (requires sanoid to be installed on this machine)</p>
 </blockquote>
 <div class="sbs-sec">
+<div id="sbz-who">
 <table class="unraid" id="sbz-pools">
 <thead><tr><td>Pool</td><td>Snapshots managed by</td></tr></thead>
 <tbody></tbody>
 </table>
 <div class="sbs-row" id="sbz-path"><label for="sbz-conf">Path of sanoid.conf</label>&nbsp;<span id="sbz-pick"><input type="text" id="sbz-conf" autocomplete="off" spellcheck="false"></span>&nbsp;<input type="button" id="sbz-edit" value="Edit"><input type="button" id="sbz-preview" value="Preview"><span id="sbz-wrong"></span></div>
-<div class="sbs-row" id="sbz-when"><span>Cron schedule</span>&nbsp;<div id="sbz-cron"></div></div>
+</div>
+<div class="sbs-row" id="sbz-when"><span>Policy Engine Timer (cron)</span>&nbsp;<div id="sbz-cron"></div></div>
 <div id="sbz-editor" style="display:none">
 <b id="sbz-file"></b>
 <div id="sbz-text"></div>
@@ -100,7 +110,10 @@ fi</pre>
 </div>
 
 <div class="title"><span class="left"><i class="fa fa-eye-slash title"></i>Exclusions</span></div>
-<blockquote class="inline_help"><p>Excluded subvolumes and datasets are left out of the Snapshot Browser tree and are never snapshotted or pruned by a recursive schedule. Nothing is deleted. Patterns match the name relative to its pool; <b>*</b> matches anything, <b>/</b> included.</p></blockquote>
+<blockquote class="inline_help">
+<p><b>Exclusions:</b> Hides subvolumes and datasets from the Snapshot Browser, and recursive schedules skip them. Nothing is deleted.</p>
+<p><b>Patterns:</b> One per line, matched against the name within its pool. <code>*</code> matches anything, including <code>/</code>.</p>
+</blockquote>
 <div class="sbs-sec">
 <label class="sbs-chk"><input type="checkbox" id="sbx-docker"> Exclude Docker image layers: everything inside the Docker directory (Settings › Docker) and any folder named with 64 hex digits</label>
 <b>Also exclude</b> <span class="sbs-empty">(one pattern per line)</span><br>

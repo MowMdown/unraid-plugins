@@ -33,7 +33,7 @@ function policies(&$items, $pools, $pool) {
   $jobs = $sanoid = [];
   if (by_sanoid($pool, $pools)) {
     try { $sanoid = sanoid_policies(array_map(fn($rel) => zname($z, (string)$rel), array_keys($items))); }
-    catch (RuntimeException $e) { return; }
+    catch (RuntimeException) { return; }
   } else $jobs = schedules()['jobs'];
   foreach ($items as $rel => &$it) {
     if ($rel === '.snapshots' || !empty($it['recv']) || isset($it['prev'])) continue;

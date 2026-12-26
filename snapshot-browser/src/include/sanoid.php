@@ -82,6 +82,14 @@ function cron_times($when) {
   }
   return $times;
 }
+// check_ok: one the schedules may be checked on, 5 minutes or more between two runs (tooOften
+// in schedules.js is the same).
+function check_ok($when) {
+  if (!cron_ok($when)) return false;
+  $minutes = cron_times($when)[0];
+  foreach ($minutes as $i => $minute) if (($minutes[$i + 1] ?? $minutes[0] + 60) - $minute < 5) return false;
+  return true;
+}
 // cron_last is the last time it came, up to $t; 0 when it never does (February 31).
 function cron_last($when, $t) {
   [$minutes, $hours, $dates, $months, $weekdays] = cron_times($when);
@@ -111,6 +119,16 @@ function cron_period($when) {
   return 'daily';
 }
 
+// check_cron_file writes the cron line of the scheduled snapshots, then replications: on the
+// cron schedule of Policy Engine, every 15 minutes without one. Replication goes on in the
+// background: cron skips a line whose last run is still going, and a long send must not hold
+// up snapshots.
+function check_cron_file() {
+  $when = cron_days(settings()['sanoid_cron'] ?: SANOID_CRON);
+  [$snap, $repl] = array_map(fn($s) => SCRIPTS."/$s --quiet >/dev/null 2>&1", ['autosnap', 'autorepl']);
+  $text = "# snapshot-browser scheduled snapshots\n$when $snap; $repl &\n";
+  return @file_put_contents(CONFIG.'/snapshot-browser.cron', $text) === strlen($text);
+}
 // sanoid_cron_file writes the cron line that runs sanoid, there only while a
 // pool is left to it and there is a cron schedule.
 function sanoid_cron_file() {
@@ -152,7 +170,7 @@ function ini_sections($text) {
 // $path, or null.
 function sanoid_defaults($path) {
   try { return ini_sections((string)@file_get_contents(dirname($path).'/sanoid.defaults.conf'))['template_default'] ?? null; }
-  catch (RuntimeException $e) { return null; }
+  catch (RuntimeException) { return null; }
 }
 
 // sanoid_check throws what would stop sanoid from running with $text as its
