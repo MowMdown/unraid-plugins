@@ -12,6 +12,7 @@ Applications, or plugins from **Plugins → Install Plugin** with the URL below.
 | Docker template | What it does | Image |
 |---|---|---|
 | [ReCON](https://github.com/mowmdown/recon) | Web admin panel for DayZ servers | `ghcr.io/mowmdown/recon:latest` |
+| [protonforward](https://github.com/mowmdown/protonforward) | ProtonVPN tunnel with a kill switch and automatic port forwarding for qBittorrent, Transmission and Deluge | `ghcr.io/mowmdown/protonforward:latest` |
 
 ## Layout
 
