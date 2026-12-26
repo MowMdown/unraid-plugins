@@ -36,11 +36,11 @@ import (
 type Settings struct {
 	HideDocker  bool     `json:"hide_docker"`
 	Hide        []string `json:"hide"`        // patterns of names
-	Destructive bool     `json:"destructive"` // the pages offer to roll back and delete
+	Destructive bool     `json:"destructive"` // the pages offer to roll back, delete and change properties
 	Main        bool     `json:"main"`        // show the pools on Unraid's Main page
 	Sanoid      []string `json:"sanoid"`      // pools whose snapshots sanoid takes and prunes
 	SanoidConf  string   `json:"sanoid_conf"`
-	SanoidCron  string   `json:"sanoid_cron"` // when sanoid runs, "" for not from here
+	SanoidCron  string   `json:"sanoid_cron"` // when it and the schedules run, "" for sanoid not from here and those every 15 minutes
 
 	hide   []*regexp.Regexp
 	docker string // the folder Docker keeps its images in, on the pool this is for (on)
@@ -73,7 +73,7 @@ func parseSettings(raw []byte) Settings {
 	if !sanoidConfOK(set.SanoidConf) {
 		set.SanoidConf = sanoidConfFile
 	}
-	if set.SanoidCron != "" && !cronOK(set.SanoidCron) {
+	if set.SanoidCron != "" && !checkOK(set.SanoidCron) {
 		set.SanoidCron = sanoidCron
 	}
 	for _, pattern := range set.Hide {
@@ -160,9 +160,10 @@ type Item struct {
 	Orphan bool     `json:"orphan,omitempty"` // btrfs: only a .snapshots/<rel> folder, no subvolume
 	// From is where a received one came from: <pool>/<rel>, or
 	// <server>:<pool>/<rel> from a remote server.
-	From    string `json:"from,omitempty"`
-	Prev    string `json:"prev,omitempty"`    // zfs: the dataset a rollback swapped it out for
-	Fetched string `json:"fetched,omitempty"` // zfs: the dataset whose snapshot it is, fetched from a remote server
+	From    string            `json:"from,omitempty"`
+	Prev    string            `json:"prev,omitempty"`    // zfs: the dataset a rollback swapped it out for
+	Fetched string            `json:"fetched,omitempty"` // zfs: the dataset whose snapshot it is, fetched from a remote server
+	Props   map[string]string `json:"props,omitempty"`   // zfs: those of zfsSettable
 
 	// Bytes, nil when not known. Free is what it can still grow by, within its
 	// quota if it has one.
@@ -575,6 +576,9 @@ func writeJSON(file string, v any) error {
 var told, tell = context.WithCancel(context.Background())
 
 var errStopping = errors.New("stopping, not finished")
+
+// errAborted ends a Convert or Rewrite that was told to stop while it could still be undone.
+var errAborted = errors.New("Aborted, nothing changed")
 
 // heedSignals makes a signal stop this program between two steps, never in one.
 func heedSignals() {

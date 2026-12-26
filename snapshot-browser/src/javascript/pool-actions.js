@@ -97,12 +97,18 @@
       confirm(`Show sizes for ${esc(poolName(pool))}?`, text, () => table.post({ cmd: 'quota' }, reload(table)));
     },
 
-    // The name, and the properties that have a set of values (properties.go).
+    rename(table, rel) {
+      askName(`Rename ${esc(rel)}`, 'New name, relative to the pool', rel, (name) =>
+        table.post({ cmd: 'rename', rel, name }, reload(table)),
+      );
+    },
+
+    // The name, and the properties that have a set of values (properties.go). Destructive mode only.
     props(table, rel) {
       const { pool } = table;
       const rename = (name) => table.post({ cmd: 'rename', rel, name }, reload(table));
       table.post({ cmd: 'props', rel }, ({ props }) =>
-        askProps({ rel, pool, fs: table.data.fs, props, canRewrite: table.zfs && rel !== '' && table.data.destructive }, (name, changed, rewrite) => {
+        askProps({ rel, pool, fs: table.data.fs, props, canRewrite: table.zfs && rel !== '' }, (name, changed, rewrite) => {
           if (rewrite) {
             table.post({ cmd: 'rewrite', rel, props: JSON.stringify(changed) }, (reply) =>
               runTask(table, reply, `Rewrite ${rel}`),

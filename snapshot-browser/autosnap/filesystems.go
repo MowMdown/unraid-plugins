@@ -683,9 +683,9 @@ func makeFolder(dir, other string) error {
 
 // Everything that only zfs does.
 
-const (
+var (
 	zfsProps = "name,used,available,mountpoint,readonly,mounted," +
-		"snapshot-browser:from,snapshot-browser:prev,snapshot-browser:fetched,guid"
+		"snapshot-browser:from,snapshot-browser:prev,snapshot-browser:fetched,guid," + strings.Join(zfsSettable, ",")
 	zfsSnapProps = "name,used,creation,guid,userrefs"
 )
 
@@ -725,6 +725,12 @@ func parseZFS(root, datasets, snaps string) Items {
 		f := append(strings.Split(l, "\t"), "", "", "", "", "", "", "", "", "")
 		it := &Item{Rel: relOf(root, f[0]), Used: bytes(f[1]), Free: bytes(f[2]), RO: f[4] == "on",
 			From: set(f[6]), Prev: set(f[7]), Fetched: set(f[8]), UUIDs: []string{f[9]}}
+		if own := strings.Split(l, "\t"); len(own) == 10+len(zfsSettable) {
+			it.Props = map[string]string{}
+			for i, name := range zfsSettable {
+				it.Props[name] = own[10+i]
+			}
+		}
 		if strings.HasPrefix(f[3], "/") {
 			it.place = nullable(f[3])
 		}
@@ -1063,6 +1069,10 @@ func cloneOptions(ds string) ([]string, error) {
 	out, err := run("zfs", "get", "-H", "-p", "-s", "local,received", "-o", "property,value", "all", ds)
 	for _, l := range lines(out) {
 		property, value, _ := strings.Cut(l, "\t")
+		// get -p gives none as 0, which zfs doesn't take back.
+		if (property == "quota" || property == "refquota") && value == "0" {
+			value = "none"
+		}
 		if !slices.Contains(not, property) && !strings.HasPrefix(property, "snapshot-browser:") {
 			options = append(options, "-o", property+"="+value)
 		}

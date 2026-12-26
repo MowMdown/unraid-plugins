@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mowmdown/unraid-plugins/snapshot-browser/unraid"
 )
 
 func in(t *testing.T, zone string) {
@@ -75,7 +78,7 @@ func TestPeriodStart(t *testing.T) {
 	in(t, "America/New_York")
 	now := at("2026-11-01 15:50") // a Sunday, the day the clocks go back
 	for period, want := range map[string]string{"frequent": "2026-11-01 15:45", "hourly": "2026-11-01 15:00",
-		"daily": "2026-11-01 00:00", "weekly": "2026-10-26 00:00", "monthly": "2026-11-01 00:00", "yearly": "2026-01-01 00:00"} {
+		"daily": "2026-11-01 00:00", "weekly": "2026-11-01 00:00", "monthly": "2026-11-01 00:00", "yearly": "2026-01-01 00:00"} {
 		same(t, period, periodStart(period, now), at(want).Unix())
 	}
 }
@@ -532,6 +535,32 @@ func TestCron(t *testing.T) {
 	}
 	for when, want := range map[string]string{"0 0 * * 7": "0 0 * * 0", "0 0 * * 5-7": "0 0 * * 0,5,6", "0 0 * * 1-7/3": "0 0 * * 0,1,4", "0 0 * * 1-5": "0 0 * * 1-5", "0 0 * * *": "0 0 * * *"} {
 		same(t, when, cronDays(when), want)
+	}
+}
+
+// Abort while files are counted: a count that is cut off is no reason to go on.
+func TestCountStops(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a", "b", "c"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	same(t, "counted", countFiles(dir), 3)
+	defer func(ctx context.Context, stop context.CancelFunc) { told, tell = ctx, stop }(told, tell)
+	told, tell = context.WithCancel(context.Background())
+	tell()
+	same(t, "told to stop", countFiles(dir), 0)
+}
+
+func TestCheckCron(t *testing.T) {
+	for when, good := range map[string]bool{"* * * * *": false, "*/4 * * * *": false, "*/5 * * * *": true, "*/7 * * * *": false, "0 * * * *": true,
+		"58,2 * * * *": false, "57,2 * * * *": true, "0-10 * * * *": false, "3 4 * * 7": true, "bad": false} {
+		same(t, when, checkOK(when), good)
+	}
+	run := " " + unraid.Engine() + " --quiet >/dev/null 2>&1; " + unraid.Engine() + " replicate --quiet >/dev/null 2>&1 &\n"
+	for when, want := range map[string]string{"": "*/15 * * * *", "*/5 * * * *": "*/5 * * * *", "0 4 * * 7": "0 4 * * 0"} {
+		same(t, when, Settings{SanoidCron: when}.checkCron(), "# "+unraid.Plugin+" scheduled snapshots\n"+want+run)
 	}
 }
 

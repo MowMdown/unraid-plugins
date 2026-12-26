@@ -241,8 +241,11 @@
       });
       save(($('#sb-name').val() || '').trim() || rel, changed, !!canRewrite && $('#sb-rewrite').prop('checked'));
     });
-    // A rewrite has a name of its own.
-    $('#sb-rewrite').on('change', (e) => $('#sb-name').prop('disabled', e.target.checked));
+    // A rewrite has a name of its own, and leaves this one as it is.
+    $('#sb-rewrite').on('change', (e) => {
+      $('#sb-name').prop('disabled', e.target.checked);
+      if (e.target.checked) $('#sb-name').val(rel);
+    });
   }
 
   // ---- Replicate ----

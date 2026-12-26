@@ -25,7 +25,7 @@ local_only=false
 [ "${2:-}" = "--local" ] && local_only=true
 
 pkg_dir="" notes_paths=(.)
-# shellcheck disable=SC2317 # a plugin.sh may replace it
+# shellcheck disable=SC2317,SC2329 # a plugin.sh may replace it
 prebuild() { :; }
 # shellcheck source=snapshot-browser/plugin.sh
 . "$name/plugin.sh"

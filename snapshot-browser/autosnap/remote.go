@@ -1353,16 +1353,16 @@ func (s *server) mark() string { return markOf(s.dir() + "/" + s.snap) }
 // sender can ask for, and not a copy of anything until its commit.
 func (s *server) stage() string { return path.Dir(s.ds()) + "/." + path.Base(s.ds()) + ".receiving" }
 
-func (r copyIDs) names() []string {
+func (c copyIDs) names() []string {
 	names := []string{}
-	for _, k := range r {
+	for _, k := range c {
 		names = append(names, k.name)
 	}
 	return names
 }
 
-func (r copyIDs) has(snap string) bool {
-	return slices.ContainsFunc(r, func(k known) bool { return k.name == snap })
+func (c copyIDs) has(snap string) bool {
+	return slices.ContainsFunc(c, func(k known) bool { return k.name == snap })
 }
 
 // received lists the sender's finished copies on the pool: rel => snapshots, by the ids they have

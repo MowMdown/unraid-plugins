@@ -799,9 +799,12 @@ func convert(q *request) (any, error) {
 		if fits, err := q.fits(folder, freeSpace(q.pool.top())-1<<30); err != nil {
 			return undo(err)
 		} else if !fits {
-			return undo(errors.New("Not enough free space to convert, free up space first."))
+			return undo(errors.New("Not enough free space, nothing changed"))
 		}
 		err = q.copyInto(folder, tmp, "--reflink=auto")
+	}
+	if told.Err() != nil {
+		return undo(errAborted)
 	}
 	if err != nil {
 		q.say("%v", err)
@@ -870,7 +873,7 @@ func (q *request) fits(folder string, free int64) (bool, error) {
 	q.say("Space: measuring %s...", folder)
 	out, err := output(long("du", "-sxB1", folder))
 	if told.Err() != nil {
-		return false, errStopping
+		return false, errAborted
 	}
 	needs, _, _ := strings.Cut(out, "\t")
 	n, e := strconv.ParseInt(needs, 10, 64)
@@ -902,6 +905,9 @@ func (p Pool) clonesBlocks() bool {
 func (q *request) copyInto(folder, to, reflink string) error {
 	q.say("Counting files in %s...", folder)
 	total := max(1, countFiles(folder))
+	if told.Err() != nil {
+		return errAborted
+	}
 	q.say("Copying %d files and folders from %s/ to %s/", total, folder, to)
 	start := time.Now()
 	cmd := long("cp", "-av", reflink, folder+"/.", to+"/")
@@ -936,7 +942,11 @@ func (q *request) copyInto(folder, to, reflink string) error {
 		return err
 	}
 	fmt.Println(progress(total, total))
-	q.say("Copied %d files and folders in %ds", countFiles(to), int(time.Since(start).Seconds()))
+	copied := countFiles(to)
+	if told.Err() != nil {
+		return errAborted
+	}
+	q.say("Copied %d files and folders in %ds", copied, int(time.Since(start).Seconds()))
 	return nil
 }
 
@@ -1128,13 +1138,16 @@ func outsideLinks(dir string) int {
 }
 
 // walkHere goes through all that is in a folder, on the folder's own filesystem, as
-// find -xdev does.
+// find -xdev does, until this program is told to stop.
 func walkHere(dir string, do func(path string, st *syscall.Stat_t)) {
 	var top syscall.Stat_t
 	if syscall.Lstat(dir, &top) != nil {
 		return
 	}
 	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if told.Err() != nil {
+			return filepath.SkipAll
+		}
 		var st syscall.Stat_t
 		if err != nil || path == dir || syscall.Lstat(path, &st) != nil {
 			return nil

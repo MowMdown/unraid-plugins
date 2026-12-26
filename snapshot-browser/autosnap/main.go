@@ -62,9 +62,9 @@ func newRun(command string, args []string) *runner {
 	wrong = f.Parse(args) != nil || f.NArg() > 0 || wrong
 	f.Visit(func(one *flag.Flag) { wrong = wrong || one.Name == "job" && r.only == "" })
 	if wrong {
-		name := "'POOL/NAME'"
+		name := "'POOL/DATASET'"
 		if command == "replicate" {
-			name = "source:POOL/NAME target:POOL (or remote:SERVER/POOL)"
+			name = "source:POOL/DATASET target:POOL (or remote:SERVER/POOL)"
 		}
 		fmt.Fprintf(os.Stderr, "Use --job %s\n", name)
 		os.Exit(1)
@@ -125,7 +125,7 @@ func plugin(command string, args []string) error {
 		if err := checkSaved(); err != nil {
 			return err
 		}
-		return errors.Join(syncAuthorizedKeys(loadRemotes().Accept), loadSettings().writeSanoidCron(), writeReplCron(loadSchedules().Repls))
+		return errors.Join(syncAuthorizedKeys(loadRemotes().Accept), loadSettings().writeCheckCron(), loadSettings().writeSanoidCron(), writeReplCron(loadSchedules().Repls))
 	case "remove":
 		stopRuns(stopWait)
 		return syncAuthorizedKeys(nil)
@@ -447,7 +447,7 @@ func setExclusions(q *request) (any, error) {
 	return object{"ok": true, "settings": set}, set.save()
 }
 
-// setDestructive: Delete and Rollback show, and are allowed.
+// setDestructive: Delete, Rollback and the properties show, and are allowed.
 func setDestructive(q *request) (any, error) {
 	set := loadSettings()
 	set.Destructive = q.on("on")

@@ -10,19 +10,21 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mowmdown/unraid-plugins/snapshot-browser/unraid"
 )
 
 // ======== Rewrite ========
 
 // Rewriting a zfs dataset: all its files are copied into a new one, <name>.rewrite, with the
 // properties picked, as those only apply to what is written after a change. The old one is left
-// as it is; a swap then trades their places. Destructive mode only.
+// as it is; a swap then trades their places.
 
 const rewritten = ".rewrite"
 
 func rewrite(q *request) (any, error) {
-	if err := mayDestroy(); err != nil {
-		return nil, err
+	if unraid.Stopping() {
+		return nil, errArrayStopping
 	}
 	if q.pool.FS != "zfs" || !q.isOne() || q.rel == "" || q.item.Mnt == "" || q.item.Recv || q.item.Prev != "" {
 		return nil, errors.New("Unknown dataset")
@@ -123,7 +125,9 @@ func (q *request) copyDataset(from, ds, to string, options []string) (err error)
 	if _, err := os.ReadDir(from); err != nil {
 		return fmt.Errorf("Cannot open the snapshot: %w", err)
 	}
-	if err := q.copyInto(from, in, "--reflink=never"); err != nil {
+	if err := q.copyInto(from, in, "--reflink=never"); told.Err() != nil {
+		return errors.New("Aborted")
+	} else if err != nil {
 		q.say("%v", err)
 		return errors.New("Copy failed")
 	}

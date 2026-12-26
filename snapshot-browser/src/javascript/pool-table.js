@@ -39,6 +39,8 @@
     return `Policy ${name}: keeps ${counts.join(', ') || 'none'}${off ? '. The schedule is off: nothing is taken or deleted' : ''}`;
   }
 
+  // zfs gives it in bytes: 131072 is 128K.
+  const recordsize = (n) => (n >= 1 << 20 ? `${n / (1 << 20)}M` : n >= 1024 ? `${n / 1024}K` : n);
   // sentTo: the remote servers' pools a snapshot is held for.
   const sentTo = (sn) => (sn.holds || []).filter((h) => SENT.test(h)).map((h) => h.replace(SENT, '').replace(/^\.\//, ''));
   const otherHolds = (sn) => (sn.holds || []).filter((h) => !SENT.test(h));
@@ -350,10 +352,16 @@
         `<td class="sb-repl">${repl}</td>${this.columns.map(cell).join('')}</tr>`
       );
     }
-    // ids: the tooltip of an icon, what btrfs or zfs knows it by.
-    ids({ uuids }) {
+    // ids: the tooltip of an icon, what btrfs or zfs knows it by, and on zfs a dataset's
+    // properties and the tags that hold a snapshot.
+    ids({ uuids, holds = [], props = {} }) {
+      if (!uuids) return '';
       const names = this.zfs ? ['GUID'] : ['UUID', 'Parent UUID', 'Received UUID'];
-      return uuids ? `title="${esc(names.map((name, i) => `${name}: ${uuids[i] || 'none'}`).join('\n'))}"` : '';
+      const lines = names.map((name, i) => `${name}: ${uuids[i] || 'none'}`);
+      if (this.zfs) lines.push(...holds.map((tag) => `Tag: ${tag}`));
+      const shown = (name, value) => (name == 'recordsize' ? recordsize(value) : value);
+      lines.push(...Object.entries(props).map(([name, value]) => `${name}: ${shown(name, value)}`).sort());
+      return `title="${esc(lines.join('\n'))}"`;
     }
     itemRow(rel, depth, parent, opens, stored) {
       const it = this.items[rel];
@@ -374,7 +382,7 @@
         depth,
         name:
           (collapses ? this.caret(rel, opens || root) : '') +
-          `${icon('database', `style="color:#486dba" ${this.ids(it)}`)} <b>${esc(name)}</b>${lock(it)}${root ? this.notes() : ''}`,
+          `<span ${this.ids(it)}>${icon('database', 'style="color:#486dba"')} <b>${esc(name)}</b></span>${lock(it)}${root ? this.notes() : ''}`,
         repl: from && (this.sentFrom(rel) ? this.fromServer(rel) : direction(`${LEFT} ${from}`)),
         fs: root ? this.data.fs : '',
         type: this.typeName(it, root),
@@ -424,7 +432,10 @@
       if (root && this.data.quota == 'off')
         icons.send = action('quota', 'pie-chart', 'Turn on btrfs quotas to see sizes');
       if (live && !root && this.canReplicate) icons.send = action('replicate', 'clone', 'Replicate');
-      if (live) icons.rename = action('props', 'wrench', root ? 'Properties' : 'Rename and properties');
+      // Only the name can be changed, but for Destructive mode.
+      if (live && this.data.destructive)
+        icons.rename = action('props', 'wrench', root ? 'Properties' : 'Rename and properties', 'sb-danger');
+      else if (live && !root) icons.rename = action('rename', 'pencil', 'Rename');
       // Delete and Revert only in Destructive mode. Delete is grayed while
       // snapshots or others are inside it.
       if (this.data.destructive && !root && !it.store && !it.orphan) {

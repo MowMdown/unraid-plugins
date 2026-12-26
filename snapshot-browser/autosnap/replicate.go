@@ -565,6 +565,10 @@ func (h *here) close() {
 
 func (h *here) newestGone(r *replication, newest string) error {
 	if r.base == "" {
+		// Only of a copy of this source, never of a dataset of the target's own.
+		if from, _ := zfsGet(h.dataset(r.rel), "snapshot-browser:from"); from == r.place() {
+			return fmt.Errorf("The source dataset has changed by a rewrite, it no longer matches the dataset on %s. Rename %s and re-send, it will be a full send", h.ID, h.dataset(r.rel))
+		}
 		return fmt.Errorf("%s exists but shares no snapshot with %s", h.dataset(r.rel), r.place())
 	}
 	return fmt.Errorf("the newest snapshot on %s, %s, is not here (any more), so changes can't be added to that copy. Delete it there, or the whole copy", h.ID, newest)
@@ -604,7 +608,7 @@ func (h *here) receive(r *replication, send []string, snap string) error {
 // Scheduled replication sends what is new, then prunes the target, but never a base. The source is
 // only pruned by its snapshot schedule. It waits for
 // the snapshot run, and has a lock of its own so a long send never holds that up.
-// One on a cron schedule of its own has a cron line of its own (writeReplCron), and the 15-minute
+// One on a cron schedule of its own has a cron line of its own (writeReplCron), and the scheduled
 // run leaves it out, as it does one for a script of the user. Each replication has a lock too:
 // several can go at once, none twice.
 
@@ -732,7 +736,7 @@ func (r *runner) replicate() int {
 		return skipped
 	}
 	defer done()
-	if r.only != "" && !r.dry { // cron did so before the 15-minute run
+	if r.only != "" && !r.dry { // cron did so before the scheduled run
 		(&runner{quiet: true, out: r.out, mark: "run:"}).run((*runner).snapshots)
 	}
 	if !r.waitFor("autosnap", "waiting for the snapshot run to finish") || !r.waitFor("autosanoid", "waiting for sanoid to finish") {
@@ -1110,7 +1114,7 @@ func (s *scheduled) pruneRemote(rel string) (pruned, left int, err error) {
 	for i, k := range theirs {
 		copies = append(copies, Snap{Name: k.name, held: i == len(theirs)-1})
 	}
-	gone := []string{}
+	var gone []string
 	if s.hasPolicy {
 		// Its answer has no times: a zfs one is in the order they were taken.
 		gone = expired(s.policy, copies, s.from.FS == "zfs")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/md5"
 	"encoding/hex"
 	"errors"
@@ -142,6 +143,21 @@ func cronTimes(when string) (times [5][]int) {
 	return times
 }
 
+// checkOK: one the schedules may be checked on, 5 minutes or more between two runs (tooOften
+// in schedules.js is the same).
+func checkOK(when string) bool {
+	if !cronOK(when) {
+		return false
+	}
+	minutes := cronTimes(when)[0]
+	for i, minute := range append(minutes[1:], minutes[0]+60) {
+		if minute-minutes[i] < 5 {
+			return false
+		}
+	}
+	return true
+}
+
 // cronLast is the last time it came, up to t; 0 when it never does (February 31).
 func cronLast(when string, t time.Time) int64 {
 	times, fields := cronTimes(when), strings.Split(when, " ")
@@ -179,6 +195,19 @@ func cronPeriod(when string) string {
 		return "monthly"
 	}
 	return "daily"
+}
+
+// writeCheckCron writes the cron line of the scheduled snapshots, then replications.
+func (s Settings) writeCheckCron() error {
+	return os.WriteFile(unraid.Config(unraid.Plugin+".cron"), []byte(s.checkCron()), 0o644)
+}
+
+// checkCron is that line: on the cron schedule of Policy Engine, every 15 minutes without one.
+// Replication goes on in the background: cron skips a line whose last run is still going, and
+// a long send must not hold up snapshots.
+func (s Settings) checkCron() string {
+	return fmt.Sprintf("# %s scheduled snapshots\n%s %s --quiet >/dev/null 2>&1; %[3]s replicate --quiet >/dev/null 2>&1 &\n",
+		unraid.Plugin, cronDays(cmp.Or(s.SanoidCron, sanoidCron)), unraid.Engine())
 }
 
 // writeSanoidCron writes the cron line that runs sanoid, there only while a pool is left to
@@ -634,7 +663,7 @@ func (r *runner) sanoid() int {
 // ---- The Schedules tab ----
 
 // setSanoid: which zfs pools leave their snapshots to sanoid, where its sanoid.conf is, and
-// when it runs. One that isn't mounted now stays as it was.
+// when it and the scheduled snapshots and replications run. One that isn't mounted now stays as it was.
 func setSanoid(q *request) (any, error) {
 	set := loadSettings()
 	was := set.Sanoid
@@ -651,6 +680,9 @@ func setSanoid(q *request) (any, error) {
 	}
 	if set.SanoidCron != "" && !cronOK(set.SanoidCron) {
 		return nil, errors.New("Give the cron schedule as five fields of numbers, * / - and , such as " + sanoidCron)
+	}
+	if set.SanoidCron != "" && !checkOK(set.SanoidCron) {
+		return nil, errors.New("Cannot be less than 5 minutes")
 	}
 	more := false
 	for _, id := range set.Sanoid {
@@ -675,7 +707,7 @@ func setSanoid(q *request) (any, error) {
 	if err := set.save(); err != nil {
 		return nil, err
 	}
-	if err := set.writeSanoidCron(); err != nil {
+	if err := errors.Join(set.writeCheckCron(), set.writeSanoidCron()); err != nil {
 		return nil, fmt.Errorf("Cannot save the cron schedule: %w", err)
 	}
 	if err := unraid.UpdateCron(); err != nil {

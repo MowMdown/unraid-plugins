@@ -10,7 +10,8 @@ import (
 
 // ======== Properties ========
 
-// The wrench on a subvolume or dataset: the properties with a set of values.
+// The wrench on a subvolume or dataset: the properties with a set of values. Destructive
+// mode only.
 
 var onOff = []string{"on", "off"}
 
@@ -52,11 +53,17 @@ func (q *request) properties() ([]property, error) {
 }
 
 func propsOf(q *request) (any, error) {
+	if err := mayDestroy(); err != nil {
+		return nil, err
+	}
 	props, err := q.properties()
 	return object{"props": props}, err
 }
 
 func setProps(q *request) (any, error) {
+	if err := mayDestroy(); err != nil {
+		return nil, err
+	}
 	set, was, err := q.postedProps()
 	if err != nil {
 		return nil, err

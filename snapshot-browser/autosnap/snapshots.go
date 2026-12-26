@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,7 +60,6 @@ const stampRe = `(\d{8}-\d{6}|\d{4}-\d\d-\d\d_\d\d[-:]\d\d[-:]\d\d)`
 
 var (
 	autosnapRe = regexp.MustCompile(`^autosnap_` + stampRe + `_([a-z]+)$`)
-	shortRe    = regexp.MustCompile(`^autosnap_\d{8}-\d{6}_[a-z]$`)
 	namedRe    = regexp.MustCompile(`^(?:autosnap|manual|rollback)_` + stampRe + `(?:_[a-z]+)?$`)
 	notDigits  = regexp.MustCompile(`\D`)
 )
@@ -109,17 +109,18 @@ func namedTime(name string) (int64, bool) {
 	return 0, false
 }
 
-// periodStart is when the period holding t began. Weeks start on Monday.
+// periodStart is when the period holding t began. Weeks start on Sunday. Frequent is every time
+// the Policy Engine timer comes.
 func periodStart(period string, t time.Time) int64 {
 	y, m, d := t.Date()
 	day := time.Date(y, m, d, 0, 0, 0, 0, t.Location())
 	switch period {
 	case "frequent":
-		return day.Unix() + (t.Unix()-day.Unix())/900*900
+		return cronLast(cmp.Or(loadSettings().SanoidCron, sanoidCron), t)
 	case "hourly":
 		return time.Date(y, m, d, t.Hour(), 0, 0, 0, t.Location()).Unix()
 	case "weekly":
-		return time.Date(y, m, d-(int(t.Weekday())+6)%7, 0, 0, 0, 0, t.Location()).Unix()
+		return time.Date(y, m, d-int(t.Weekday()), 0, 0, 0, 0, t.Location()).Unix()
 	case "monthly":
 		return time.Date(y, m, 1, 0, 0, 0, 0, t.Location()).Unix()
 	case "yearly":
@@ -502,6 +503,9 @@ func schedulesTab(q *request) (any, error) {
 	if _, err := sanoidPolicies(set.SanoidConf, nil); err != nil {
 		wrong = nullable(err.Error())
 	}
+	// Left to sanoid, which isn't there to run. With no timer it is run by the user, from anywhere.
+	_, err := sanoidProgram()
+	gone := err != nil && len(set.Sanoid) > 0 && set.SanoidCron != ""
 	schedules, running := loadSchedules(), []string{}
 	for _, r := range schedules.Repls {
 		if lock, err := lockFile(replLock(r.key()), syscall.LOCK_SH|syscall.LOCK_NB); err == nil {
@@ -516,11 +520,12 @@ func schedulesTab(q *request) (any, error) {
 		Pools       byName[canSchedule]    `json:"pools"`
 		Settings    Settings               `json:"settings"`
 		Log         []string               `json:"log"`
+		SanoidGone  bool                   `json:"sanoidgone"`
 		SanoidWrong nullable               `json:"sanoidwrong"`
 		ReplState   map[string]*replResult `json:"replstate"`
 		ReplRunning []string               `json:"replrunning"`
 		Remotes     object                 `json:"remotes"`
-	}{savedSchedules{schedules, defaultPolicies}, can, set, log[max(0, len(log)-200):], wrong, loadResults(), running,
+	}{savedSchedules{schedules, defaultPolicies}, can, set, log[max(0, len(log)-200):], gone, wrong, loadResults(), running,
 		object{"btrfs": remotes.targets("btrfs"), "zfs": remotes.targets("zfs")}}, nil
 }
 
