@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "ugreen-led-fan-ctl">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.21">
-<!ENTITY md5       "b05131cde387fd5576515927802bd586">
+<!ENTITY version   "2026.12.25">
+<!ENTITY md5       "f869177506f0a89d6d59849b682cb5fa">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-led-fan-ctl.plg">
 <!ENTITY plugin    "/boot/config/plugins/&name;">
@@ -13,6 +13,9 @@
 
 <CHANGES>
 ###&version;
+- ugreen-led-fan-ctl: don't show an error for an unused parity slot
+
+###2026.12.21
 - Rebuild, no changes
 
 ###2026.12.20
