@@ -381,7 +381,13 @@ power_look() {
   local md_state resync bad dev
   md_state=$(grep -s '^mdState=' /var/local/emhttp/var.ini | cut -d'"' -f2)
   resync=$(grep -s '^mdResync=' /var/local/emhttp/var.ini | cut -d'"' -f2)
-  bad=$(awk -F'"' '/^mdNum(Disabled|Invalid|Missing)=/ { n += $2 } END { print n + 0 }' /var/local/emhttp/var.ini 2>/dev/null)
+  # mdNumDisabled/mdNumInvalid also count a parity slot that was never used; a lost disk keeps its size
+  bad=$(awk -F'[.=]' '
+    /^mdNumMissing=/ { n += $2 }
+    /^diskSize\./ { size[$2] = $3 }
+    /^rdevStatus\.[0-9]+=DISK_NP_DSBL$/ { lost[$2] }
+    END { for (i in lost) if (size[i] > 0) n++; print n + 0 }
+  ' /proc/mdstat 2>/dev/null)
   for dev in "${!d_err[@]}"; do [[ ${d_err[$dev]} == 1 ]] && bad=$(( ${bad:-0} + 1 )); done
   # each state has its own color and mode (on, blink or breathe)
   if (( ${bad:-0} > 0 )); then echo "$COLOR_POWER_ERROR|${POWER_MODE_ERROR:-on}"
