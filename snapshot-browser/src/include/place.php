@@ -61,6 +61,9 @@ function parents($top, $rel, $store) {
 // where it goes, and renamed into place once complete: nothing half done is
 // ever at the final name, and nothing planted there can redirect it.
 function stage_path($dir) { return "$dir/.".bin2hex(random_bytes(8)); }
+// is_making: such a one, or a rewritten one that has not taken its place yet. Recursive
+// schedules leave them out.
+function is_making($rel) { return (bool)preg_match('/((^|\/)\.[0-9a-f]{16}|\.rewrite)$/', $rel); }
 
 // next_to: where "restore a copy next to it" puts $path. A folder at the
 // top of the pool becomes .<name>, so Unraid makes no share of it (rename
@@ -157,10 +160,12 @@ function zswap($live, $in, $out, $rel) {
 function zclone_opts($ds) {
   $opt = ['-o', 'canmount=noauto'];
   $not = ['mountpoint', 'canmount', 'keylocation', 'keyformat', 'pbkdf2iters', 'encryption'];
-  $props = must(['zfs', 'get', '-H', '-p', '-s', 'local', '-o', 'property,value', 'all', $ds]);
+  $props = must(['zfs', 'get', '-H', '-p', '-s', 'local,received', '-o', 'property,value', 'all', $ds]);
   foreach (array_filter(explode("\n", trim($props))) as $l) {
     [$p, $v] = explode("\t", $l) + ['', ''];
     if (in_array($p, $not) || strpos($p, 'snapshot-browser:') === 0) continue;
+    // get -p gives none as 0, which zfs doesn't take back.
+    if (in_array($p, ['quota', 'refquota']) && $v === '0') $v = 'none';
     array_push($opt, '-o', "$p=$v");
   }
   return $opt;

@@ -1,7 +1,7 @@
 #!/usr/bin/php -q
 <?php
 // autorepl [-n|--dry-run] [--job source:pool/name target:pool] [--quiet]
-// Run by cron every 15 minutes (--quiet): for each replication schedule that
+// Run by cron as set in Policy Engine (--quiet): for each replication schedule that
 // is due (nothing sent to the target since its period started) it sends the
 // source's new autosnaps, taking one if there is none, received under the
 // same names; then it prunes the target's received autosnaps: with mirror those
@@ -12,7 +12,7 @@
 // on a remote server (scripts/replicate-remote); copies there are pruned
 // with remote-serve's delete, which takes only copies this server sent.
 // One on a cron schedule of its own has a cron line of its own (repl_cron_file), and
-// the 15-minute run leaves it out, as it does one for a script of the user.
+// the scheduled run leaves it out, as it does one for a script of the user.
 // Snapshots go first: cron starts it once autosnap is done, one with --job runs
 // autosnap itself, and it waits for one still going. Its own lock, apart from autosnap's, so a long send never
 // holds up the scheduled snapshots; a run still going makes the next one skip.
@@ -21,7 +21,7 @@ require_once __DIR__.'/../include/cron.php';
 
 if ($only === null) start('snapshot-browser-autorepl', 'a replication run is still going; skipping');
 else start(repl_lock($only), "$only is still going; skipping", !$cron && !$dry);
-// Cron did so before the 15-minute run.
+// Cron did so before the scheduled run.
 if ($only !== null && !$dry) run([SCRIPTS.'/autosnap', '--quiet']);
 wait_for('snapshot-browser-autosnap', 'waiting for the snapshot run to finish');
 wait_for('snapshot-browser-autosanoid', 'waiting for sanoid to finish');

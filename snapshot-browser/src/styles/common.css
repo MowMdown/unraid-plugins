@@ -44,6 +44,12 @@ pre#swaltext {
   margin: 0 0 12px;
 }
 
+/* The properties of a dataset: many rows. */
+.sweet-alert .sb-props {
+  max-height: 55vh;
+  overflow: auto;
+}
+
 /* Other fields in popups. */
 .sweet-alert select#sb-target {
   display: inline-block !important;

@@ -3,10 +3,10 @@
 // autosanoid [-n|--dry-run] [--quiet] | --cron-file
 // Run by cron as set in Policy Engine (--quiet): runs sanoid, if it is
 // installed and a zfs pool is left to it. One run at a time.
-//   --cron-file   only write that cron line, or take it away
+//   --cron-file   only write the plugin's cron lines
 require_once __DIR__.'/../include/cron.php';
 
-if (in_array('--cron-file', $argv, true)) exit(sanoid_cron_file() && repl_cron_file() ? 0 : 1);
+if (in_array('--cron-file', $argv, true)) exit(check_cron_file() && sanoid_cron_file() && repl_cron_file() ? 0 : 1);
 $pools = pools();
 $picked = array_filter(settings()['sanoid'], fn($id) => by_sanoid($id, $pools));
 if (!$picked || !sanoid_bin()) exit(0);

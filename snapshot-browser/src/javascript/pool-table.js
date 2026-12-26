@@ -1,6 +1,6 @@
 // One pool's rows in the snapshot tables: its subvolumes or datasets as a
-// tree, each with its snapshots grouped by day. What the icons on the rows do
-// is in pool-actions.js; the toolbar around the tables in pools.js.
+// tree, each with its snapshots grouped by day, month, quarter or year. What the
+// icons on the rows do is in pool-actions.js; the toolbar around the tables in pools.js.
 (() => {
   const { esc, icon, count, poolName, placeName, baseName, kindOf, notHere, createText, size, day, dayName, when } = sb;
   const { browseLink, post } = sb;
@@ -27,6 +27,9 @@
     kept(policy)
       .map(([period, n]) => `${n}${(LONG_PERIODS[period] || 'n').toUpperCase()}`)
       .join(' ') || 'none';
+  // The most it keeps: the newest are among the others, or more than those.
+  const policyMost = ({ keep: { newest = 0, ...periods } }) =>
+    Math.max(newest, Object.values(periods).reduce((sum, n) => sum + n, 0));
   function policyTitle({ name, off, by, prune, ...policy }) {
     const counts = kept(policy).map(([period, n]) => `${n} ${period}`);
     if (by) {
@@ -36,6 +39,8 @@
     return `Policy ${name}: keeps ${counts.join(', ') || 'none'}${off ? '. The schedule is off: nothing is taken or deleted' : ''}`;
   }
 
+  // zfs gives it in bytes: 131072 is 128K.
+  const recordsize = (n) => (n >= 1 << 20 ? `${n / (1 << 20)}M` : n >= 1024 ? `${n / 1024}K` : n);
   // sentTo: the remote servers' pools a snapshot is held for.
   const sentTo = (sn) => (sn.holds || []).filter((h) => SENT.test(h)).map((h) => h.replace(SENT, '').replace(/^\.\//, ''));
   const otherHolds = (sn) => (sn.holds || []).filter((h) => !SENT.test(h));
@@ -66,6 +71,30 @@
   // no filesystem, which those show.
   const COLUMNS = ['interval', 'fs', 'type', 'used', 'snaps', 'created', 'actions'];
   const MAIN_COLUMNS = ['interval', 'type', 'snaps', 'created', 'actions', 'used', 'free'];
+
+  // Snapshots are grouped by day in the current week (from Sunday), then by month in
+  // this year, by quarter in the past one and by year before that. A group's key is its
+  // day, or "month <2026-12>", "quarter <its first month>" or "year <2024>".
+  function groupOf(time) {
+    if (!time) return '';
+    const now = new Date();
+    const sunday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay(), 12);
+    if (day(time) >= day(sunday / 1000)) return day(time);
+    const [year, month] = day(time).split('-');
+    const age = now.getFullYear() - year;
+    if (age < 1) return `month ${year}-${month}`;
+    return age == 1 ? `quarter ${year}-${sb.two(month - ((month - 1) % 3))}` : `year ${year}`;
+  }
+  // What a group is called; a quarter by its months: "Oct \u2013 Dec 2025".
+  function groupName(group) {
+    const [kind, from] = group.split(' ');
+    const [year, month] = (from || '').split('-');
+    const show = (m, format) => new Date(year, m - 1, 1, 12).toLocaleDateString(undefined, format);
+    if (kind == 'year') return from;
+    if (kind == 'month') return show(month, { month: 'long', year: 'numeric' });
+    if (kind != 'quarter') return dayName(group);
+    return `${show(month, { month: 'short' })} \u2013 ${show(+month + 2, { month: 'short', year: 'numeric' })}`;
+  }
 
   const measure = document.createElement('canvas').getContext('2d');
 
@@ -322,10 +351,16 @@
         `<td class="sb-repl">${repl}</td>${this.columns.map(cell).join('')}</tr>`
       );
     }
-    // ids: the tooltip of an icon, what btrfs or zfs knows it by.
-    ids({ uuids }) {
+    // ids: the tooltip of an icon, what btrfs or zfs knows it by, and on zfs a dataset's
+    // properties and the tags that hold a snapshot.
+    ids({ uuids, holds = [], props = {} }) {
+      if (!uuids) return '';
       const names = this.zfs ? ['GUID'] : ['UUID', 'Parent UUID', 'Received UUID'];
-      return uuids ? `title="${esc(names.map((name, i) => `${name}: ${uuids[i] || 'none'}`).join('\n'))}"` : '';
+      const lines = names.map((name, i) => `${name}: ${uuids[i] || 'none'}`);
+      if (this.zfs) lines.push(...holds.map((tag) => `Tag: ${tag}`));
+      const shown = (name, value) => (name == 'recordsize' ? recordsize(value) : value);
+      lines.push(...Object.entries(props).map(([name, value]) => `${name}: ${shown(name, value)}`).sort());
+      return `title="${esc(lines.join('\n'))}"`;
     }
     itemRow(rel, depth, parent, opens, stored) {
       const it = this.items[rel];
@@ -346,30 +381,33 @@
         depth,
         name:
           (collapses ? this.caret(rel, opens || root) : '') +
-          `${icon('database', `style="color:#486dba" ${this.ids(it)}`)} <b>${esc(name)}</b>${lock(it)}${root ? this.notes() : ''}`,
+          `<span ${this.ids(it)}>${icon('database', 'style="color:#486dba"')} <b>${esc(name)}</b></span>${lock(it)}${root ? this.notes() : ''}`,
         repl: from && (this.sentFrom(rel) ? this.fromServer(rel) : direction(`${LEFT} ${from}`)),
         fs: root ? this.data.fs : '',
         type: this.typeName(it, root),
         used: this.bar(it, 'used') || this.used(it.used),
-        free: this.bar(it, 'free') || size(it.recv ? null : it.free),
+        free: this.bar(it, 'free') || size(it.recv ? null : it.free, this.zfs),
         snaps: this.snapCount(
           counted.reduce((n, r) => n + Object.keys(this.items[r].snaps).length, 0),
           it.policy,
+          root,
         ),
         actions: this.itemActions(rel),
       });
     }
-    // How many snapshots there are, over what the policy keeps.
-    snapCount(n, policy) {
+    // How many snapshots there are of the most the policy keeps, over what it keeps. The pool
+    // row counts those of others too, and one that is off keeps to nothing.
+    snapCount(n, policy, root) {
       if (!policy) return n;
+      const most = root || policy.off ? '' : `<span class="sb-most">/${policyMost(policy)}</span>`;
       const cls = `sb-policy${policy.off ? ' sb-off' : ''}`;
-      return `<span class="sb-count">${n}</span><span class="${cls}" title="${esc(policyTitle(policy))}">${policyText(policy)}</span>`;
+      return `<span class="sb-count">${n}${most}</span><span class="${cls}" title="${esc(policyTitle(policy))}">${policyText(policy)}</span>`;
     }
     typeName(it, root) {
       if (root) return this.pool.includes('/') ? 'Drive' : this.page.array ? 'Disk' : 'Pool';
       if (it.fetched) return '<span title="Fetched from a remote server">Fetched</span>';
       if (it.recv) return received(it) ? 'Received' : 'Deleted';
-      if (it.prev !== undefined) return `<span title="${esc(it.prev)} before a rollback">Rollback</span>`;
+      if (it.prev !== undefined) return `<span title="${esc(it.prev)} before a rollback or swap">Rollback</span>`;
       return this.zfs ? 'Dataset' : 'Subvolume';
     }
 
@@ -393,7 +431,10 @@
       if (root && this.data.quota == 'off')
         icons.send = action('quota', 'pie-chart', 'Turn on btrfs quotas to see sizes');
       if (live && !root && this.canReplicate) icons.send = action('replicate', 'clone', 'Replicate');
-      if (live && !root) icons.rename = action('rename', 'pencil', 'Rename');
+      // Only the name can be changed, but for Destructive mode.
+      if (live && this.data.destructive)
+        icons.rename = action('props', 'wrench', root ? 'Properties' : 'Rename and properties', 'sb-danger');
+      else if (live && !root) icons.rename = action('rename', 'pencil', 'Rename');
       // Delete and Revert only in Destructive mode. Delete is grayed while
       // snapshots or others are inside it.
       if (this.data.destructive && !root && !it.store && !it.orphan) {
@@ -402,6 +443,10 @@
       }
       if (this.data.destructive && prev)
         icons.back = action('revert', 'retweet', `Revert ${it.prev} to this`, 'sb-danger');
+      // zfs: a rewritten one can take the place of the one it was made from.
+      const old = rel.replace(/\.rewrite$/, '');
+      if (this.data.destructive && this.zfs && live && old != rel && this.items[old])
+        icons.back = action('swap', 'exchange', `Swap with ${old}`, 'sb-danger');
       return this.slots(icons);
     }
     // noDelete says why a subvolume/dataset can't be deleted yet: snapshots or
@@ -468,24 +513,25 @@
       });
     }
 
-    // One row per day, newest first; expand a day to see its snapshots.
+    // One row per group (see groupOf), newest first; expand one to see its snapshots.
     drawSnaps(rel, depth) {
-      const days = new Map();
+      const groups = new Map();
       Object.entries(this.items[rel].snaps)
         .reverse()
         .forEach(([snap, sn]) => {
-          const d = day(sn.taken);
-          days.set(d, [...(days.get(d) || []), snap]);
+          const g = groupOf(sn.taken);
+          groups.set(g, [...(groups.get(g) || []), snap]);
         });
-      days.forEach((snaps, d) => {
-        const key = `day:${rel}\n${d}`;
+      groups.forEach((snaps, g) => {
+        const key = `group:${rel}\n${g}`;
         const all = snaps.every((s) => this.selected(rel, s));
+        const kind = /^(?:month|quarter|year)/.exec(g)?.[0] || 'day';
         this.rows.push(
           this.row(`data-key="${esc(key)}"`, {
-            check: checkbox('sb-day', `data-rel="${esc(rel)}" data-day="${esc(d)}"`, all, 'Select this day'),
+            check: checkbox('sb-group', `data-rel="${esc(rel)}" data-group="${esc(g)}"`, all, `Select this ${kind}`),
             toggles: true,
             depth,
-            name: `${this.caret(key, true)}${icon('calendar')} <b>${esc(dayName(d))}</b>`,
+            name: `${this.caret(key, true)}${icon('calendar')} <b>${esc(groupName(g))}</b>`,
             snaps: snaps.length,
           }),
         );
@@ -563,7 +609,7 @@
 
     // btrfs sizes need quotas: a dash then says why.
     used(bytes) {
-      const text = size(bytes) || '—';
+      const text = size(bytes, this.zfs) || '—';
       if (text != '—' || this.data.quota != 'off') return text;
       const where = this.top < 0 ? ' in the Snapshot Browser' : '';
       return `<span title="Sizes need btrfs quotas: use Show sizes (the pie icon) on the pool row${where}">—</span>`;
@@ -578,7 +624,7 @@
       const [bytes, percent] =
         which == 'used' ? [used, (100 * used) / (used + free)] : [free, (100 * free) / (used + free)];
       const fill = `<span style="width:${percent.toFixed(1)}%" class="${color(percent)}"></span>`;
-      return `<div class="usage-disk">${fill}<span>${size(bytes)}</span></div>`;
+      return `<div class="usage-disk">${fill}<span>${size(bytes, this.zfs)}</span></div>`;
     }
 
     // replication: where a snapshot went (-> backup/appdata) or, on the pool
@@ -644,11 +690,14 @@
         // Names are bold (about a tenth wider than measured).
         const own = 8 + depth * INDENT + 50 + measure.measureText(text).width * 1.1;
         if (it.store) return [own];
-        // Snapshots sit under a day row, on btrfs also under .snapshots and
+        // Snapshots sit under their group's row, on btrfs also under .snapshots and
         // their folder. 60: spacer, camera icon and lock.
         const snapDepth = (this.inStore(rel) ? this.depthOf('.snapshots') + 2 : depth + 1) + 1;
         const wide = (snap) => 8 + snapDepth * INDENT + 60 + measure.measureText(snap).width;
-        return [own, ...Object.keys(it.snaps).map(wide)];
+        // The rows of the groups, a level up: bold too.
+        const groups = [...new Set(Object.values(it.snaps).map((sn) => groupOf(sn.taken)))];
+        const grouped = (g) => 8 + (snapDepth - 1) * INDENT + 60 + measure.measureText(groupName(g)).width * 1.1;
+        return [own, ...Object.keys(it.snaps).map(wide), ...groups.map(grouped)];
       });
       this.page.columnWidths(this.pool, Math.max(...widths), this.policyWidth());
     }
@@ -684,10 +733,10 @@
       onCheck('sb-sel', ({ rel }, on, { snap }) => this.select(rel, [snap], on));
       onCheck('sb-grp', ({ rel }, on) => this.selectSnaps(rel, on));
       onCheck('sb-vol', ({ rel }, on) => this.selectVol(rel, on));
-      onCheck('sb-day', ({ rel, day: d }, on) => {
+      onCheck('sb-group', ({ rel, group }, on) => {
         const { snaps } = this.items[rel];
-        const ofDay = Object.keys(snaps).filter((s) => day(snaps[s].taken) == d);
-        this.select(rel, ofDay, on);
+        const inGroup = Object.keys(snaps).filter((s) => groupOf(snaps[s].taken) == group);
+        this.select(rel, inGroup, on);
       });
       this.$body.on('click', '.sb-toggle', (e) => {
         const { key, rel } = $(e.target).closest('tr')[0].dataset;

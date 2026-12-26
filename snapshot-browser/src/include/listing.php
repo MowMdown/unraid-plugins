@@ -29,23 +29,27 @@ function listing($top, $z, $fs, $sizes = true) {
 function try_listing($top, $z, $fs, $sizes = true) {
   $GLOBALS['sb_throw'] = true;
   try { return listing($top, $z, $fs, $sizes); }
-  catch (RuntimeException $e) { return null; }
+  catch (RuntimeException) { return null; }
   finally { $GLOBALS['sb_throw'] = false; }
 }
 
 // ---- zfs ----
 
+// The zfs properties on the page. What each can be is up to zfs (zfs_choices in subvol.php).
+const ZFS_PROPS = ['compression', 'recordsize', 'atime', 'relatime', 'readonly', 'sync', 'primarycache', 'secondarycache', 'xattr', 'snapdir'];
+
 function zfs_listing($z) {
   $items = [];
   $props = 'name,used,available,mountpoint,readonly,mounted,'
-    .'snapshot-browser:from,snapshot-browser:prev,snapshot-browser:fetched,guid';
+    .'snapshot-browser:from,snapshot-browser:prev,snapshot-browser:fetched,guid,'.implode(',', ZFS_PROPS);
   foreach (lines(must(['zfs', 'list', '-H', '-p', '-o', $props, '-t', 'filesystem', '-r', $z])) as $l) {
-    [$ds, $used, $free, $mnt, $ro, $mounted, $from, $prev, $fetched, $guid] =
-      explode("\t", $l) + ['', '', '', '', '', '', '-', '-', '-', ''];
+    $f = explode("\t", $l);
+    [$ds, $used, $free, $mnt, $ro, $mounted, $from, $prev, $fetched, $guid] = $f + ['', '', '', '', '', '', '-', '-', '-', ''];
     $rel = rel_of($z, $ds);
     $path = $mnt[0] == '/' ? $mnt : null;
     $it = ['used' => (int)$used, 'free' => (int)$free, 'snaps' => [], 'ro' => $ro == 'on',
-      'from' => $from, 'mp' => $path, 'uuids' => [$guid]];
+      'from' => $from, 'mp' => $path, 'uuids' => [$guid],
+      'props' => array_combine(ZFS_PROPS, array_pad(array_slice($f, 10), count(ZFS_PROPS), '-'))];
     // A received dataset is often not mounted (replicate uses recv -u): it
     // and its snapshots are listed, with nothing to browse.
     $it['mnt'] = $mounted == 'yes' ? $path : null;

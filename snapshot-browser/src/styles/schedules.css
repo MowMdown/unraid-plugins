@@ -132,7 +132,26 @@
   margin: 0;
 }
 
-/* Sanoid. */
+/* Policy Engine. */
+#sbs .sbz-what {
+  opacity: 0.7;
+  font-size: 0.8em;
+  font-weight: normal;
+  text-transform: none;
+}
+#sbs #sbz-pools .sb-warn {
+  color: #e6c200;
+}
+/* The path goes to the right of the pools, by the last one, or below them when it doesn't fit. */
+#sbs #sbz-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 20px;
+}
+#sbs #sbz-path {
+  margin: 0 0 4px;
+}
 #sbs input#sbz-conf {
   width: 100%;
   max-width: 100%;

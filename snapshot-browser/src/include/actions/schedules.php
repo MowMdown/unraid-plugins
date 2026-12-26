@@ -15,7 +15,7 @@ if ($cmd == 'schedules') {
     $its = try_listing("/mnt/$id", $p['z'], $p['fs'], false);
     foreach ($its ?? [] as $k => $it) {
       $k = (string)$k;
-      if ($k === '.snapshots' || !empty($it['recv']) || isset($it['prev']) || hidden($k, $hide)) continue;
+      if ($k === '.snapshots' || !empty($it['recv']) || isset($it['prev']) || is_making($k) || hidden($k, $hide)) continue;
       $rels[] = $k;
     }
     sort($rels, SORT_NATURAL | SORT_FLAG_CASE);
@@ -31,6 +31,8 @@ if ($cmd == 'schedules') {
   $running = array_values(array_filter(array_map('repl_key', schedules()['repls']), 'repl_running'));
   reply(schedules() + ['pools' => (object)$can,
     'defaults' => array_map('keep_counts', POLICIES), 'settings' => $set, 'log' => array_slice($log, -200),
+    // Left to sanoid, which isn't there to run. With no timer it is run by the user, from anywhere.
+    'sanoidgone' => $set['sanoid'] && $set['sanoid_cron'] !== '' && !sanoid_bin(),
     'sanoidwrong' => $wrong, 'replstate' => (object)$replstate, 'replrunning' => $running,
     // Remote servers' pools by kind: remote:<server>:<pool> => <server>/<pool>.
     'remotes' => ['btrfs' => (object)remote_targets('btrfs'), 'zfs' => (object)remote_targets('zfs')]]);
@@ -46,12 +48,14 @@ if ($cmd == 'saveschedules') {
 }
 if ($cmd == 'sanoid') {
   // Which zfs pools leave their snapshots to sanoid, where its sanoid.conf is,
-  // and when it runs. One that isn't mounted now stays as it was.
+  // and when it and the scheduled snapshots and replications run. One that isn't
+  // mounted now stays as it was.
   $set = settings();
   $conf = trim((string)($_POST['conf'] ?? '')) ?: SANOID_CONF;
   if (!sanoid_conf_ok($conf)) fail('Give the full path of a file named sanoid.conf');
   $cron = preg_replace('/\s+/', ' ', trim((string)($_POST['cron'] ?? '')));
   if ($cron !== '' && !cron_ok($cron)) fail('Give the cron schedule as five fields of numbers, * / - and , such as '.SANOID_CRON);
+  if ($cron !== '' && !check_ok($cron)) fail('Cannot be less than 5 minutes');
   $picked = array_filter(posted('pools'), 'is_string');
   foreach ($picked as $id) {
     if (isset($pools[$id]) ? $pools[$id]['fs'] != 'zfs' : !in_array($id, $set['sanoid'], true)) fail("$id is not a zfs pool");
@@ -64,7 +68,7 @@ if ($cmd == 'sanoid') {
     if ($strays) fail("$conf also covers ".implode(', ', $strays).'. Set it to sanoid too, or take it out of the file');
   }
   if (!save_settings(['sanoid' => array_values(array_unique($picked)), 'sanoid_conf' => $conf, 'sanoid_cron' => $cron] + $set)) fail('Cannot save settings');
-  if (!sanoid_cron_file()) fail('Cannot save the cron schedule');
+  if (!check_cron_file() || !sanoid_cron_file()) fail('Cannot save the cron schedule');
   update_cron();
   reply(['ok' => true]);
 }

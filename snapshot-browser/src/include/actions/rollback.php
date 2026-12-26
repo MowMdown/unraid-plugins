@@ -1,6 +1,6 @@
 <?php
-// Roll a subvolume/dataset back (or forward) to one of its snapshots, and
-// revert a rollback. Destructive mode only.
+// Roll a subvolume/dataset back (or forward) to one of its snapshots, revert
+// a rollback, and swap in a rewritten dataset. Destructive mode only.
 // Included by actions.php, which has checked the pool and listed it ($items).
 
 if (!settings()['destructive']) fail('Turn on Destructive mode first');
@@ -32,6 +32,36 @@ case 'rollback':
     $msg = trim("$done $label to $snap. ".roll_btrfs($path, $from, $save ? snapdir($top, $rel) : null));
   }
   reply(['msg' => $msg]);
+
+case 'swap':
+  // zfs: a rewritten dataset (<name>.rewrite) takes the place of <name>, which is set
+  // aside as by a rollback: Revert puts it back.
+  $live = preg_replace('/\.rewrite$/', '', $rel);
+  if ($fs != 'zfs' || !$isItem || $live === $rel || !empty($items[$rel]['recv']) || isset($items[$rel]['prev'])) fail('Not a rewritten dataset');
+  if (!isset($items[$live]) || !empty($items[$live]['recv']) || isset($items[$live]['prev'])) fail("$live is not here to swap with");
+  not_rolled_back($items, $live);
+  foreach ([$live, $rel] as $one)
+    if ($inside = children($items, $one)) fail("$one has child datasets (".implode(', ', $inside)."): move them out first.");
+  // Not one to go past: what runs would keep using the old one.
+  foreach ([$live, $rel] as $one)
+    if ($items[$one]['mnt'] && $using = in_use($items[$one]['mnt'], true))
+      fail("$one is in use (".implode(', ', $using).'). Stop Docker and VMs first.');
+  // It goes in unmounted, and gets the mount settings of the place.
+  $own = ['canmount' => zprop($ds, 'canmount')];
+  $mounted = zprop($ds, 'mounted')[0] == 'yes';
+  $back = function($why) use ($ds, $own, $mounted) {
+    slot($ds, $own);
+    if ($mounted) run(['zfs', 'mount', $ds]);
+    fail($why);
+  };
+  run(['zfs', 'set', 'canmount=noauto', $ds]);
+  if ($mounted) {
+    [$rc, , $err] = run(['zfs', 'unmount', $ds]);
+    if ($rc != 0) $back("Cannot unmount $rel, nothing changed: ".trim($err));
+  }
+  $out = aside_of("$z/$live");
+  if ($e = zswap("$z/$live", $ds, $out, $live)) $back($e);
+  reply(['msg' => "Swapped $live with $rel. The old one is saved as ".basename($out).': Revert puts it back, and deleting it keeps the new one.']);
 
 case 'revert':
   // zfs: what a rollback set aside (rel) becomes the live dataset again and

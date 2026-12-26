@@ -48,7 +48,7 @@ function notify_task($why) {
   // A script it ran says more than its name.
   if (!empty($GLOBALS['sb_said'])) $why = $GLOBALS['sb_said'];
   if (strpos($why, 'stopped before it finished') === 0) return;
-  $what = ['replicate' => 'Replication', 'rollback' => 'Rollback', 'convert' => 'Convert', 'deletefolder' => 'Delete'][$_POST['cmd'] ?? ''] ?? 'Restore';
+  $what = ['replicate' => 'Replication', 'rollback' => 'Rollback', 'convert' => 'Convert', 'rewrite' => 'Rewrite', 'deletefolder' => 'Delete'][$_POST['cmd'] ?? ''] ?? 'Restore';
   $rel = $_POST['rel'] ?? '';
   // The folder to convert or delete, in rel.
   if (in_array($_POST['cmd'] ?? '', ['convert', 'deletefolder'], true)) $rel = ltrim("$rel/".($_POST['name'] ?? ''), '/');

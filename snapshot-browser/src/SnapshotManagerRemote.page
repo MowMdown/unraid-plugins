@@ -6,8 +6,8 @@ Markdown="false"
 <div id="sbm">
 <div class="title"><span class="left"><i class="fa fa-key title"></i>This server</span></div>
 <blockquote class="inline_help">
-<p>Replication to another Unraid server works in pairs: both run this plugin. The <b>SSH key</b> is how this server logs in to the servers it sends to, and its name there: add it under <b>Remote Servers</b> on each of them.</p>
-<p>The other server receives each snapshot natively, as a replication between two of its own pools would: btrfs into <b>/mnt/&lt;pool&gt;/.snapshots/&lt;name&gt;</b>, zfs as <b>&lt;pool&gt;/&lt;name&gt;</b> (read-only). They show in its Snapshot Browser like any received copy, to browse and restore from there too. An encrypted zfs dataset is sent raw: it stays encrypted there.</p>
+<p><b>SSH key:</b> How this server logs in to others. Add it under Remote Servers on each server you send to. Both servers need this plugin.</p>
+<p><b>Copies:</b> Show in the other server's Snapshot Browser, where you can browse and restore them. Encrypted zfs datasets stay encrypted.</p>
 </blockquote>
 <div class="sbs-sec">
 <span class="k">SSH key (paste it on the other server)</span><span id="sbm-host" class="sbs-empty"></span><br>
@@ -17,8 +17,9 @@ Markdown="false"
 
 <div class="title"><span class="left"><i class="fa fa-server title"></i>Remote Servers</span></div>
 <blockquote class="inline_help">
-<p>The other Unraid servers this one works with. Paste the <b>SSH key</b> from that server's Remote tab: the server takes its <b>Name</b> from the end of the key (snapshot-browser@<i>name</i>). <b>Host</b> is its name or IP address and <b>SSH port</b> its port, as this server reaches it; leave Host empty for a server this one only accepts copies from.</p>
-<p>Then pick below which servers this one sends to and which it accepts copies from. Each section has its own <b>Apply</b> and <b>Reset</b>; a new server can be picked below once it is applied here. Removing a server, or changing its host or port, forgets its SSH host key (for a reinstalled server).</p>
+<p><b>SSH key:</b> Paste the one from the other server's Remote tab. Its name comes from the end of the key.</p>
+<p><b>Host and SSH port:</b> Where to reach that server. Leave Host empty if you only accept copies from it.</p>
+<p><b>Reinstalled server:</b> Remove it, press Apply, then add it again, so its old host key is forgotten.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbm-servers">
@@ -31,8 +32,9 @@ Markdown="false"
 
 <div class="title"><span class="left"><i class="fa fa-upload title"></i>Send to</span></div>
 <blockquote class="inline_help">
-<p>Tick the servers this one replicates to. We log in as root with the SSH key above; the first login remembers the server's host key, and a different one later is refused.</p>
-<p><i class="fa fa-plug"></i> checks that the server answers and accepts this server's key, and fetches the pools it offers this server (<b>Receives on</b>). Each of those shows as a target in <b>Replicate</b>, under <b>Remote Servers</b>, for sources of the same kind: btrfs to a btrfs pool, zfs to a zfs pool. Unticking a server releases what zfs holds for it here; its copies stay there.</p>
+<p><b>Send to:</b> The servers this one can replicate to.</p>
+<p><b>Test</b> (<i class="fa fa-plug"></i>): Checks the connection and gets the pools you can send to.</p>
+<p><b>Unticking a server:</b> Stops sending to it. Its copies stay there.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbm-send">
@@ -44,7 +46,10 @@ Markdown="false"
 
 <div class="title"><span class="left"><i class="fa fa-sign-in title"></i>Accept from</span></div>
 <blockquote class="inline_help">
-<p>Tick the servers allowed to replicate to this one, and under <b>Receive on</b> the pools or disks each may send to. It picks one of them for each replication, of the same kind (btrfs or zfs) as what it sends. Each key is locked to one command: it can only receive copies onto those pools and send back the copies it sent. No shell, no terminal, no port forwarding. <b>Only from</b> limits it to those hosts or IP addresses, as this server sees them (comma separated; * and CIDR like 192.168.1.0/24 work); empty allows any. Unticking a server stops taking copies but keeps its pools picked; its copies stay.</p>
+<p><b>Accept from:</b> The servers allowed to send copies here. Their key can only do that and fetch their own copies back. It gives no other access.</p>
+<p><b>Receive on:</b> The pools each server may send to.</p>
+<p><b>Only from:</b> Limits a server to these addresses, separated by commas. <code>*</code> and ranges like <code>192.168.1.0/24</code> work. Empty allows any.</p>
+<p><b>Unticking a server:</b> Stops accepting its copies. The ones already here stay.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbm-accept">
@@ -56,7 +61,10 @@ Markdown="false"
 
 <div class="title"><span class="left"><i class="fa fa-undo title"></i>Restore from remote servers</span></div>
 <blockquote class="inline_help">
-<p>What a remote server received from this one, on each pool it offers. <b>Restore Snapshot</b> next to a server: choose the source, the snapshot and the target pool here, of the same kind. The snapshot is fetched (btrfs: only the changes since the newest earlier snapshot the target still has; zfs: all of it), then <b>Action</b> picks what happens: <b>Restore</b> it where there is none, <b>Restore a copy next to it</b> (<b>&lt;name&gt;.restore</b>, or <b>.&lt;name&gt;</b> at the top of the pool so no share is made), or <b>Only fetch the snapshot</b>, to roll back to it (btrfs) or restore from it (zfs) on the pool. Your live data is never replaced.</p>
+<p><b>Restore Snapshot:</b> Brings a snapshot back from a remote server. Your live data is never replaced.</p>
+<p><b>Restore:</b> Puts it back where it was, if nothing is there now.</p>
+<p><b>Restore a copy next to it:</b> Adds it beside the original under another name.</p>
+<p><b>Only fetch the snapshot:</b> Just downloads it, so you can restore or roll back from it later.</p>
 </blockquote>
 <div class="sbs-sec">
 <table class="unraid" id="sbm-inv"><tbody></tbody></table>

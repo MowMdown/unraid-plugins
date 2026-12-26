@@ -1,6 +1,6 @@
 <?php
 // Schedules: snapshots (scripts/autosnap) and replications
-// (scripts/autorepl), both run by cron every 15 minutes; a replication on a cron
+// (scripts/autorepl), both run by cron (check_cron_file); a replication on a cron
 // schedule of its own is run by that. Part of lib.php.
 // A snapshot schedule names a subvolume/dataset and how many snapshots of
 // each period to keep. Only snapshots named autosnap_<stamp>_<period> are
@@ -159,13 +159,13 @@ function repl_checked($r, $policies) {
 
 // nested_in lists what is inside $rel in a listing and could be snapshotted
 // or replicated: not received copies, what a rollback set aside, the .snapshots
-// store or exclusions.
+// store, exclusions or a rewrite.
 function nested_in($items, $rel, $settings) {
   $in = [];
   foreach ($items as $k => $it) {
     $k = (string)$k;
     if ($k === $rel || ($rel !== '' && strpos($k, "$rel/") !== 0) || $k === '.snapshots') continue;
-    if (empty($it['recv']) && !isset($it['prev']) && !hidden($k, $settings)) $in[] = $k;
+    if (empty($it['recv']) && !isset($it['prev']) && !is_making($k) && !hidden($k, $settings)) $in[] = $k;
   }
   return $in;
 }
@@ -213,7 +213,7 @@ function spun_down($disk, $disks) {
 }
 
 // asleep_once remembers which schedules were skipped for sleeping disks,
-// so the log says so once per sleep rather than every 15 minutes: true
+// so the log says so once per sleep rather than at every check: true
 // when $key was already noted. $on false forgets it.
 function asleep_once($key, $on) {
   $f = '/var/run/snapshot-browser.asleep';
@@ -232,7 +232,7 @@ function asleep_once($key, $on) {
 // zfs they are named as sanoid does, so either can go on from the other's:
 // autosnap_YYYY-MM-DD_HH:MM:SS_hourly, and _frequently for frequent.
 // Legacy: older versions used the short ones on zfs too. They count the same
-// until they are gone; a later version can drop that (and short_name).
+// until they are gone; a later version can drop that.
 // Sanoid's own cron job may run in UTC, and its names with it: $taken, when
 // given, is used for those instead of the time in the name (on zfs a listing's
 // taken is what zfs recorded, on copies too).
@@ -244,9 +244,6 @@ function autosnap_name($t, $period, $fs) {
   return 'autosnap_'.date('Ymd-His', $t).'_'.SUFFIX[$period];
 }
 
-// short_name (legacy on zfs): an autosnap sanoid can't have taken, and never prunes.
-function short_name($name) { return (bool)preg_match('/^autosnap_\d{8}-\d{6}_[a-z]$/', $name); }
-
 function autosnap_parse($name, $taken = null) {
   // A base on btrfs counts as the autosnap it is.
   $name = unbased($name);
@@ -257,14 +254,15 @@ function autosnap_parse($name, $taken = null) {
   return $t === null || $p === false ? null : [$t, $p];
 }
 
-// period_start is the start of the period holding $t (weeks start Monday).
+// period_start is the start of the period holding $t (weeks start Sunday). Frequent is every
+// time the Policy Engine timer comes.
 function period_start($p, $t) {
   $day = strtotime(date('Y-m-d 00:00:00', $t));
   switch ($p) {
-  case 'frequent': return $day + intdiv($t - $day, 900) * 900;
+  case 'frequent': return cron_last(settings()['sanoid_cron'] ?: SANOID_CRON, $t);
   case 'hourly':   return strtotime(date('Y-m-d H:00:00', $t));
   case 'daily':    return $day;
-  case 'weekly':   return strtotime('-'.((date('N', $t) + 6) % 7).' days', $day);
+  case 'weekly':   return strtotime('-'.date('w', $t).' days', $day);
   case 'monthly':  return strtotime(date('Y-m-01 00:00:00', $t));
   default:         return strtotime(date('Y-01-01 00:00:00', $t));
   }

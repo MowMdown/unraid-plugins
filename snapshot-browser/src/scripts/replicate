@@ -81,7 +81,12 @@ if [ "$fs" = zfs ] && $exists; then
     if [ ${#theirs[@]} -eq 0 ] && [ "$(zfs list -H -o name -t filesystem -d 1 "$dst" | wc -l)" -gt 1 ]; then
         fail "Only copies of its children are on $tpool. Delete them there, then replicate again"
     fi
-    [ -n "$base" ] || fail "$dst exists but shares no snapshot with $src"
+    if [ -z "$base" ]; then
+        # Only of a copy of this source, never of a dataset of the target's own.
+        [ "$(zfs get -H -o value snapshot-browser:from "$dst")" != "$src" ] ||
+            fail "The source dataset has changed by a rewrite, it no longer matches the dataset on $tpool. Rename $dst and re-send, it will be a full send"
+        fail "$dst exists but shares no snapshot with $src"
+    fi
     if [ ${#raw[@]} -gt 0 ] && [ "$(zfs get -H -o value encryption "$dst")" = off ]; then
         fail "The copy on $tpool is not encrypted, delete it to send an encrypted one"
     fi
