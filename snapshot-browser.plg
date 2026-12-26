@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.25">
-<!ENTITY md5       "1377cdca5061f9f7236ce851307ec9c6">
+<!ENTITY version   "2026.12.26">
+<!ENTITY md5       "e2f561818eea2f6068aa4c1f9a6eb179">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,27 @@
 
 <CHANGES>
 ###&version;
+- Added: a wrench on subvolumes and datasets for the name and properties, in Destructive mode; without it a pencil renames
+- Added: Rewrite (in the wrench) copies a zfs dataset into a new one with the properties picked, with its progress in the footer
+- Added: Swap puts the rewritten dataset in the old one's place, Revert undoes it
+- Added: the Policy Engine timer sets when snapshots, replications and sanoid run (every 15 minutes by default, 5 at least)
+- Changed: a frequent snapshot is taken every time that timer runs, not every 15 minutes
+- Changed: weeks start on Sunday for weekly snapshots and replications
+- Changed: Keep newest is called Number
+- Changed: shorter help on the Schedules and Remote tabs
+- Changed: older snapshots are grouped by month (this year), quarter (last year) and year (before that); ticking a group ticks all in it
+- Added: the Snapshots column shows how many the policy keeps at most, as 34/38
+- Added: point at a zfs dataset or pool to see its properties, at a held snapshot to see its tags
+- Added: a warning when sanoid was removed from a pool it manages
+- Changed: deletes are confirmed by typing DELETE
+- Changed: zfs sizes show in GiB and TiB, the numbers zfs list gives
+- Changed: containers and VMs in use are listed on one line
+- Changed: replication says what to do when a rewritten dataset no longer matches its copy
+- Fixed: Abort in the task window undoes what the task did, also while it measures or counts files
+- Fixed: Rollback of a zfs dataset whose quota was removed
+- Fixed: zfs rollbacks keep settings that came by replication
+
+###2026.12.25
 - Added: replicate a whole pool
 - Added: a replication on a custom cron schedule is its own cron job, as often as you like
 - Changed: user scripts start one with --job source:POOL/NAME target:POOL (or remote:SERVER/POOL); update scripts that use the old form
@@ -342,13 +363,8 @@ chmod +x &emhttp;/scripts/* &emhttp;/event/*
 find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete
 # Remote servers allowed to send here (Remote tab) into authorized_keys.
 &emhttp;/scripts/remote-keys
-# Scheduled snapshots, then replications: one check every 15 minutes (see the
-# Schedules tab). Replication goes on in the background: cron skips a line
-# whose last run is still going, and a long send must not hold up snapshots.
-echo '# snapshot-browser scheduled snapshots
-*/15 * * * * &emhttp;/scripts/autosnap --quiet &gt;/dev/null 2&gt;&amp;1; &emhttp;/scripts/autorepl --quiet &gt;/dev/null 2&gt;&amp;1 &amp;' &gt; /boot/config/plugins/&name;/&name;.cron
-# And the lines that run sanoid, if a pool is left to it (sanoid.cron), and custom
-# replications (replications.cron).
+# The cron lines, on the schedule set in Policy Engine: scheduled snapshots and
+# replications, sanoid if a pool is left to it, and custom replications.
 &emhttp;/scripts/autosanoid --cron-file
 /usr/local/sbin/update_cron
 # A fresh install is not in /var/log/plugins yet, so update_cron leaves
