@@ -1,0 +1,156 @@
+Menu="NetworkSettings:1001"
+Title="Connected Devices"
+Tag="mobile"
+Cond="file_exists('/sys/class/net/wlan0')"
+---
+<?PHP
+/* The access point's settings, moved into Unraid's own form on the Wireless tab, and a
+   tab with the connected devices. Saved by include.php. */
+$cfg = parse_plugin_cfg('wifi-ap');
+$val = fn($k) => htmlspecialchars($cfg[$k] ?? '', ENT_QUOTES);
+$esc = fn($s) => preg_replace('/([\\\\;,:"])/', '\\\\$1', $s);
+$qr  = '';
+if (!empty($cfg['SSID']) && !empty($cfg['PASSPHRASE'])) {
+  $text = "WIFI:T:WPA;S:{$esc($cfg['SSID'])};P:{$esc($cfg['PASSPHRASE'])};;";
+  // Through a pipe, as command lines show up in process lists.
+  $proc = @proc_open(['qrencode', '-t', 'PNG', '-s', '5', '-o', '-'], [['pipe', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']], $pipes);
+  if ($proc) {
+    fwrite($pipes[0], $text);
+    fclose($pipes[0]);
+    $png = base64_encode(stream_get_contents($pipes[1]));
+    fclose($pipes[1]);
+    proc_close($proc);
+    // Built here because Markdown would move a <details> out of its row.
+    if ($png) $qr = '<details><summary>'._('Show QR code').'</summary><img src="data:image/png;base64,'.$png.'" alt="'._('QR code to join the network').'"><br>'._('Password').': '.$val('PASSPHRASE').'</details>';
+  }
+}
+$channels = ['auto', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 36, 40, 44, 48, 149, 153, 157, 161, 165];
+?>
+<div markdown="1" id="wifi-ap-settings" style="display:none">
+&nbsp;
+: <span><input type="checkbox" id="wifi-ap-view"></span>
+
+_(Status)_:
+: <span id="wifi-ap-status"></span>
+
+_(Network name)_:
+: <input type="text" name="AP[SSID]" value="<?=$val('SSID')?>" maxlength="32" required pattern="[^&quot;$\\`]+" title="_(Up to 32 characters, without)_ &quot; $ \ `">
+
+_(Password)_:
+: <input type="text" name="AP[PASSPHRASE]" value="" minlength="8" maxlength="63" <?=empty($cfg['PASSPHRASE']) ? 'required' : 'placeholder="*********"'?> autocomplete="off" spellcheck="false" pattern="[ !#%-\[\]-~]{8,63}" title="_(8 to 63 characters, without)_ &quot; $ \">
+
+<?if ($qr):?>
+&nbsp;
+: <?=$qr?>
+<?endif;?>
+
+<div markdown="1" class="advanced" style="display:none">
+_(Security)_:
+: <select name="AP[SECURITY]">
+  <?=mk_option($cfg['SECURITY'], 'mixed', _('WPA Mixed Mode (WPA3 & WPA2)'))?>
+  <?=mk_option($cfg['SECURITY'], 'wpa3', _('WPA3'))?>
+  <?=mk_option($cfg['SECURITY'], 'wpa2', _('WPA2'))?>
+  </select>
+
+_(Band)_:
+: <select name="AP[BAND]">
+  <?=mk_option($cfg['BAND'], 'auto', _('5 GHz if the card can, otherwise 2.4 GHz'))?>
+  <?=mk_option($cfg['BAND'], '5', _('5 GHz only (faster)'))?>
+  <?=mk_option($cfg['BAND'], '2.4', _('2.4 GHz only (longer range)'))?>
+  </select>
+
+_(Channel)_:
+: <select name="AP[CHANNEL]">
+  <?foreach ($channels as $ch):?>
+  <?=mk_option($cfg['CHANNEL'], $ch, $ch == 'auto' ? _('Automatic') : $ch)?>
+  <?endforeach;?>
+  </select>
+
+_(Server address on this network)_:
+: <input type="text" name="AP[ADDRESS]" value="<?=$val('ADDRESS')?>" placeholder="_(Automatic)_" pattern="[0-9.]+/[0-9]+" title="_(An address and prefix length, like)_ 10.77.0.1/24"> _(Must not overlap your LAN)_
+
+_(Share internet connection)_:
+: <select name="AP[INTERNET]">
+  <?=mk_option($cfg['INTERNET'], 'yes', _('Yes'))?>
+  <?=mk_option($cfg['INTERNET'], 'no', _('No'))?>
+  </select>
+
+_(Allow access to other LAN devices and VMs)_:
+: <select name="AP[LAN]">
+  <?=mk_option($cfg['LAN'], 'no', _('No'))?>
+  <?=mk_option($cfg['LAN'], 'yes', _('Yes'))?>
+  </select>
+
+_(Allow access to the webGUI, SSH and VM consoles)_:
+: <select name="AP[MANAGEMENT]">
+  <?=mk_option($cfg['MANAGEMENT'], 'yes', _('Yes'))?>
+  <?=mk_option($cfg['MANAGEMENT'], 'no', _('No'))?>
+  </select>
+
+_(Keep devices from reaching each other)_:
+: <select name="AP[ISOLATE]">
+  <?=mk_option($cfg['ISOLATE'], 'no', _('No'))?>
+  <?=mk_option($cfg['ISOLATE'], 'yes', _('Yes (breaks AirPlay and casting between them)'))?>
+  </select>
+
+</div>
+
+</div>
+
+<link type="text/css" rel="stylesheet" href="<?autov('/webGui/styles/jquery.switchbutton.css')?>">
+<script src="<?autov('/webGui/javascript/jquery.switchbutton.js')?>"></script>
+<script>
+function wifiApStatus() {
+  $.get('/plugins/wifi-ap/status.php', function(html) { $('#wifi-ap-status').html(html); });
+}
+// Right away, not when the page is ready: Unraid's own setup of the form then covers these too.
+(function() {
+  var form = $('form[name=wifi_settings]'), wifi = form.find('select[name=WIFI]'), settings = $('#wifi-ap-settings');
+  if (!wifi.length) return;
+  form.append('<input type="hidden" name="#include" value="plugins/wifi-ap/include.php">');
+  settings.insertBefore(form.find('input[type=submit]').closest('dl'));
+  $('<option value="ap">').text("_(Access point)_").appendTo(wifi);
+<?if ($cfg['ENABLED'] == 'yes'):?>
+  if (wifi.val() != 'yes') wifi.val('ap'); // Unraid's own Wi-Fi gets the card first
+<?endif;?>
+  function show() {
+    var on = wifi.val() == 'ap';
+    settings.toggle(on).find('[name]').prop('disabled', !on); // or a hidden mistake would block saving
+  }
+  wifi.on('change', show);
+  show();
+
+  function view(advanced) { settings.find('.advanced').toggle(advanced); }
+  var advanced = $.cookie('wifi-ap_view_mode') == 'advanced';
+  view(advanced);
+  $('#wifi-ap-view').switchButton({
+    labels_placement: "left",
+    on_label: "_(Advanced View)_",
+    off_label: "_(Basic View)_",
+    checked: advanced
+  });
+  $('#wifi-ap-view').change(function() {
+    var advanced = $(this).is(':checked');
+    view(advanced);
+    $.cookie('wifi-ap_view_mode', advanced ? 'advanced' : 'basic', {expires:3650});
+  });
+  // The browser can't point at a mistake in a hidden field, it just won't save.
+  settings.find('.advanced :input').on('invalid', function() { view(true); });
+  wifiApStatus();
+  setInterval(wifiApStatus, 5000);
+})();
+</script>
+
+<script>
+function wifiApDevices() {
+  $.get('/plugins/wifi-ap/devices.php', function(html) { $('#wifi-ap-devices').html(html); });
+}
+$(function() {
+  wifiApDevices();
+  setInterval(wifiApDevices, 5000);
+});
+</script>
+<table class="unraid">
+<thead><tr><td>_(Name)_</td><td>_(Address)_</td><td>_(MAC address)_</td><td>_(Signal)_</td><td>_(Connected for)_</td></tr></thead>
+<tbody id="wifi-ap-devices"></tbody>
+</table>
