@@ -6,7 +6,7 @@
   <Network>bridge</Network>
   <Privileged>false</Privileged>
   <Shell>sh</Shell>
-  <Support>https://github.com/mowmdown/protonforward/issues</Support>
+  <Support>https://github.com/mowmdown/unraid-plugins/issues</Support>
   <Project>https://github.com/mowmdown/protonforward</Project>
   <Overview>A small ProtonVPN container for torrent clients: a WireGuard tunnel, a kill switch, and Proton's forwarded port sent to qBittorrent, Transmission or Deluge whenever it changes. Up to five clients, each with its own port. Set each torrent container's network to this container and publish its WebUI port here. Needs a paid Proton plan. Create a WireGuard config with NAT-PMP on at account.protonvpn.com then put the .conf file in the config folder or copy its keys into the settings.</Overview>
   <Category>Network:VPN Downloaders:</Category>

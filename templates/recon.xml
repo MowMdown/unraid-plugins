@@ -6,7 +6,7 @@
   <Network>bridge</Network>
   <Privileged>false</Privileged>
   <Shell>sh</Shell>
-  <Support>https://github.com/mowmdown/recon/issues</Support>
+  <Support>https://github.com/mowmdown/unraid-plugins/issues</Support>
   <Project>https://github.com/mowmdown/recon</Project>
   <Overview>Web admin panel for DayZ servers, built on BattlEye RCON: live player list and history, Steam profiles, RCON console, bans, automated flows (restarts, messages, chat replies), in-game chat commands and, with recon-mod, a live map. One container per DayZ server. The Live Map's terrain is not included: generate the map's tiles yourself and put them in a folder named after the world in the data folder, e.g. chernarusplus/ (see the ReCON README).</Overview>
   <Category>GameServers: Tools:</Category>
