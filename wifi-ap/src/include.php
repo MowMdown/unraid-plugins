@@ -19,7 +19,10 @@ if ($ap_on || $ap_cfg['ENABLED'] == 'yes') {
   file_put_contents_atomic($ap_file, $ap_text);
   if ($ap_on) $_POST['WIFI'] = 'no';
   $_POST['#command'] = '/plugins/wifi-ap/scripts/rc.wifi-ap';
-  $_POST['#arg'] = [1 => 'apply', 2 => $_POST['WIFI'] == 'yes' ? 'yes' : 'no'];
+  // Unraid's own step only when its Wi-Fi is on or was: it has services drop our address
+  // while we restart, and rpcbind and NFS then restart for nothing.
+  $ap_old = $keys[$section]['WIFI'] ?? 'no';
+  $_POST['#arg'] = in_array('yes', [$ap_old, $_POST['WIFI']]) ? [1 => 'apply', 2 => $_POST['WIFI']] : [1 => 'restart'];
 }
 unset($_POST['AP']);
 ?>
