@@ -10,7 +10,7 @@
   <Project>https://github.com/mowmdown/protonforward</Project>
   <Overview>A small ProtonVPN container for torrent clients: a WireGuard tunnel, a kill switch, and Proton's forwarded port sent to qBittorrent, Transmission or Deluge whenever it changes. Up to five clients, each with its own port. Set each torrent container's network to this container and publish its WebUI port here. Needs a paid Proton plan. Create a WireGuard config with NAT-PMP on at account.protonvpn.com then put the .conf file in the config folder or copy its keys into the settings.</Overview>
   <Category>Network:VPN Downloaders:</Category>
-  <WebUI/>
+  <WebUI>http://[IP]:[PORT:8000]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/templates/protonforward.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/mowmdown/protonforward/main/icon.png</Icon>
   <ExtraParams>--cap-add=NET_ADMIN --sysctl net.ipv4.conf.all.src_valid_mark=1</ExtraParams>
@@ -18,6 +18,8 @@
   <Config Name="WireGuard private key" Target="WIREGUARD_PRIVATE_KEY" Default="" Mode="" Description="Option 2: PrivateKey from your Proton WireGuard config, if you are not using a .conf file." Type="Variable" Display="always" Required="false" Mask="true"/>
   <Config Name="WireGuard public key" Target="WIREGUARD_PUBLIC_KEY" Default="" Mode="" Description="Option 2: PublicKey from the same config." Type="Variable" Display="always" Required="false" Mask="false"/>
   <Config Name="WireGuard endpoint" Target="WIREGUARD_ENDPOINT" Default="" Mode="" Description="Option 2: Endpoint from the same config, as IP:port." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Status page port" Target="STATUS_PORT" Default="8000" Mode="" Description="Shows the tunnel, VPN IP, and each client's port, speed and traffic. Read-only, with no password, so anyone on your network can open it. Clear this to turn it off. Don't use a client's WebUI port." Type="Variable" Display="always" Required="false" Mask="false">8000</Config>
+  <Config Name="Publish status page" Target="8000" Default="8000" Mode="tcp" Description="Opens the status page on your server. The container port must match Status page port." Type="Port" Display="always" Required="false" Mask="false">8000</Config>
   <Config Name="Publish client 1 WebUI" Target="8080" Default="8080" Mode="tcp" Description="Opens client 1's WebUI on your server. Both sides should match Client 1 WebUI port. Add another port for each extra client." Type="Port" Display="always" Required="false" Mask="false">8080</Config>
   <Config Name="Client 1 type" Target="CLIENT_1_TYPE" Default="qbittorrent|transmission|deluge" Mode="" Description="The app, whatever its container is called." Type="Variable" Display="always" Required="false" Mask="false">qbittorrent</Config>
   <Config Name="Client 1 name" Target="CLIENT_1_NAME" Default="" Mode="" Description="What the log calls it, such as its container name. Optional." Type="Variable" Display="advanced" Required="false" Mask="false"/>
