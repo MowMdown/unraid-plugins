@@ -1,0 +1,38 @@
+#!/bin/bash
+# Start and stop the WiFi access point daemon.
+BIN=/usr/local/emhttp/plugins/wifi-ap/scripts/wifi-ap
+SERVICES=/usr/local/emhttp/webGui/scripts/update_services
+
+running(){ pgrep -f "^$BIN daemon" >/dev/null; }
+
+start(){
+  if running; then echo "WiFi access point is already running."; return; fi
+  setsid "$BIN" daemon </dev/null >/dev/null 2>&1 &
+  echo "WiFi access point starting."
+}
+
+# Stop without telling Unraid, for when it starts again right away: having
+# services drop and re-add our address restarts Samba and NFS for everybody.
+halt(){
+  pkill -TERM -f "^$BIN daemon"
+  for _ in {1..150}; do running || break; sleep 0.1; done
+  if running; then pkill -KILL -f "^$BIN daemon"; pkill -KILL -x 'wifi-ap-radio|wifi-ap-dhcp'; fi
+}
+
+stop(){
+  halt
+  [ -x "$SERVICES" ] && "$SERVICES"
+  echo "WiFi access point stopped."
+}
+
+case "$1" in
+start)   start ;;
+stop)    stop ;;
+restart) halt; start ;;
+halt)    halt ;;
+# Saved on the Wireless tab: stop the access point, have Unraid turn its own Wi-Fi
+# on (yes) or off (no), and start again with the new settings.
+apply)   halt; /usr/local/emhttp/webGui/scripts/wireless "$2"; start ;;
+status)  cat /var/run/wifi-ap/status.json 2>/dev/null || { echo "not running"; exit 1; } ;;
+*)       echo "Usage: $0 start|stop|restart|halt|apply|status"; exit 1 ;;
+esac
