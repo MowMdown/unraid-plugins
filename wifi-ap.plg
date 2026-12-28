@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "wifi-ap">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.27">
-<!ENTITY md5       "d4ca6c42bc431b870c91452a854d7457">
+<!ENTITY version   "2026.12.27a">
+<!ENTITY md5       "12db4e787a952e9926a7f514092463b4">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/wifi-ap.plg">
 <!ENTITY plugin    "/boot/config/plugins/&name;">
@@ -13,6 +13,9 @@
 
 <CHANGES>
 ###&version;
+- Changing access point settings no longer makes Unraid restart rpcbind, which could leave NFS unregistered
+
+###2026.12.27
 - Initial release
 </CHANGES>
 
