@@ -1,0 +1,249 @@
+#!/usr/bin/php -q
+<?php
+// autorepl [-n|--dry-run] [--job source:pool/name target:pool] [--quiet]
+// Run by cron (--quiet): sends the new autosnaps of each replication schedule that is due, then prunes
+// the target by its policy or mirror. The options are in include/shared/cron.php.
+// It waits for autosnap, has a lock of its own, and each replication has one too: several can go at once, none twice.
+require_once __DIR__.'/../include/shared/core/lib.php';
+beginRun();
+
+if ($onlyJob === null) takeRunLock('snapshot-browser-autorepl', 'a replication run is still going; skipping');
+else takeRunLock(replicationLock($onlyJob), "$onlyJob is still going; skipping", !$isCronRun && !$isDryRun);
+// Cron runs autosnap before the scheduled run.
+if ($onlyJob !== null && !$isDryRun) runCommand([SCRIPTS.'/autosnap', '--quiet']);
+waitForLock('snapshot-browser-autosnap', 'waiting for the snapshot run to finish');
+waitForLock('snapshot-browser-autosanoid', 'waiting for sanoid to finish');
+
+// The last result of each schedule, for the Schedules tab: key => [time, ok, msg, secs, upto].
+// upto: when the newest snapshot sent to a remote server was taken, or when a whole pool was last sent.
+const STATE = '/var/run/snapshot-browser-autorepl.json';
+$state = @json_decode(@file_get_contents(STATE), true) ?: [];
+$now = time();
+$schedules = readSchedules();
+$isFound = false;
+$hasRunFailed = false;
+foreach ($schedules['repls'] as $replication) {
+  $key = replicationKey($replication);
+  if ($onlyJob === null ? !$replication['enabled'] || $replication['every'] === 'script' || isValidCron($replication['every']) : $key !== $onlyJob) continue;
+  $isFound = true;
+  $remote = parseRemoteTarget($replication['target']);
+  $label = poolItemName($replication['pool'], $replication['rel']).' -> '.($remote ? implode('/', $remote) : $replication['target']);
+  if (isStopping()) { writeLogLine("stopping: $label and the rest skipped"); $hasRunFailed = $hasRunFailed || $onlyJob !== null; break; }
+  if ($onlyJob === null) {
+    $replicationRunLock = openLockFile(replicationLock($key));  // until the next one, or the end
+    if (!$replicationRunLock || !flock($replicationRunLock, LOCK_EX | LOCK_NB)) { writeLogLine("$label: still going; skipping"); continue; }
+  }
+  $startTime = time();
+  try {
+    $message = runReplication($replication, $key, $label);
+    reportRunResult("repl:$key", '');
+    if ($message === null) continue;
+    writeLogLine("$label: ok, $message");
+    $isOk = true;
+  } catch (Throwable $error) {
+    $message = $error->getMessage();
+    writeLogLine("$label: ERROR $message");
+    reportRunResult("repl:$key", 'Replication', str_replace(' -> ', ' to ', $label), $message);
+    $isOk = false;
+    $hasRunFailed = true;
+  }
+  if ($isDryRun) continue;
+  $state[$key] = ['time' => time(), 'ok' => $isOk, 'msg' => $message, 'secs' => time() - $startTime] + ($state[$key] ?? []);
+  saveResult($key, $state[$key]);
+}
+if ($onlyJob !== null && !$isFound) { writeLogLine("no replication $onlyJob"); exit(1); }
+exit($hasRunFailed ? 1 : 0);
+
+// Save only this result: others may be going, and save theirs.
+function saveResult($key, $result) {
+  $lock = openLockFile('snapshot-browser-autorepl-results');
+  if ($lock) flock($lock, LOCK_EX);
+  $results = @json_decode(@file_get_contents(STATE), true) ?: [];
+  writeJson(STATE, [$key => $result] + $results);
+}
+
+// Run one schedule. Returns what it did, or null when there is nothing to do now.
+function runReplication($replication, $key, $label) {
+  global $schedules, $onlyJob, $isDryRun;
+  $pools = listPools();
+  ['pool' => $pool, 'rel' => $relPath] = $replication;
+  if (!isset($pools[$pool])) throw new RuntimeException("$pool not mounted");
+  ['fs' => $fs, 'z' => $rootDataset] = $pools[$pool];
+  $targetInfo = findReplicationTarget($replication['target'], $pools, $fs);
+  // Only the disks here can be seen, not a remote server's.
+  if ($replication['quiet'] && skipSleepingPools("repl:$key", $label, $pools, $targetInfo['server'] ? [$pool] : [$pool, $targetInfo['pool']])) return null;
+  $items = listPool("/mnt/$pool", $rootDataset, $fs, false);
+  if (!isset($items[$relPath]) || !empty($items[$relPath]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
+  // Each one inside it is sent on its own, unless a closer schedule sends it there.
+  $hideRules = readSettings() + ['docker' => findDockerFolder($pool)];
+  $findCloser = fn($itemPath) => array_filter($schedules['repls'], fn($other) => $other['enabled'] && $other['target'] === $replication['target']
+    && strlen($other['rel']) > strlen($relPath) && isReplicationOf($other, $pool, $itemPath));
+  $childPaths = $replication['recursive'] ? array_filter(listSchedulableItems($items, $relPath, $hideRules), fn($itemPath) => !$findCloser($itemPath)) : [];
+  $relPaths = array_merge($relPath === '' ? [] : [$relPath], $childPaths);
+  $startTime = time();
+  // Before what is due: nothing may prune the base between two sends.
+  holdReplicationBases($items, $relPaths, $targetInfo, $pools, $pool, $label);
+  if ($onlyJob === null && !isReplicationDue($replication, $key, $targetInfo, $items, $pools)) return null;
+  checkOfferedPool($targetInfo, $fs);
+
+  $policy = $schedules['policies'][$replication['dst']] ?? null;
+  $isTargetPruned = $replication['dst'] === 'mirror' || $policy;
+  if (!$isTargetPruned) writeLogLine("$label: policy {$replication['dst']} is gone; target not pruned");
+  $sentCount = $prunedCount = $failedCount = 0;
+  $errors = [];
+  foreach ($relPaths as $itemPath) {
+    checkStopRequest();
+    writeLogLine("$label: replicate ".poolItemName($pool, $itemPath));
+    try {
+      if (!$isDryRun) {
+        $sentNames = sendSnapshots($replication, $itemPath, $targetInfo, $pools, $label);
+        if ($itemPath === $relPath && $sentNames) {
+          $lastName = end($sentNames);
+          // One taken since the listing above is only in a new one.
+          $snapshot = $items[$relPath]['snaps'][$lastName] ?? listPoolItems($pools, $pool)[$relPath]['snaps'][$lastName] ?? [];
+          $lastTime = parseAutosnapName($lastName, $snapshot['taken'] ?? null)[0] ?? null;
+          if ($lastTime) $GLOBALS['state'][$key]['upto'] = $lastTime;
+        }
+        $sentCount += count($sentNames);
+      }
+      if (!$isTargetPruned) continue;
+      [$deletedCount, $notDeleted] = $targetInfo['server'] ? pruneRemoteServer($replication, $itemPath, $targetInfo, $policy, $pools, $label) : pruneTargetPool($replication, $itemPath, $policy, $pools, $label);
+      $prunedCount += $deletedCount;
+      $failedCount += $notDeleted;
+    } catch (RuntimeException $error) {
+      writeLogLine("$label: ".poolItemName($pool, $itemPath).': '.$error->getMessage());
+      $errors[] = $error->getMessage();
+    }
+  }
+  // A whole pool has no snapshot of its own that says when it was sent.
+  if ($relPath === '' && ($sentCount || !$errors)) $GLOBALS['state'][$key]['upto'] = $startTime;
+  if ($sentCount) holdReplicationBases(null, $relPaths, $targetInfo, $pools, $pool, $label);
+  if ($failedCount) $errors[] = formatCount($failedCount, 'snapshot').' could not be pruned';
+  if ($errors) throw new RuntimeException(implode('; ', array_unique($errors)));
+  return $isDryRun ? formatCount(count($relPaths), $fs == 'zfs' ? 'dataset' : 'subvolume').' to replicate' : "$sentCount sent, $prunedCount pruned";
+}
+
+// Hold what the next sends of $relPaths build on. replicate-remote does it for a remote server,
+// and on btrfs the snapshot's name does. $items null: listed again.
+function holdReplicationBases($items, $relPaths, $targetInfo, $pools, $pool, $label) {
+  global $isDryRun;
+  if ($isDryRun || $targetInfo['server'] || $pools[$pool]['fs'] != 'zfs') return;
+  $items ??= listPoolItems($pools, $pool);
+  markSharedSnapshots($items, [$targetInfo['pool'] => $pools[$targetInfo['pool']]], $pool, 'zfs', "/mnt/$pool");
+  foreach ($relPaths as $relPath) {
+    try { zfsHoldBase($items, $pools, $pool, $relPath, $targetInfo['pool']); }
+    catch (RuntimeException $error) { writeLogLine("$label: cannot hold the base of ".poolItemName($pool, $relPath).': '.$error->getMessage()); }
+  }
+}
+
+// Returns [server (as findSendServer gives it, null for a pool here), pool].
+function findReplicationTarget($target, $pools, $fs) {
+  [$serverName, $pool] = parseRemoteTarget($target) ?? [null, $target];
+  if ($serverName === null) {
+    if (!isset($pools[$pool])) throw new RuntimeException("$pool not mounted");
+    if ($pools[$pool]['fs'] != $fs) throw new RuntimeException("$pool is not $fs");
+    return ['server' => null, 'pool' => $pool];
+  }
+  $server = findSendServer($serverName);
+  if (!$server) throw new RuntimeException("no remote server $serverName (Remote tab)");
+  return ['server' => $server, 'pool' => $pool];
+}
+// Ask a remote server once a run which pools it offers now: those saved may be old.
+function checkOfferedPool($targetInfo, $fs) {
+  static $askedServers = [];
+  if (!$targetInfo['server']) return;
+  $serverName = $targetInfo['server']['name'];
+  [$info, $errorText] = $askedServers[$serverName] ??= fetchRemoteInfo($targetInfo['server']);
+  if ($errorText !== null) throw new RuntimeException($errorText);
+  if (($info['pools'][$targetInfo['pool']]['fs'] ?? '') !== $fs) throw new RuntimeException("$targetInfo[pool] is not a $fs pool offered by $serverName right now");
+}
+
+// Whether the newest snapshot both ends have is from before this period.
+function isReplicationDue($replication, $key, $targetInfo, $items, $pools) {
+  global $state, $now;
+  $periodTime = periodStart($replication['every'], $now);
+  if ($replication['rel'] === '') return ($state[$key]['upto'] ?? 0) < $periodTime;
+  $snapshots = $items[$replication['rel']]['snaps'];
+  if ($targetInfo['server']) {
+    // Not asked again once a run sent it one this period.
+    if (($state[$key]['upto'] ?? 0) >= $periodTime) return false;
+    $sharedNames = array_keys(listSharedSnapshots($targetInfo, $replication['rel'], $snapshots, $replication['pool'], $pools)[0]);
+  } else {
+    markSharedSnapshots($items, [$targetInfo['pool'] => $pools[$targetInfo['pool']]], $replication['pool'], $pools[$replication['pool']]['fs'], "/mnt/{$replication['pool']}");
+    $snapshots = $items[$replication['rel']]['snaps'];
+    $sharedNames = array_keys(array_filter($snapshots, fn($snapshot) => in_array($targetInfo['pool'], $snapshot['peers'] ?? [], true)));
+  }
+  foreach ($sharedNames as $name) if ((parseAutosnapName($name, $snapshots[$name]['taken'] ?? null)[0] ?? $snapshots[$name]['created']) >= $periodTime) return false;
+  return true;
+}
+// Ask a remote server for its copies of $relPath: [those in $snapshots too (name here => name there),
+// all of their names there, oldest first].
+function listSharedSnapshots($targetInfo, $relPath, $snapshots, $pool, $pools) {
+  [$remoteCopies, $errorText] = askRemote($targetInfo['server'], ['list', $targetInfo['pool'], $relPath]);
+  if ($remoteCopies === null) throw new RuntimeException($errorText);
+  if (!isset($remoteCopies['ids'])) throw new RuntimeException("{$targetInfo['server']['name']} runs a different version of the plugin; update both");
+  $fs = $pools[$pool]['fs'];
+  $localIds = listSnapshotIds($snapshots, $fs, "/mnt/$pool", $fs == 'btrfs' ? btrfsListIds("/mnt/$pool") : []);
+  return [matchRemoteSnapshots($localIds, $remoteCopies['ids']), array_map('strval', $remoteCopies['snaps'])];
+}
+
+// Replicate $relPath. Returns the snapshots the target received, oldest first; each is logged, also when a later one fails.
+function sendSnapshots($replication, $relPath, $targetInfo, $pools, $label) {
+  ['fs' => $fs, 'z' => $rootDataset] = $pools[$replication['pool']];
+  $suffix = SUFFIX[intervalPeriod($replication['every'])];
+  if ($server = $targetInfo['server'])
+    $argv = ['replicate-remote', $fs, $replication['pool'], $rootDataset ?? '-', $relPath, $server['name'], $server['host'], (string)$server['port'], $targetInfo['pool'], $suffix];
+  elseif ($fs == 'zfs') $argv = ['replicate', $fs, $rootDataset, $relPath, $pools[$targetInfo['pool']]['z'], $suffix];
+  else $argv = ['replicate', $fs, $replication['pool'], $relPath, $targetInfo['pool'], $suffix];
+  $argv[0] = SCRIPTS."/$argv[0]";
+  putenv('SB_SAME='.countSameTargets($replication['pool'], $relPath, $replication['target']));
+  [$exitCode, $output, $errorText] = runCommand($argv);
+  forgetRemoteCopies();
+  preg_match_all('/^  received (\S+) on /m', $output, $sentMatch);
+  $itemLabel = $relPath === $replication['rel'] ? '' : poolItemName($replication['pool'], $relPath).' @ ';
+  foreach ($sentMatch[1] as $snapshotName) writeLogLine("$label: sent $itemLabel$snapshotName");
+  preg_match_all('/^(?:  )?(skipped .+|Could not hold .+)$/m', $output, $noteMatch);
+  foreach ($noteMatch[1] as $message) writeLogLine("$label: $itemLabel$message");
+  if ($exitCode != 0) throw new RuntimeException(trim(preg_replace('/^.*FAILED: /s', '', trim("$output\n$errorText"))));
+  return $sentMatch[1];
+}
+
+// Prune another pool here. With mirror nothing goes unless a copy is seen as shared with the source,
+// which could not be read otherwise.
+function pruneTargetPool($replication, $relPath, $policy, $pools, $label) {
+  $expired = function($snapshots, $protected) use ($replication, $policy) {
+    $copyNames = array_filter(array_keys($snapshots), fn($name) => !empty($snapshots[$name]['recv']) && parseAutosnapName($name));
+    if ($policy) return listExpiredSnapshots($policy, listAutosnapTimes(array_intersect_key($snapshots, array_flip($copyNames))), $protected);
+    $stillOnSrc = array_filter($snapshots, fn($snapshot) => in_array($replication['pool'], $snapshot['peers'] ?? [], true));
+    return $stillOnSrc ? array_filter($copyNames, fn($name) => !isset($stillOnSrc[$name]) && !isset($protected[$name])) : [];
+  };
+  return pruneSnapshots(listPoolItems($pools, $replication['target']), [$relPath], $pools, $replication['target'], $expired, $label, $replication['pool']);
+}
+// Prune a remote server by what it answers. The newest copy there is the base, which remote-serve won't delete either.
+function pruneRemoteServer($replication, $relPath, $targetInfo, $policy, $pools, $label) {
+  global $isDryRun;
+  $snapshots = listPoolItems($pools, $replication['pool'])[$relPath]['snaps'] ?? [];
+  [$sharedSnapshots, $remoteNames] = listSharedSnapshots($targetInfo, $relPath, $snapshots, $replication['pool'], $pools);
+  $stillOnSrc = array_flip($sharedSnapshots);
+  $protected = $remoteNames ? [end($remoteNames) => 1] : [];
+  $copyNames = array_filter($remoteNames, 'parseAutosnapName');
+  // Its answer has no times: a zfs one is in the order they were taken.
+  $times = $pools[$replication['pool']]['fs'] == 'zfs' ? array_flip($copyNames) : listAutosnapTimes(array_fill_keys($copyNames, []));
+  if ($policy) $expired = listExpiredSnapshots($policy, $times, $protected);
+  else $expired = $stillOnSrc ? array_filter($copyNames, fn($name) => !isset($stillOnSrc[$name]) && !isset($protected[$name])) : [];
+  $prunedCount = $failedCount = 0;
+  foreach ($expired as $snapshotName) {
+    writeLogLine("$label: prune {$targetInfo['server']['name']}/{$targetInfo['pool']}:$relPath @ $snapshotName");
+    if ($isDryRun) { $prunedCount++; continue; }
+    checkStopRequest();
+    [, $errorText] = askRemote($targetInfo['server'], ['delete', $targetInfo['pool'], $relPath, $snapshotName]);
+    if ($errorText === null) $prunedCount++;
+    else {
+      writeLogLine("$label: prune $snapshotName: $errorText");
+      // Held there on purpose: nothing went wrong.
+      if (strpos($errorText, 'is held here') === false) $failedCount++;
+    }
+  }
+  return [$prunedCount, $failedCount];
+}
+function listPoolItems($pools, $pool) { return listPool("/mnt/$pool", $pools[$pool]['z'], $pools[$pool]['fs'], false); }

@@ -1,0 +1,35 @@
+# snapshot-browser: lint pull requests that touch it; on a merge to main,
+# release it if its folder changed. For a new plugin, copy this file and
+# change the name, the paths and the plugin input.
+name: snapshot-browser
+
+on:
+  pull_request:
+    paths:
+      - snapshot-browser/**
+      - build.sh
+      - lint.sh
+      - ca/snapshot-browser.xml
+      - ca_profile.xml
+      - .github/workflows/plugin.yml
+      - .github/workflows/snapshot-browser.yml
+  push:
+    branches: [main]
+    paths:
+      - snapshot-browser/**
+      - build.sh
+      - lint.sh
+      - .github/workflows/plugin.yml
+      - .github/workflows/snapshot-browser.yml
+  workflow_dispatch:   # Actions tab > snapshot-browser > Run workflow: release now, even with no changes
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    uses: ./.github/workflows/plugin.yml
+    permissions:
+      contents: write  # the release job pushes the .plg commit and tag
+    with:
+      plugin: snapshot-browser

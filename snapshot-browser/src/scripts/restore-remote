@@ -1,0 +1,78 @@
+#!/bin/bash
+# restore-remote <zfs|btrfs> <server> <host> <port> <its pool> <rel> <snap> <target pool> <target zfs root|->
+# Brings snapshot <snap> of <rel> back from <its pool> on a remote server, as the changes since the newest earlier
+# snapshot both ends have, or a full copy when there is none:
+#   btrfs: into /mnt/<target>/.snapshots/<rel>/, as a snapshot of <rel>
+#   zfs:   always a full copy, as a dataset of its own, <target>/<rel>_<snap> (read-only, unmounted)
+set -uo pipefail
+fs=$1 server=$2 host=$3 port=$4 remotePool=$5 relPath=$6 pickedName=$7 targetPool=$8 targetRoot=$9
+actionText="restore of $relPath@$pickedName from $server"
+# shellcheck source-path=SCRIPTDIR source=common
+. "$(dirname "$0")/common"
+# shellcheck source-path=SCRIPTDIR source=remote-ssh
+. "$(dirname "$0")/remote-ssh"
+
+printToTask "Restoring $relPath@$pickedName from $server to $targetPool"
+listRemoteCopies
+declare -A localNames=()  # id => name here
+localSnapshots=()
+if [ "$fs" = zfs ]; then
+    targetPath=$targetRoot/${relPath}_$pickedName
+    zfs list -H "$targetPath@$pickedName" >/dev/null 2>&1 && { printToTask "Already here: $pickedName"; rm -rf "$tempPath"; exit 0; }
+else
+    targetPath="/mnt/$targetPool/.snapshots/$relPath"
+    mapfile -t localSnapshots < <(listSnapshots btrfs "/mnt/$targetPool" "$relPath")
+fi
+for line in "${localSnapshots[@]}"; do
+    read -r snapshotName ids <<<"$line"
+    [ -e "$targetPath/.$snapshotName.receiving" ] && continue
+    for id in $ids; do localNames[$id]=$snapshotName; done
+done
+# The newest snapshot before it that both ends have.
+parentName="" isFound=false
+for id in "${remoteIds[@]}"; do
+    if [ "${copyNames[$id]}" = "$pickedName" ]; then
+        isFound=true
+        [ "${localNames[$id]:-}" = "$pickedName" ] && { printToTask "Already here: $pickedName"; rm -rf "$tempPath"; exit 0; }
+        break
+    fi
+    [ -n "${localNames[$id]:-}" ] && parentName=${copyNames[$id]}
+done
+$isFound || failWithError "$server has no copy $relPath@$pickedName"
+
+if [ "$fs" = btrfs ]; then
+    btrfsMakeSnapshotFolder "$targetPool" "$relPath" || failWithError "create $targetPath"
+    btrfsStartReceiving "/mnt/$targetPool"
+    [ -e "$targetPath/$pickedName" ] && failWithError "$targetPath/$pickedName already exists"
+    : >"$(btrfsMarkPath "$targetPath/$pickedName")" || failWithError "cannot mark $targetPath/$pickedName as receiving"
+    partialCopy="$targetPath/$pickedName"
+    receiveCommand=(btrfs receive -q "$targetPath")
+else
+    zfs list -H "$targetPath" >/dev/null 2>&1 && failWithError "$targetPath already exists"
+    # Parents not here are not mounted: that would cover a folder of the name.
+    parentDataset=$targetRoot
+    IFS=/ read -ra pathParts <<<"$relPath"
+    for part in "${pathParts[@]::${#pathParts[@]}-1}"; do
+        parentDataset+=/$part
+        zfs list -H "$parentDataset" >/dev/null 2>&1 || zfs create -o canmount=off "$parentDataset" || failWithError "create $parentDataset"
+    done
+    partialCopy=$targetPath
+    receiveCommand=(zfs recv -u -o canmount=noauto -o readonly=on -o "snapshot-browser:fetched=$relPath" "$targetPath@$pickedName")
+fi
+
+if [ -n "$parentName" ]; then printToTask "Fetching $pickedName (changes since $parentName)"; else printToTask "Fetching $pickedName (full copy)"; fi
+fetchCopy() {
+    runRemote get "$remotePool" "$relPath" "$pickedName" ${parentName:+"$parentName"} 2>"$tempPath/err" | "${receiveCommand[@]}"
+    echo "${PIPESTATUS[*]}" >"$tempPath/st"
+}
+runInBackground fetchCopy
+if [ "$(<"$tempPath/st")" != "0 0" ]; then
+    dropPartialCopy
+    failWithError "receiving $pickedName: $(explainError "$tempPath/err")"
+fi
+if [ "$fs" = btrfs ] && ! btrfsKeepCopy "$targetPath/$pickedName"; then
+    dropPartialCopy
+    failWithError "writing $pickedName to disk"
+fi
+rm -rf "$tempPath"
+printToTask "Done: $pickedName is in $targetPath"

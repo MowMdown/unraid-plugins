@@ -1,0 +1,62 @@
+Menu="Dashboard:0"
+---
+<?php
+// Dashboard tile, laid out like Unraid's own UPS tile; filled and refreshed
+// from the plugin's state every 10 seconds.
+$mytiles['ugreen-ups']['column2'] = <<<'EOT'
+<tbody title="UGREEN UPS">
+<tr><td>
+<span class="tile-header">
+  <span class="tile-header-left">
+    <i class="icon-ups f32"></i>
+    <div class="section">
+      <h3 class="tile-header-main">UGREEN UPS</h3>
+      <span id="uud-head">US3000</span>
+    </div>
+  </span>
+  <span class="tile-header-right">
+    <span class="tile-header-right-controls">
+      <a href="/Settings/UgreenUps" title="Go to UGREEN UPS settings"><i class="fa fa-fw fa-cog control"></i></a>
+    </span>
+  </span>
+</span>
+</td></tr>
+<tr><td><span class="w36"><i class="ups fa fa-fw fa-plug"></i>Status:</span> <span id="uud-status">…</span></td></tr>
+<tr><td><span class="w36"><i class="ups fa fa-fw fa-battery"></i>Battery charge:</span> <span id="uud-charge">…</span></td></tr>
+<tr id="uud-rt-row" style="display:none"><td><span class="w36"><i class="ups fa fa-fw fa-clock-o"></i>Runtime left:</span> <span id="uud-runtime"></span></td></tr>
+<tr><td><span class="w36"><i class="ups fa fa-fw fa-bars"></i>Load:</span> <span id="uud-load">…</span></td></tr>
+<tr><td><span class="w36"><i class="ups fa fa-fw fa-heartbeat"></i>Battery:</span> <span id="uud-good">…</span></td></tr>
+<tr><td><span class="w36"><i class="ups fa fa-fw fa-power-off"></i>Shutdown:</span> <span id="uud-shut">…</span></td></tr>
+<script>
+$(function () {
+  var text = { battery: 'On battery', charging: 'Charging', charged: 'Charged', mains: 'On mains' };
+  var color = function (cls, t) { return '<span class="' + cls + '-text">' + t + '</span>'; };
+  var dur = function (s) { var m = Math.floor(s / 60); return m ? m + ' min' : s + ' s'; };
+  var update = function () {
+    if (document.hidden) return;
+    $.post('/plugins/ugreen-ups/include/actions.php', { csrf_token: csrf_token, cmd: 'footer' }, function (r) {
+      var s = r.state || {}, c = parseInt(s.charge, 10), have = s.running && !isNaN(c);
+      var cfg = r.cfg || {};
+      if (!s.running) $('#uud-status').html(color('red', 'Service not running'));
+      else if (!have) $('#uud-status').html(color('orange', $('<span>').text(s.message || 'No reading').html()));
+      else if (s.power == 'battery') $('#uud-status').html(color('orange', 'On battery for ' + dur(Math.max(0, s.updated - s.battery_since))));
+      else $('#uud-status').html(color('green', text[s.power] || 'Online'));
+      $('#uud-charge').text(have ? c + ' %' : '-');
+      var rt = have && s.power == 'battery' && +s.runtime > 0;
+      $('#uud-rt-row').toggle(rt);
+      $('#uud-runtime').text(rt ? '~' + dur(+s.runtime) : '');
+      $('#uud-load').text(have && s.load !== '' ? s.load + ' %' : '-');
+      $('#uud-good').html(!have ? '-' : s.good == '1' ? 'Good' : color('orange', 'Needs attention'));
+      var on = cfg.UPS_SHUTDOWN == 'true', parts = [];
+      if (+cfg.UPS_SHUTDOWN_MIN) parts.push('after ' + cfg.UPS_SHUTDOWN_MIN + ' min');
+      if (+cfg.UPS_SHUTDOWN_PCT) parts.push('at ' + cfg.UPS_SHUTDOWN_PCT + ' %');
+      $('#uud-shut').text(on ? 'On battery, ' + parts.join(' or ') : 'Off');
+    }, 'json');
+  };
+  update();
+  setInterval(update, 10000);
+});
+</script>
+</tbody>
+EOT;
+?>

@@ -1,0 +1,6 @@
+*.tgz
+.DS_Store
+Thumbs.db
+*/src/VERSION
+*/src/LICENSE
+wifi-ap/src/scripts/wifi-ap

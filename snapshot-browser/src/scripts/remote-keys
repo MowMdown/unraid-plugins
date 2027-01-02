@@ -1,0 +1,7 @@
+#!/usr/bin/php -q
+<?php
+// remote-keys [--remove]: puts the remote servers that may send here into root's authorized_keys,
+// or takes them all out when the plugin goes. Run at install and boot.
+define('SNAPSHOT_BROWSER_CLI', 1);
+require_once __DIR__.'/../include/shared/core/lib.php';
+if (!syncAuthorizedKeys(in_array('--remove', $argv, true) ? [] : null)) { fwrite(STDERR, "cannot update ".AUTH_KEYS."\n"); exit(1); }

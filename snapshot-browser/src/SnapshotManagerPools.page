@@ -1,0 +1,6 @@
+Menu="SnapshotManager:1"
+Title="Snapshot Browser"
+Tag="hdd-o"
+Markdown="false"
+---
+<?require_once "/usr/local/emhttp/plugins/snapshot-browser/include/shared/core/assets.php"; sbPoolTable(true)?>

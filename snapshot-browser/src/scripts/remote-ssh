@@ -1,0 +1,68 @@
+#!/bin/bash
+# Sourced by replicate-remote and restore-remote, after common: requests to a remote server and reading its answers.
+# Needs $server, $host and $port.
+# shellcheck disable=SC2154,SC2034 # set or used by the script that sources this
+configPath=/boot/config/plugins/snapshot-browser
+tempPath=$(mktemp -d /tmp/sb-remote.XXXXXX)
+
+# runRemote <request>: every argument URL-encoded, as remote-serve splits on spaces. They share one login (SHARED_LOGIN).
+runRemote() {
+    local args=() argument
+    for argument in "$@"; do args+=("$(urlEncode "$argument")"); done
+    ssh -T -i "$configPath/ssh/id_ed25519" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes -o LogLevel=ERROR \
+        -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$configPath/ssh/known_hosts" \
+        -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 \
+        -o ControlMaster=auto -o ControlPersist=10m -o ControlPath=/var/run/snapshot-browser-ssh-%C "root@$host" "${args[*]}"
+}
+urlEncode() {
+    local text=$1 encodedText="" char i
+    for ((i = 0; i < ${#text}; i++)); do
+        char=${text:i:1}
+        case $char in
+            [A-Za-z0-9._~/@:-]) encodedText+=$char ;;
+            *) printf -v char '%%%02X' "'$char"; encodedText+=$char ;;
+        esac
+    done
+    printf '%s' "$encodedText"
+}
+# askRemote <request>: put its JSON answer in answerJson, or fail with the reason.
+askRemote() { answerJson=$(runRemote "$@" 2>"$tempPath/err") || failWithError "$(explainError "$tempPath/err")"; }
+# explainError <stderr file>: the reason the other end gave, or ssh's, readable.
+explainError() {
+    local errorText
+    if grep -qE 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed' "$1"; then
+        echo "$host answers with a different SSH host key than when this server first logged in. If it was reinstalled, remove it under Remote > Remote Servers, Apply, then add it again"
+    elif grep -qE 'Permission denied|publickey' "$1"; then
+        echo "$host does not accept this server's key: add it under Remote > Remote Servers there and tick it under Accept from"
+    else
+        errorText=$(sed 's/^snapshot-browser: //' "$1" | head -3)
+        echo "${errorText:-the connection was lost}"
+    fi
+}
+
+# readField <name>...: print a field of the JSON answer on stdin, each name one level down, or nothing.
+# shellcheck disable=SC2016 # PHP code, not shell
+readField() {
+    php -r '
+        $value = json_decode(stream_get_contents(STDIN), true);
+        foreach (array_slice($argv, 1) as $key) $value = $value[$key] ?? null;
+        echo is_float($value) ? sprintf("%.0f", $value) : $value;
+    ' -- "$@"
+}
+# Ask for the copies of <rel> there, oldest first. Sets remoteIds (the ids of the snapshots they were sent from),
+# and copyNames and copyOrder for findBase.
+declare -A copyNames=() copyOrder=()
+remoteIds=()
+# shellcheck disable=SC2016 # PHP code, not shell
+listRemoteCopies() {
+    local id snapshotName
+    askRemote list "$remotePool" "$relPath"
+    [[ $answerJson == *'"ids":'* ]] || failWithError "$server runs a different version of the plugin; update both"
+    while read -r id snapshotName; do
+        copyNames[$id]=$snapshotName copyOrder[$id]=${#remoteIds[@]}
+        remoteIds+=("$id")
+    done < <(php -r '
+        $answer = json_decode(stream_get_contents(STDIN), true);
+        foreach ($answer["ids"] as $snapshotName => $id) echo "$id $snapshotName\n";
+    ' <<<"$answerJson")
+}

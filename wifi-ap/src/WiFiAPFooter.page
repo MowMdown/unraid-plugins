@@ -1,0 +1,23 @@
+Menu="Buttons:199"
+Link="nav-user"
+Cond="parse_plugin_cfg('wifi-ap')['ENABLED'] == 'yes'"
+---
+<script>
+// On every page: Unraid's footer Wi-Fi icon goes green with the number of connected devices.
+$(function() {
+  // Unraid keeps resetting the color of #wlan0 itself, so this colors what is in it.
+  var icon = $('#wlan0 i'), count = $('<span>').insertAfter(icon);
+  if (!icon.length) return;
+  function update() {
+    if (document.hidden) return;
+    $.getJSON('/plugins/wifi-ap/footer.php', function(ap) {
+      var color = ap.on ? 'green-text' : 'red-text';
+      icon.add(count).removeClass('green-text red-text').addClass(color);
+      count.text(ap.on ? ap.devices : '');
+      icon.attr('title', ap.on ? "_(Access point: connected devices)_: " + ap.devices : "_(Access point is not on air)_");
+    });
+  }
+  update();
+  setInterval(update, 10000);
+});
+</script>

@@ -1,0 +1,54 @@
+<?xml version="1.0" standalone="yes"?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name      "ugreen-ups">
+<!ENTITY author    "mowmdown">
+<!ENTITY version   "##version##">
+<!ENTITY md5       "##md5##">
+<!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/ugreen-ups.plg">
+<!ENTITY plugin    "/boot/config/plugins/&name;">
+<!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&pluginURL;" support="&gitURL;/issues" launch="Settings/UgreenUps" min="7.0.0">
+
+<CHANGES>
+##changes##
+</CHANGES>
+
+<FILE Name="&plugin;/&name;-&version;.tgz">
+<URL>&gitURL;/releases/download/&name;-&version;/&name;-&version;.tgz</URL>
+<MD5>&md5;</MD5>
+</FILE>
+
+<FILE Run="/bin/bash">
+<INLINE>
+pkill -f "^/bin/bash &emhttp;/scripts/ugreen-ups$"
+sleep 1
+rm -rf &emhttp;
+mkdir -p &emhttp;
+tar -C &emhttp; -xzf &plugin;/&name;-&version;.tgz
+chmod +x &emhttp;/scripts/*
+find &plugin; -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete
+
+# Settings: any missing default added
+touch &plugin;/settings.cfg
+grep '^[A-Z]' &emhttp;/default.cfg | while read -r line; do
+  grep -q "^${line%%=*}=" &plugin;/settings.cfg || echo "$line" &gt;&gt; &plugin;/settings.cfg
+done
+
+echo "&emhttp;/scripts/ugreen-ups" | at now -M &gt;/dev/null 2&gt;&amp;1
+echo "&name; &version; installed"
+</INLINE>
+</FILE>
+
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+pkill -f "^/bin/bash &emhttp;/scripts/ugreen-ups$"
+sleep 1
+rm -rf &emhttp; /var/run/ugreen-ups.*
+# settings.cfg stays on the flash for a reinstall; the event log is in RAM.
+rm -f &plugin;/&name;-*.tgz
+echo "&name; removed"
+</INLINE>
+</FILE>
+</PLUGIN>

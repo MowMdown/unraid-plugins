@@ -1,0 +1,118 @@
+#!/bin/bash
+# replicate <zfs|btrfs> <source pool> <relative name> <target pool> [<suffix> [<snapshot>]]
+# Sends the autosnaps after the newest snapshot both sides share, oldest first, each as the changes since the one before.
+# With none newer it takes one for the period <suffix> stands for (default d). <snapshot> is sent too, when one is picked.
+#   zfs:   pool/rel@autosnap_X -> target/rel@autosnap_X (unmounted, read-only, tagged snapshot-browser:from=pool/rel)
+#   btrfs: pool/.snapshots/rel/autosnap_X -> target/.snapshots/rel/autosnap_X
+set -uo pipefail
+fs=$1 srcPool=$2 relPath=$3 targetPool=$4 suffix=${5:-d} pickedName=${6:-}
+[[ $suffix =~ ^[a-z]+$ ]] || { echo "FAILED: bad suffix $suffix"; exit 1; }
+actionText="replicate $srcPool/$relPath to $targetPool"
+# shellcheck source-path=SCRIPTDIR source=common
+. "$(dirname "$0")/common"
+
+# sendAndReceive <send command> -- <receive command>
+sendAndReceive() {
+    local sendCommand=()
+    while [ "$1" != -- ]; do sendCommand+=("$1"); shift; done
+    shift
+    "${sendCommand[@]}" | "$@"
+}
+zfsSendSnapshot() {
+    if [ -n "$prevName" ]; then
+        zfs list -H "$targetDataset@$1" >/dev/null 2>&1 && failWithError "$targetDataset@$1 already exists"
+        partialCopy="$targetDataset@$1"
+        runInBackground sendAndReceive zfs send "${rawOption[@]}" -i "@$prevName" "$srcItem@$1" -- zfs recv -u "$targetDataset@$1"
+    else
+        partialCopy=$targetDataset
+        runInBackground sendAndReceive zfs send "${rawOption[@]}" "$srcItem@$1" -- zfs recv -u -o canmount=noauto -o readonly=on "$targetDataset@$1"
+    fi
+}
+btrfsSendSnapshot() {
+    local plainName copyName
+    plainName=$(btrfsUnbasedName "$1")
+    for copyName in "$1" "$plainName"; do [ -e "$targetSnapshotFolder/$copyName" ] && failWithError "$targetSnapshotFolder/$copyName already exists"; done
+    : >"$(btrfsMarkPath "$targetSnapshotFolder/$1")" || failWithError "cannot mark $targetSnapshotFolder/$1 as receiving"
+    partialCopy="$targetSnapshotFolder/$1"
+    if [ -n "$prevName" ]; then
+        runInBackground sendAndReceive btrfs send -p "$(btrfsFindSnapshotPath "$prevName")" "$srcSnapshotFolder/$1" -- btrfs receive "$targetSnapshotFolder"
+    else
+        runInBackground sendAndReceive btrfs send "$srcSnapshotFolder/$1" -- btrfs receive "$targetSnapshotFolder"
+    fi || return
+    btrfsKeepCopy "$targetSnapshotFolder/$1" "$targetSnapshotFolder/$plainName"
+}
+
+printToTask "Replicating $srcPool/$relPath to $targetPool ($fs)"
+lockReplication "$srcPool/$relPath" "$targetPool"
+targetSnapshots=()  # the target's snapshots
+rawOption=()        # an encrypted zfs dataset is sent as it is, never decrypted
+if [ "$fs" = zfs ]; then
+    srcItem="$srcPool/$relPath" targetDataset="$targetPool/$relPath"
+    mapfile -t srcSnapshots < <(listSnapshots zfs "$srcItem")
+    [[ $(zfs get -H -o value encryption "$srcItem") == @(|off) ]] || rawOption=(-w)
+    hasTarget=false
+    if zfs list -H -o name "$targetDataset" >/dev/null 2>&1; then
+        hasTarget=true
+        mapfile -t targetSnapshots < <(listSnapshots zfs "$targetDataset")
+    fi
+    freeBytes=$(zfs get -Hp -o value available "$targetPool")
+else
+    srcItem="/mnt/$srcPool/$relPath" srcSnapshotFolder="/mnt/$srcPool/.snapshots/$relPath" targetSnapshotFolder="/mnt/$targetPool/.snapshots/$relPath"
+    btrfsMakeSnapshotFolder "$srcPool" "$relPath" || failWithError "create $srcSnapshotFolder"
+    btrfsMakeSnapshotFolder "$targetPool" "$relPath" "$srcPool" || failWithError "create $targetSnapshotFolder"
+    btrfsStartReceiving "/mnt/$targetPool"
+    mapfile -t srcSnapshots < <(listSnapshots btrfs "/mnt/$srcPool" "$relPath")
+    mapfile -t targetSnapshots < <(listSnapshots btrfs "/mnt/$targetPool" "$relPath")
+    freeBytes=$(df -B1 --output=avail "/mnt/$targetPool" | tail -1 | tr -d ' ')
+fi
+declare -A copyNames=() copyOrder=()
+for line in "${targetSnapshots[@]}"; do
+    read -r copyName ids <<<"$line"
+    position=${#copyOrder[@]}
+    for id in $ids; do copyNames[$id]=$copyName copyOrder[$id]=$position; done
+done
+findBase
+if [ "$fs" = zfs ] && $hasTarget; then
+    if [ ${#targetSnapshots[@]} -eq 0 ] && [ "$(zfs list -H -o name -t filesystem -d 1 "$targetDataset" | wc -l)" -gt 1 ]; then
+        failWithError "Only copies of its children are on $targetPool. Delete them there, then replicate again"
+    fi
+    if [ -z "$srcBaseName" ]; then
+        # Only of a copy of this source, never of a dataset of the target's own.
+        [ "$(zfs get -H -o value snapshot-browser:from "$targetDataset")" != "$srcItem" ] ||
+            failWithError "The source dataset has changed by a rewrite, it no longer matches the dataset on $targetPool. Rename $targetDataset and re-send, it will be a full send"
+        failWithError "$targetDataset exists but shares no snapshot with $srcItem"
+    fi
+    if [ ${#rawOption[@]} -gt 0 ] && [ "$(zfs get -H -o value encryption "$targetDataset")" = off ]; then
+        failWithError "The copy on $targetPool is not encrypted, delete it to send an encrypted one"
+    fi
+fi
+pickSnapshots "$targetPool"
+[ ${#namesToSend[@]} -gt 0 ] || takeAutosnap "$suffix"
+if [ "$fs" = zfs ] && ! $hasTarget && [[ $relPath == */* ]]; then
+    zfs create -p "${targetDataset%/*}" || failWithError "create ${targetDataset%/*}"
+fi
+
+prevName=$srcBaseName sentCount=0
+for snapshotName in "${namesToSend[@]}"; do
+    snapshotName=$(findCurrentName "$snapshotName")
+    skipDeletedSnapshot "$snapshotName" && continue
+    if [ -n "$prevName" ]; then
+        printToTask "Sending $snapshotName (changes since $prevName)"
+    else
+        checkFreeSpace "$freeBytes" "$targetPool" "$snapshotName" "${rawOption[@]}"
+        printToTask "Full send of $snapshotName"
+    fi
+    if ! "${fs}SendSnapshot" "$snapshotName"; then
+        dropPartialCopy
+        skipDeletedSnapshot "$snapshotName" && continue
+        failWithError "send/receive of $snapshotName"
+    fi
+    partialCopy="" sentCount=$((sentCount + 1))
+    [ "${takenSnapshot##*[@/]}" = "$snapshotName" ] && takenSnapshot=""
+    printToTask "  received $(btrfsUnbasedName "$snapshotName") on $targetPool"
+    btrfsMarkBase "$snapshotName" "$prevName" "$targetPool"
+    prevName=$snapshotName
+done
+# Tag the copy with where it came from, for the Datasets tab.
+if [ "$fs" = zfs ] && [ "$sentCount" -gt 0 ]; then zfs set snapshot-browser:from="$srcItem" "$targetDataset" || printToTask "Could not tag $targetDataset with its source"; fi
+printToTask "Done: $srcPool/$relPath to $targetPool ($sentCount sent)"

@@ -1,0 +1,136 @@
+#!/bin/bash
+# replicate-remote <zfs|btrfs> <pool> <zfs dataset|-> <rel> <server> <host> <port> <its pool> [<suffix> [<snapshot>]]
+# Sends <pool>/<rel> to <its pool> on a remote server. Which snapshots go is as in scripts/replicate.
+# With no base a full copy goes; zfs also needs one when the newest copy there is gone here, and the old copy is kept
+# there, renamed. The last zfs autosnap sent is held here (tag snapshot-browser:<server>/<its pool>) until the next one is.
+# An encrypted zfs dataset is sent raw: it is never decrypted here.
+set -uo pipefail
+fs=$1 srcPool=$2 rootDataset=$3 relPath=$4 server=$5 host=$6 port=$7 remotePool=$8 suffix=${9:-d} pickedName=${10:-}
+[[ $suffix =~ ^[a-z]+$ ]] || { echo "FAILED: bad suffix $suffix"; exit 1; }
+[[ $server =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "FAILED: bad server name"; exit 1; }
+itemName="$srcPool/$relPath"  # for messages, and the copy's from tag there
+targetName="$server/$remotePool"
+actionText="replicate $itemName to $targetName"
+# shellcheck source-path=SCRIPTDIR source=common
+. "$(dirname "$0")/common"
+# shellcheck source-path=SCRIPTDIR source=remote-ssh
+. "$(dirname "$0")/remote-ssh"
+
+# The server must run the same version and offer a pool of this kind. Sets freeBytes, the space there.
+checkServer() {
+    local poolFs
+    askRemote info
+    [ "$(readField protocol <<<"$answerJson")" = 4 ] || failWithError "$server runs a different version of the plugin; update both"
+    poolFs=$(readField pools "$remotePool" fs <<<"$answerJson")
+    [ -n "$poolFs" ] || failWithError "$server does not offer /mnt/$remotePool to this server (or it is not mounted there)"
+    [ "$poolFs" = "$fs" ] || failWithError "/mnt/$remotePool on $server is $poolFs, not $fs"
+    freeBytes=$(readField pools "$remotePool" free <<<"$answerJson")
+}
+# The send itself. Each part's exit code goes to a file, as a failed send still ends the stream cleanly.
+sendStream() {
+    # The footer counts a copy; were that to end early, cat takes the rest.
+    "${sendCommand[@]}" 2>"$tempPath/send.err" | tee >(sha256sum >"$tempPath/sum") >({ "$progressScript" $$ "$server" "$itemName"; cat; } >/dev/null 2>&1) |
+        runRemote recv "$remotePool" "$relPath" "$1" "$fs" "${targetBaseName:--}" "$itemName" $asideOption >"$tempPath/got" 2>"$tempPath/err"
+    echo "${PIPESTATUS[*]}" >"$tempPath/st"
+}
+# sendSnapshot <snapshot>: send it, as the changes since $prevName if there is one. The copy is kept (commit) only when
+# the size and sha256 that arrived match. False when it was deleted here just before.
+sendSnapshot() {
+    local sendCommand exitCodes checksum sizeBytes
+    if [ "$fs" = zfs ]; then sendCommand=(zfs send "${rawOption[@]}" ${prevName:+-i "@$prevName"} "$srcItem@$1")
+    else sendCommand=(btrfs send -q ${prevName:+-p "$(btrfsFindSnapshotPath "$prevName")"} "$srcSnapshotFolder/$1"); fi
+    rm -f "$tempPath/sum"
+    isShowing=yes
+    runInBackground sendStream "$1"
+    grep -v '^At subvol' "$tempPath/send.err"
+    read -ra exitCodes <"$tempPath/st"
+    if [ "${exitCodes[0]:-1}" != 0 ] && skipDeletedSnapshot "$1"; then isShowing=""; return 1; fi
+    # The server's reason first: a refused receive also stops the send.
+    [ "${exitCodes[2]:-1}" = 0 ] || failWithError "$server could not receive $1: $(explainError "$tempPath/err")"
+    [ "${exitCodes[0]:-1}" = 0 ] || failWithError "${sendCommand[0]} send of $1 failed"
+    # tee's sha256sum may still be writing its line.
+    for _ in {1..50}; do [ -s "$tempPath/sum" ] && break; sleep 0.1; done
+    checksum=$(cut -d' ' -f1 "$tempPath/sum")
+    if [ -z "$checksum" ] || [ "$(readField sha256 <"$tempPath/got")" != "$checksum" ]; then failWithError "send of $1 did not arrive whole $(explainError "$tempPath/err")"; fi
+    sizeBytes=$(readField size <"$tempPath/got")
+    # The pages ask that server again, also when the answer to the commit is lost.
+    touch /var/run/snapshot-browser-remote-sent
+    askRemote commit "$remotePool" "$relPath" "$1" "$sizeBytes" "$checksum"
+    touch /var/run/snapshot-browser-remote-sent
+    isShowing=""
+    "$progressScript" $$ "$server" "$itemName" ok "$sizeBytes"
+    printToTask "  received $(btrfsUnbasedName "$1") on $server ($(numfmt --to=iec "$sizeBytes" 2>/dev/null || echo "$sizeBytes bytes"))"
+}
+# Hold the autosnap just sent, then let go of the one before. Holds with other tags are left alone.
+# On btrfs its name says so (btrfsMarkBase).
+zfsHoldSent() {
+    [ "$fs" = zfs ] && [[ $1 == autosnap_* ]] || return 0
+    local tag="snapshot-browser:$targetName" holdCount heldSnapshot
+    isHeld() { zfs holds -H "$1" | cut -f2 | grep -xF -- "$tag" >/dev/null; }
+    isHeld "$srcItem@$1" || zfs hold "$tag" "$srcItem@$1" || { printToTask "Could not hold $1"; return 0; }
+    while IFS=$'\t' read -r holdCount heldSnapshot; do
+        if [ "$holdCount" != 0 ] && [ "$heldSnapshot" != "$srcItem@$1" ] && isHeld "$heldSnapshot"; then zfs release "$tag" "$heldSnapshot"; fi
+    done < <(zfs list -H -p -o userrefs,name -t snapshot -d 1 "$srcItem")
+}
+
+# What it sends shows in the footer of Unraid's pages, also when it failed.
+progressScript=$(dirname "$0")/moving isShowing=""
+trap '[ -z "$isShowing" ] || "$progressScript" $$ "$server" "$itemName" failed' EXIT
+
+printToTask "Replicating $itemName to $targetName ($host)"
+# The other end drops an uncommitted copy when its next send starts, which must not be one still going.
+lockReplication "$itemName" "$targetName"
+checkServer
+listRemoteCopies
+
+rawOption=()
+if [ "$fs" = zfs ]; then
+    srcItem=$rootDataset/$relPath
+    zfs list -H "$srcItem" >/dev/null 2>&1 || failWithError "no dataset $srcItem"
+    [[ $(zfs get -H -o value encryption "$srcItem") == @(|off) ]] || rawOption=(-w)
+    mapfile -t srcSnapshots < <(listSnapshots zfs "$srcItem")
+else
+    srcItem="/mnt/$srcPool/$relPath" srcSnapshotFolder="/mnt/$srcPool/.snapshots/$relPath"
+    [ -d "$srcItem" ] || failWithError "no subvolume $srcItem"
+    btrfsMakeSnapshotFolder "$srcPool" "$relPath" || failWithError "create $srcSnapshotFolder"
+    mapfile -t srcSnapshots < <(listSnapshots btrfs "/mnt/$srcPool" "$relPath")
+fi
+
+findBase
+asideOption=""
+if [ "$fs" = zfs ] && [ ${#remoteIds[@]} -gt 0 ] && [ "$targetBaseName" != "${copyNames[${remoteIds[-1]}]}" ]; then
+    # zfs only takes changes on top of its newest snapshot. With that one gone here a full copy goes,
+    # and the old copy is renamed there once the new one has arrived.
+    printToTask "The newest snapshot on $targetName, ${copyNames[${remoteIds[-1]}]}, is gone here, so changes can't be added to that copy: sending a full one"
+    asideOption=aside copyNames=()
+    findBase
+fi
+pickSnapshots "$targetName"
+for snapshotName in "${namesToSend[@]}"; do
+    for copyName in "${copyNames[@]}"; do
+        [ "$(btrfsUnbasedName "$snapshotName")" != "$copyName" ] || failWithError "$server already has a different snapshot named $snapshotName (not a copy of this one). Rename or delete one of them"
+    done
+done
+[ ${#namesToSend[@]} -gt 0 ] || takeAutosnap "$suffix"
+
+prevName=$srcBaseName  # its name on the server, $targetBaseName, may differ (renamed since)
+sentCount=0
+for snapshotName in "${namesToSend[@]}"; do
+    snapshotName=$(findCurrentName "$snapshotName")
+    skipDeletedSnapshot "$snapshotName" && continue
+    if [ -n "$prevName" ]; then
+        printToTask "Sending $snapshotName (changes since $prevName)"
+    else
+        checkFreeSpace "$freeBytes" "$server:$remotePool" "$snapshotName" "${rawOption[@]}"
+        printToTask "Full send of $snapshotName"
+    fi
+    sendSnapshot "$snapshotName" || continue
+    sentCount=$((sentCount + 1))
+    if [ -n "$asideOption" ]; then printToTask "  the old copy is kept on $server as $(readField aside <<<"$answerJson")"; asideOption=""; fi
+    zfsHoldSent "$snapshotName"
+    btrfsMarkBase "$snapshotName" "$prevName" "$remotePool"
+    [ "${takenSnapshot##*[@/]}" = "$snapshotName" ] && takenSnapshot=""
+    prevName=$snapshotName targetBaseName=$(btrfsUnbasedName "$snapshotName")
+done
+rm -rf "$tempPath"
+printToTask "Done: $itemName to $server ($sentCount sent)"

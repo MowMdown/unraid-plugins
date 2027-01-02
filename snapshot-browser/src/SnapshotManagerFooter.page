@@ -1,0 +1,5 @@
+Menu="Buttons:197"
+Link="nav-user"
+---
+<?php /* In Unraid's footer, on every page: what goes to a remote server now, or comes from one. */ ?>
+<script src="<?autov('/plugins/snapshot-browser/javascript/footer.js')?>" data-now="<?=time()?>"></script>

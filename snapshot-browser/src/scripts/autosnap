@@ -1,0 +1,105 @@
+#!/usr/bin/php -q
+<?php
+// autosnap [-n|--dry-run] [--job pool/name] [--quiet]
+// Run by cron (--quiet): takes the autosnap_ snapshots that are due and prunes those past their keep counts.
+// The options are in include/shared/cron.php. One run at a time.
+require_once __DIR__.'/../include/shared/core/lib.php';
+beginRun();
+
+if (!$isDryRun && @filesize(LOG) > 2 << 20) @rename(LOG, LOG.'.1');
+takeRunLock('snapshot-browser-autosnap', 'another autosnap run is still going; skipping');
+
+$now = time();
+$jobs = readSchedules()['jobs'];
+$pools = listPools();
+$isFound = false;
+$hasRunFailed = false;
+foreach ($jobs as $job) {
+  $label = poolItemName($job['pool'], $job['rel']);
+  if ($onlyJob === null ? !$job['enabled'] : $label !== $onlyJob) continue;
+  $isFound = true;
+  // Left to sanoid: the schedule is kept, for when it isn't any more.
+  if (isSanoidPool($job['pool'], $pools)) {
+    if ($onlyJob !== null) { writeLogLine("$label: sanoid takes the snapshots of $job[pool]"); $hasRunFailed = true; }
+    continue;
+  }
+  if (isStopping()) { writeLogLine("stopping: $label and the rest skipped"); break; }
+  try {
+    runSnapshotJob($job, $label);
+    reportRunResult("snap:$label", '');
+  } catch (Throwable $error) {
+    writeLogLine("$label: ERROR ".$error->getMessage());
+    reportRunResult("snap:$label", 'Snapshot', $label, $error->getMessage());
+    $hasRunFailed = true;
+  }
+}
+if ($onlyJob !== null && !$isFound) { writeLogLine("no schedule $onlyJob"); exit(1); }
+exit($hasRunFailed ? 1 : 0);
+
+function runSnapshotJob($job, $label) {
+  global $pools, $jobs, $now, $isDryRun, $isQuiet;
+  ['pool' => $pool, 'rel' => $relPath, 'keep' => $keepCounts] = $job;
+  if ($job['gone']) throw new RuntimeException("policy $job[policy] does not exist; nothing taken or pruned");
+  if (!isset($pools[$pool])) throw new RuntimeException('pool not mounted');
+  if ($job['quiet'] && skipSleepingPools("snap:$label", $label, $pools, [$pool])) return;
+  ['fs' => $fs, 'z' => $rootDataset] = $pools[$pool];
+  $items = listPool("/mnt/$pool", $rootDataset, $fs, false);
+  if (!isset($items[$relPath]) || !empty($items[$relPath]['recv'])) throw new RuntimeException($fs == 'zfs' ? 'no such dataset' : 'no such subvolume');
+  // The one named and, with recursive, everything inside it that has no closer schedule.
+  // Not received copies: a snapshot would stop replication into them.
+  $relPaths = [$relPath];
+  if ($job['recursive'])
+    foreach (listSchedulableItems($items, $relPath, readSettings() + ['docker' => findDockerFolder($pool)]) as $childPath) if (findSchedule($jobs, $pool, $childPath)['rel'] === $relPath) $relPaths[] = $childPath;
+
+  // What is due on the one named is taken of all of them, under one name.
+  $duePeriods = listDuePeriods($keepCounts, $items[$relPath]['snaps'], $now);
+  if (isRepeatedHour($now) && ($keepCounts['frequent'] > 0 || $keepCounts['hourly'] > 0)) {
+    $duePeriods = array_diff($duePeriods, ['frequent', 'hourly']);
+    $skipText = 'Snapshot skipped due to daylight saving/standard time shift';
+    writeLogLine("$label: $skipText");
+    // Once for that hour.
+    if (!$isDryRun) notifyFailure('clock:'.date('YmdH', $now), 'warning', 'Snapshot Skipped', $skipText);
+  }
+  $missedCount = 0;
+  foreach ($duePeriods as $period) {
+    $name = autosnapName($now, $period, $fs);
+    $itemPaths = array_values(array_filter($relPaths, fn($itemPath) => !isset($items[$itemPath]['snaps'][$name])));
+    if (!$itemPaths) continue;
+    writeLogLine("$label: take $name".(count($itemPaths) > 1 ? ' ('.count($itemPaths).' '.($fs == 'zfs' ? 'datasets' : 'subvolumes').')' : ''));
+    if (!$isDryRun) $missedCount += takeSnapshots($name, $itemPaths, $pool, $label);
+    // A dry run counts it as taken for the prune below.
+    else foreach ($itemPaths as $itemPath) $items[$itemPath]['snaps'][$name] = [];
+  }
+
+  if ($duePeriods && !$isDryRun) $items = listPool("/mnt/$pool", $rootDataset, $fs, false);
+  // Received copies are their replication schedule's to prune.
+  $expired = fn($snapshots, $protected) => listExpiredSnapshots($keepCounts, listAutosnapTimes(array_filter($snapshots, fn($snapshot) => empty($snapshot['recv']))), $protected);
+  [$prunedCount, $failedCount] = pruneSnapshots($items, $relPaths, $pools, $pool, $expired, $label);
+  $problems = [];
+  if ($missedCount) $problems[] = formatCount($missedCount, 'snapshot').' could not be taken';
+  if ($failedCount) $problems[] = formatCount($failedCount, 'snapshot').' could not be pruned';
+  if ($problems) throw new RuntimeException(implode('; ', $problems));
+  if (!$isQuiet || $duePeriods || $prunedCount) writeLogLine("$label: ok, ".count($duePeriods)." taken, $prunedCount pruned");
+}
+
+// Take snapshot $snapshotName of each of $relPaths, on zfs all at once. Returns how many failed.
+function takeSnapshots($snapshotName, $relPaths, $pool, $label) {
+  global $pools;
+  ['fs' => $fs, 'z' => $rootDataset] = $pools[$pool];
+  checkStopRequest();
+  if ($fs == 'zfs') {
+    [$exitCode, , $errorText] = runCommand(array_merge(['zfs', 'snapshot'], array_map(fn($relPath) => datasetName($rootDataset, $relPath)."@$snapshotName", $relPaths)));
+    if ($exitCode == 0) return 0;
+    if (strpos($errorText, 'out of space') !== false) $errorText = 'Pool is full, no snapshots taken. Free up space or delete snapshots';
+    throw new RuntimeException(trim($errorText) ?: 'zfs snapshot failed');
+  }
+  $missedCount = 0;
+  foreach ($relPaths as $relPath) {
+    checkStopRequest();
+    [$exitCode, , $errorText] = runCommand(['btrfs', 'subvolume', 'snapshot', '-r', rtrim("/mnt/$pool/$relPath", '/'), btrfsSnapshotFolder("/mnt/$pool", $relPath)."/$snapshotName"]);
+    if ($exitCode == 0) continue;
+    writeLogLine("$label: take $snapshotName of ".poolItemName($pool, $relPath).': '.trim($errorText));
+    $missedCount++;
+  }
+  return $missedCount;
+}

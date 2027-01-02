@@ -1,0 +1,9 @@
+#!/usr/bin/php -q
+<?php
+// moving <id> <server> <name> [ok|failed <bytes>]
+// For replicate-remote: reads a copy of what it sends and shows in the footer how much went, or how it ended.
+require_once __DIR__.'/../include/shared/core/footer.php';
+[, $transferId, $server, $name] = $argv;
+if (isset($argv[4])) { showTransferProgress($transferId, $server, $name, true, (int)($argv[5] ?? 0), 0, $argv[4]); exit(0); }
+$addBytes = trackTransfer($server, $name, true, $transferId);
+while (($chunk = fread(STDIN, 1 << 20)) !== false && $chunk !== '') $addBytes(strlen($chunk));

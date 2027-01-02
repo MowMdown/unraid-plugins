@@ -1,0 +1,51 @@
+<?xml version="1.0" standalone="yes"?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name      "wifi-ap">
+<!ENTITY author    "mowmdown">
+<!ENTITY version   "2026.12.27a">
+<!ENTITY md5       "12db4e787a952e9926a7f514092463b4">
+<!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/wifi-ap.plg">
+<!ENTITY plugin    "/boot/config/plugins/&name;">
+<!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&pluginURL;" support="&gitURL;/issues" launch="Settings/NetworkSettings" icon="wifi" min="7.2.0">
+
+<CHANGES>
+###&version;
+- Changing access point settings no longer makes Unraid restart rpcbind, which could leave NFS unregistered
+
+###2026.12.27
+- Initial release
+</CHANGES>
+
+<FILE Name="&plugin;/&name;-&version;.tgz">
+<URL>&gitURL;/releases/download/&name;-&version;/&name;-&version;.tgz</URL>
+<MD5>&md5;</MD5>
+</FILE>
+
+<FILE Run="/bin/bash">
+<INLINE>
+RC=&emhttp;/scripts/rc.wifi-ap
+if [ -x $RC ]; then $RC halt; fi
+rm -rf &emhttp;
+mkdir -p &emhttp;
+tar -C &emhttp; -xzf &plugin;/&name;-&version;.tgz
+chmod +x &emhttp;/scripts/*
+find &plugin; -name '&name;-*' ! -name '&name;-&version;.tgz' -delete
+$RC start
+echo "Open Settings, Network Settings, Wireless for the network name and password."
+echo "&name; &version; installed"
+</INLINE>
+</FILE>
+
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+&emhttp;/scripts/rc.wifi-ap stop
+&emhttp;/scripts/wifi-ap uninstall
+# The settings go too: they hold the password.
+rm -rf &emhttp; &plugin; /var/run/wifi-ap
+echo "&name; removed"
+</INLINE>
+</FILE>
+</PLUGIN>

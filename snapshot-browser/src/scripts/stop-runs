@@ -1,0 +1,59 @@
+#!/bin/bash
+# stop-runs [seconds]: stops everything the plugin has going, so the pools can unmount.
+# SIGTERM first: runs take back their half-received copy, and a task or Diff only has its command stopped and undoes what
+# it did. What is still going after the given seconds (default 20) is killed. The logins to remote servers close last.
+# shellcheck disable=SC2317,SC2329 # called by the trap
+closeLogins() {
+    local socketPath
+    for socketPath in /var/run/snapshot-browser-ssh-*; do
+        [ -S "$socketPath" ] || continue
+        ssh -O exit -o ControlPath="$socketPath" any 2>/dev/null
+        rm -f "$socketPath"
+    done
+}
+trap closeLogins EXIT
+
+scriptsPattern='plugins/snapshot-browser/(include/[.][.]/)?scripts/'
+runPattern="$scriptsPattern(autosnap|autosanoid|autorepl|replicate|restore-remote|remote-serve)"
+taskPattern="${scriptsPattern}(snapshot-browser-task|diff-run)"
+
+# "<pid> <1 when it gets the SIGTERM>" for each of them and everything under them (btrfs send, zfs recv, cp).
+listProcesses() {
+    ps -eww -o pid=,ppid=,args= | awk -v runPattern="$runPattern" -v taskPattern="$taskPattern" '
+        { pid = $1; parent[pid] = $2; isRun[pid] = $0 ~ runPattern; isTask[pid] = $0 ~ taskPattern }
+        END {
+            for (pid in parent) {
+                isOurs = 0; isStopped = isRun[pid]
+                for (ancestor = pid; ancestor in parent; ancestor = parent[ancestor]) {
+                    if (isRun[ancestor] || isTask[ancestor]) isOurs = 1
+                    if (isTask[ancestor] && ancestor != pid) isStopped = 1
+                }
+                if (isOurs) print pid, isStopped
+            }
+        }'
+}
+# Listed before anything stops: one whose parent went first is not found under it any more.
+allPids=() stopPids=()
+while read -r pid isStopped; do
+    allPids+=("$pid")
+    [ "$isStopped" = 1 ] && stopPids+=("$pid")
+done < <(listProcesses)
+[ ${#allPids[@]} -gt 0 ] || exit 0
+[ ${#stopPids[@]} -gt 0 ] && kill -TERM "${stopPids[@]}" 2>/dev/null
+
+isAnyRunning() {
+    local pid
+    for pid in "${allPids[@]}"; do [ -d "/proc/$pid" ] && return; done
+    pgrep -f "$runPattern|$taskPattern" >/dev/null
+}
+endTime=$((SECONDS + ${1:-20}))
+while isAnyRunning; do
+    if [ $SECONDS -ge $endTime ]; then
+        logger -t snapshot-browser "something still going after ${1:-20}s; killing it"
+        while read -r pid isStopped; do allPids+=("$pid"); done < <(listProcesses)
+        kill -KILL "${allPids[@]}" 2>/dev/null
+        break
+    fi
+    sleep 0.2
+done
+exit 0

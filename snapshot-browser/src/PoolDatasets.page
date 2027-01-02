@@ -1,0 +1,7 @@
+Menu="Device:3"
+Title="Datasets"
+Tag="camera"
+Cond="in_array($disks[$name]['type'] ?? '', ['Cache', 'Data']) && preg_match('/^(luks:)?zfs$/', $disks[$name]['fsType'] ?? '') && is_dir('/mnt/'.$name)"
+Markdown="false"
+---
+<?require_once "/usr/local/emhttp/plugins/snapshot-browser/include/shared/core/assets.php"; sbPoolTable(false, $name)?>

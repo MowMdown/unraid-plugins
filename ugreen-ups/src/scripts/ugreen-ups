@@ -1,0 +1,253 @@
+#!/bin/bash
+# UGREEN US3000 UPS daemon: reads the UPS over hidraw (no NUT, no apcupsd)
+# and shuts Unraid down cleanly on a long power loss or low battery.
+# It trusts only AC present, charge and "shutdown imminent": the US3000's
+# charging/discharging flags are wrong (it always says discharging).
+#
+# Usage: ugreen-ups           run the daemon
+#        ugreen-ups status    print the UPS readings once
+
+CFG=/boot/config/plugins/ugreen-ups/settings.cfg
+DIR=/usr/local/emhttp/plugins/ugreen-ups
+LOCK=/var/run/ugreen-ups.lock
+STATE=/var/run/ugreen-ups.state     # read by the settings page
+EVENTS=/var/log/ugreen-ups.log      # power events, newest last
+USB_ID="2b89:ffff"
+HID_ID="0003:00002B89:0000FFFF"
+
+UPS_SHUTDOWN="true"
+UPS_SHUTDOWN_MIN="3"      # minutes on battery, 0 = no time limit
+UPS_SHUTDOWN_PCT="30"     # charge on battery, 0 = no charge limit
+UPS_NOTIFY="true"
+UPS_INTERVAL="5"
+UPS_NUT="false"           # NUT network server for other machines
+UPS_NUT_PORT="3493"
+UPS_NUT_NAME="ups"
+UPS_NUT_USER="monuser"
+UPS_NUT_PASS=""
+UPS_NUT_ALLOW=""          # IPs or CIDRs, empty = everyone
+NUT_CLIENTS=/var/run/ugreen-ups.nutclients
+UPS_REMOTE="false"        # also follow a UPS on another NUT server
+UPS_REMOTE_HOST=""
+UPS_REMOTE_PORT="3493"
+UPS_REMOTE_NAME="ups"
+UPS_REMOTE_USER=""
+UPS_REMOTE_PASS=""
+UPS_REMOTE_MIN="0"        # minutes that UPS is on battery, 0 = only on its LB/FSD
+REMOTE=/var/run/ugreen-ups.remote
+# shellcheck source=/dev/null
+[[ -f $CFG ]] && source "$CFG"
+
+log() { logger "ugreen-ups: $*"; }
+event() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> $EVENTS; log "$*"; }
+notify() {   # notify <normal|warning|alert> <subject> <description>
+  [[ $UPS_NOTIFY == true ]] || return 0
+  /usr/local/emhttp/webGui/scripts/notify -e "UGREEN UPS" -i "$1" -s "$2" -d "$3" >/dev/null 2>&1
+}
+
+# the UPS's USB interface, e.g. 3-6:1.0
+usb_iface() {
+  local d
+  for d in /sys/bus/usb/devices/*; do
+    [[ "$(cat "$d"/idVendor 2>/dev/null):$(cat "$d"/idProduct 2>/dev/null)" == "$USB_ID" ]] && { echo "${d##*/}:1.0"; return; }
+  done
+}
+hidraw() {
+  local h
+  for h in /sys/class/hidraw/hidraw*; do
+    grep -q "HID_ID=$HID_ID" "$h"/device/uevent 2>/dev/null && { echo "/dev/${h##*/}"; return; }
+  done
+}
+nut_holds() { pgrep -x usbhid-ups >/dev/null; }
+
+# find the UPS: "ok /dev/hidrawN", "noups" or "nut"
+find_ups() {
+  local dev iface
+  dev=$(hidraw)
+  [[ -n $dev ]] && { echo "ok $dev"; return; }
+  iface=$(usb_iface)
+  [[ -n $iface ]] || { echo noups; return; }
+  nut_holds && { echo nut; return; }
+  # nothing has the interface: hand it to the kernel's HID driver
+  [[ -e /sys/bus/usb/devices/$iface/driver ]] || echo "$iface" > /sys/bus/usb/drivers/usbhid/bind 2>/dev/null
+  sleep 1
+  dev=$(hidraw)
+  if [[ -n $dev ]]; then echo "ok $dev"; else echo noups; fi
+}
+
+# read the UPS into u[ac] u[good] u[overload] u[imminent] u[charge] u[runtime] u[load] u[limit]
+declare -A u
+read_ups() {
+  local k v out
+  out=$("$DIR"/scripts/ups-read "$1" 2>/dev/null) || return 1
+  u=()
+  while IFS='=' read -r k v; do u[$k]=$v; done <<< "$out"
+  [[ ${u[ac]} =~ ^[01]$ && ${u[charge]} =~ ^[0-9]+$ ]]
+}
+
+if [[ $1 == status ]]; then
+  read -r st dev <<< "$(find_ups)"
+  case $st in
+    ok) read_ups "$dev" || { echo "UPS at $dev does not answer"; exit 1; }
+        for k in ac good overload imminent charge runtime load limit; do echo "$k=${u[$k]}"; done ;;
+    nut) echo "NUT's driver holds the UPS"; exit 1 ;;
+    *) echo "no UGREEN UPS ($USB_ID) found"; exit 1 ;;
+  esac
+  exit 0
+fi
+
+# --- daemon ---
+exec 9>$LOCK
+flock -n 9 || { echo "ugreen-ups: already running!"; exit 1; }
+echo $$ >&9
+nut_pid="" remote_pid=""
+trap '[[ -n $nut_pid ]] && kill "$nut_pid" 2>/dev/null; [[ -n $remote_pid ]] && kill "$remote_pid" 2>/dev/null; rm -f $LOCK $STATE' EXIT
+trap 'exit 0' TERM INT HUP
+
+write_state() {   # write_state <status> [message]
+  {
+    echo "status=$1"
+    echo "message=${2:-}"
+    for k in ac good overload imminent charge runtime load limit; do echo "$k=${u[$k]:-}"; done
+    echo "battery_since=$batt_since"
+    echo "power=$(power)"
+    echo "updated=$EPOCHSECONDS"
+  } > $STATE.tmp && mv $STATE.tmp $STATE
+}
+
+# battery, charging, charged or mains. The UPS's own charging flag is wrong,
+# so charging means the charge rose in the last 10 minutes (on mains it also
+# drifts down a little between top-ups).
+power() {
+  if (( batt_since )); then echo battery
+  elif [[ ${u[charge]} == 100 ]]; then echo charged
+  elif (( EPOCHSECONDS - last_rise < 600 )); then echo charging
+  else echo mains; fi
+}
+
+# NUT server: clients see LB at the shutdown charge (else the UPS's low limit)
+if [[ $UPS_NUT == true ]]; then
+  low=$UPS_SHUTDOWN_PCT; (( low > 0 )) || low=20
+  NUT_PORT=$UPS_NUT_PORT NUT_NAME=$UPS_NUT_NAME NUT_USER=$UPS_NUT_USER NUT_PASS=$UPS_NUT_PASS \
+    NUT_ALLOW=$UPS_NUT_ALLOW NUT_LOW=$low "$DIR"/scripts/nut-server &
+  nut_pid=$!
+fi
+
+# follow a UPS on another NUT server
+if [[ $UPS_REMOTE == true && -n $UPS_REMOTE_HOST ]]; then
+  REMOTE_HOST=$UPS_REMOTE_HOST REMOTE_PORT=$UPS_REMOTE_PORT REMOTE_NAME=$UPS_REMOTE_NAME \
+    REMOTE_USER=$UPS_REMOTE_USER REMOTE_PASS=$UPS_REMOTE_PASS REMOTE_INTERVAL=$UPS_INTERVAL "$DIR"/scripts/nut-client &
+  remote_pid=$!
+fi
+
+# the remote UPS into r[ok] r[status] r[charge] r[runtime] r[model] r[error];
+# a reading older than 30 s counts as none
+declare -A r
+read_remote() {
+  local k v
+  r=()
+  [[ -n $remote_pid && -f $REMOTE ]] || return 1
+  while IFS='=' read -r k v; do r[$k]=$v; done < $REMOTE
+  (( EPOCHSECONDS - ${r[updated]:-0} <= 30 )) || { r[ok]=0; r[error]="no reading for 30 s"; }
+  [[ ${r[ok]} == 1 ]]
+}
+
+log "Info: started (shutdown ${UPS_SHUTDOWN}: ${UPS_SHUTDOWN_MIN} min or ${UPS_SHUTDOWN_PCT} %)"
+batt_since=0 off_reads=0 fails=0 last="" low_sent=0 prev_charge="" last_rise=0 r_since=0 r_low_sent=0
+while true; do
+  reason=""
+  read -r st dev <<< "$(find_ups)"
+  if [[ $st == ok ]] && read_ups "$dev"; then
+    fails=0
+    [[ -n $prev_charge ]] && (( u[charge] > prev_charge )) && last_rise=$EPOCHSECONDS
+    prev_charge=${u[charge]}
+    if [[ ${u[ac]} == 0 ]]; then
+      # two reads in a row, so a glitch is not a power loss
+      (( ++off_reads == 2 )) && {
+        batt_since=$(( EPOCHSECONDS - UPS_INTERVAL ))
+        event "On battery (charge ${u[charge]} %)"
+        notify warning "UPS on battery" "Power lost, charge ${u[charge]} %"
+      }
+    else
+      if (( batt_since )); then
+        event "Power restored after $(( EPOCHSECONDS - batt_since )) s (charge ${u[charge]} %)"
+        notify normal "UPS power restored" "Back on mains, charge ${u[charge]} %"
+      fi
+      off_reads=0 batt_since=0 low_sent=0
+    fi
+
+    if (( batt_since )); then
+      on_min=$(( (EPOCHSECONDS - batt_since) / 60 ))
+      if [[ ${u[imminent]} == 1 ]]; then reason="the UPS reports shutdown imminent"
+      elif (( UPS_SHUTDOWN_PCT > 0 && u[charge] <= UPS_SHUTDOWN_PCT )); then reason="charge ${u[charge]} % is at or below ${UPS_SHUTDOWN_PCT} %"
+      elif (( UPS_SHUTDOWN_MIN > 0 && on_min >= UPS_SHUTDOWN_MIN )); then reason="on battery for $on_min min"
+      fi
+      if [[ -n $reason && $UPS_SHUTDOWN != true ]] && (( ! low_sent )); then
+        low_sent=1
+        event "Shutdown limit reached ($reason), automatic shutdown is off"
+        notify alert "UPS limit reached" "$reason; automatic shutdown is off"
+      fi
+    fi
+    if (( batt_since )); then lst=battery; else lst=online; fi
+    last=ok
+  else
+    u=()
+    [[ $st == ok ]] && st=silent
+    case $st in
+      nut) msg="NUT's driver holds the UPS: disable NUT for it" ;;
+      noups) msg="No UGREEN UPS found" ;;
+      *) msg="The UPS does not answer" ;;
+    esac
+    # say it once; a battery state is kept (never shut down on missing readings)
+    if [[ $last != "$st" ]] && (( ++fails >= 3 )); then
+      event "$msg"
+      [[ $st == silent ]] && notify warning "UPS not answering" "$msg"
+      last=$st
+    fi
+    lst=$st lmsg=$msg
+  fi
+
+  # the remote UPS: FSD or low battery from its server, or on battery too long
+  if read_remote; then
+    rs=" ${r[status]} "
+    if [[ $rs == *" OB "* ]]; then
+      if (( ! r_since )); then
+        r_since=$EPOCHSECONDS
+        event "Remote UPS $UPS_REMOTE_NAME@$UPS_REMOTE_HOST on battery (charge ${r[charge]} %)"
+        notify warning "Remote UPS on battery" "$UPS_REMOTE_NAME@$UPS_REMOTE_HOST lost power, charge ${r[charge]} %"
+      fi
+    elif (( r_since )); then
+      event "Remote UPS power restored after $(( EPOCHSECONDS - r_since )) s"
+      notify normal "Remote UPS power restored" "$UPS_REMOTE_NAME@$UPS_REMOTE_HOST is back on mains"
+      r_since=0 r_low_sent=0
+    fi
+    rreason=""
+    if [[ $rs == *" FSD "* ]]; then rreason="the remote UPS server called a forced shutdown"
+    elif [[ $rs == *" OB "* && $rs == *" LB "* ]]; then rreason="the remote UPS reports low battery"
+    elif (( r_since && UPS_REMOTE_MIN > 0 && (EPOCHSECONDS - r_since) / 60 >= UPS_REMOTE_MIN )); then
+      rreason="the remote UPS is on battery for $(( (EPOCHSECONDS - r_since) / 60 )) min"
+    fi
+    if [[ -n $rreason && $UPS_SHUTDOWN != true ]] && (( ! r_low_sent )); then
+      r_low_sent=1
+      event "Shutdown limit reached ($rreason), automatic shutdown is off"
+      notify alert "Remote UPS limit reached" "$rreason; automatic shutdown is off"
+    fi
+    [[ -z $reason ]] && reason=$rreason
+  fi
+
+  if [[ -n $reason && $UPS_SHUTDOWN == true ]]; then
+    event "Shutting down: $reason"
+    notify alert "UPS shutdown" "Shutting down: $reason"
+    write_state shutdown "$reason"
+    # NUT clients see FSD now; give them up to 15 s to log out first
+    if [[ -n $nut_pid && -s $NUT_CLIENTS ]]; then
+      log "Info: waiting for NUT clients to log out"
+      for _ in {1..15}; do [[ -s $NUT_CLIENTS ]] || break; sleep 1; done
+    fi
+    /sbin/shutdown -h now "ugreen-ups: $reason"
+    # wait here for the system to go down
+    while true; do sleep 60; done
+  fi
+  if [[ $lst == online || $lst == battery ]]; then write_state "$lst"; else write_state "$lst" "$lmsg"; fi
+  sleep "$UPS_INTERVAL" & wait $!
+done

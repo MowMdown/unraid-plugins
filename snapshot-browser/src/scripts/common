@@ -1,0 +1,315 @@
+# shellcheck shell=bash
+# Sourced by replicate, replicate-remote and restore-remote: messages, cleaning up when stopped, and which snapshots go.
+# The script first sets fs (zfs or btrfs) and actionText (what it does, for the syslog).
+# shellcheck disable=SC2154,SC2034 # set or used by the script that sources this
+tempPath=""       # its folder for temporary files
+partialCopy=""    # the copy being received here: a zfs dataset or snapshot, a btrfs path
+takenSnapshot=""  # the autosnap taken for this run, until it is sent
+
+printToTask() { echo "$*"; }  # shown in Unraid's task window
+failWithError() {
+    printToTask "FAILED: $*"
+    logger -t snapshot-browser "$actionText failed: $*"
+    [ -n "$tempPath" ] && rm -rf "$tempPath"
+    exit 1
+}
+[ -e /var/run/snapshot-browser.stopping ] && failWithError "the array is stopping"
+
+# ---- Stopped part way ----
+# Array stopping, plugin removed or task closed: take back the half-received copy and the autosnap taken for this run.
+# Sends run in the background, so a signal is handled at once, not when they end.
+handleStop() {
+    trap - TERM INT HUP
+    printToTask "Stopping: cleaning up"
+    stopBackgroundJob
+    dropPartialCopy
+    if [ -n "$takenSnapshot" ]; then
+        # A send still letting go of it makes the delete fail for a moment.
+        for _ in {1..25}; do deleteSnapshot "$takenSnapshot" && break; sleep 0.2; done
+    fi
+    failWithError "stopped before it finished; nothing was left half done"
+}
+trap handleStop TERM INT HUP
+# runInBackground <function> [args]: run it and wait for it. In a process group of its own, so stopBackgroundJob
+# still finds the send when stop-runs has stopped the shell around it.
+jobPid=""
+runInBackground() {
+    local exitCode
+    set -m
+    "$@" &
+    jobPid=$!
+    set +m
+    wait "$jobPid"
+    exitCode=$?
+    jobPid=""
+    return $exitCode
+}
+# Stop all of it: a pool can't unmount while a send goes on.
+stopBackgroundJob() {
+    [ -n "$jobPid" ] || return 0
+    kill -TERM -- "-$jobPid" 2>/dev/null
+    wait "$jobPid" 2>/dev/null
+    for _ in {1..50}; do kill -0 -- "-$jobPid" 2>/dev/null || return 0; sleep 0.2; done
+    kill -KILL -- "-$jobPid" 2>/dev/null
+}
+deleteSnapshot() {
+    if [ "$fs" = zfs ]; then zfs destroy "$1" 2>/dev/null; else btrfs subvolume delete "$1" >/dev/null 2>&1; fi
+}
+dropPartialCopy() {
+    [ -n "$partialCopy" ] || return 0
+    if [ "$fs" = btrfs ]; then
+        [ -e "$partialCopy" ] && btrfs subvolume delete "$partialCopy" >/dev/null
+        rm -f "$(btrfsMarkPath "$partialCopy")"
+    elif zfs list -H "$partialCopy" >/dev/null 2>&1; then
+        # A dataset made by this receive goes with what it holds. Without its last snapshot one goes back to the one
+        # before, as zfs only receives on top of an unchanged snapshot.
+        if [[ $partialCopy == *@* ]]; then
+            local dataset=${partialCopy%@*}
+            zfs destroy "$partialCopy"
+            zfs rollback "$(zfs list -H -o name -t snapshot -S createtxg -d 1 "$dataset" | head -1)"
+        # Not with copies of its children in it, sent at the same time.
+        elif [ "$(zfs list -H -o name -t filesystem -d 1 "$partialCopy" | wc -l)" -eq 1 ]; then
+            zfs destroy -r "$partialCopy"
+        fi
+    fi
+    partialCopy=""
+}
+# btrfsMarkPath <copy>: the file beside a btrfs copy while it is received. clean-incomplete deletes one that never finished.
+btrfsMarkPath() { echo "${1%/*}/.${1##*/}.receiving"; }
+# btrfsKeepCopy <copy> [<new path>]: a btrfs copy that arrived counts from here on. It is written to disk before
+# its mark goes, or after a power loss it would look whole but hold empty files.
+btrfsKeepCopy() {
+    btrfs filesystem sync "${1%/*}" && { [ "${2:-$1}" = "$1" ] || mv "$1" "$2"; } && rm -f "$(btrfsMarkPath "$1")" && btrfs filesystem sync "${1%/*}"
+}
+# btrfsStartReceiving <pool mount>: clean up after earlier runs, then keep clean-incomplete away until this script ends.
+btrfsStartReceiving() {
+    "$(dirname "$0")/clean-incomplete" "$1"
+    exec 9>/var/run/snapshot-browser-recv.lock
+    flock -s 9
+}
+
+# ---- Snapshots ----
+
+# listSnapshots zfs <dataset> | btrfs <mount> <rel>: the read-only snapshots, oldest first, as "<name> <id>...".
+# The ids are the zfs guid, or the btrfs uuid and, for one received, the received_uuid.
+listSnapshots() {
+    if [ "$1" = zfs ]; then
+        zfs list -H -p -o name,guid -t snapshot -d 1 -s createtxg "$2" | sed 's/^[^@]*@//' | tr '\t' ' '
+        return
+    fi
+    local line snapshotName pattern='received_uuid ([^ ]+) +uuid ([^ ]+) +path (<FS_TREE>/)?(.*)$'
+    while IFS= read -r line; do
+        [[ $line =~ $pattern ]] || continue
+        snapshotName=${BASH_REMATCH[4]#".snapshots/$3/"}
+        # Only those right in .snapshots/<rel>.
+        if [ "$snapshotName" = "${BASH_REMATCH[4]}" ] || [[ $snapshotName == */* ]]; then continue; fi
+        echo "$snapshotName ${BASH_REMATCH[2]} ${BASH_REMATCH[1]#-}"
+    done < <(btrfs subvolume list -u -R -r "$2")
+}
+# btrfsMakeSnapshotFolder <pool> <rel> [<like>]: make .snapshots/<rel>, each new folder with the owner and mode of
+# the matching one under <like> (default: the pool itself), or as Unraid makes a share's folder.
+btrfsMakeSnapshotFolder() {
+    local folderPath="/mnt/$1/.snapshots" modelPath="/mnt/${3:-$1}" part
+    # Another replication may make them at the same time.
+    [ -e "$folderPath" ] || btrfs subvolume create "$folderPath" >/dev/null || [ -e "$folderPath" ] || return 1
+    local IFS=/
+    for part in $2; do
+        folderPath="$folderPath/$part" modelPath="$modelPath/$part"
+        [ -d "$folderPath" ] && continue
+        mkdir "$folderPath" || [ -d "$folderPath" ] || return 1
+        if [ -d "$modelPath" ]; then chown --reference="$modelPath" "$folderPath" && chmod --reference="$modelPath" "$folderPath"
+        else chown nobody:users "$folderPath" && chmod 777 "$folderPath"; fi
+    done
+}
+
+# Find the newest snapshot both ends have, by srcSnapshots, copyNames (id => name on the target) and copyOrder.
+# Sets srcBaseName and targetBaseName, its name on each end, both empty when there is none.
+findBase() {
+    local line snapshotName ids id newestOrder=-1
+    srcBaseName="" targetBaseName=""
+    for line in "${srcSnapshots[@]}"; do
+        read -r snapshotName ids <<<"$line"
+        for id in $ids; do
+            if [ -n "${copyNames[$id]:-}" ] && [ "${copyOrder[$id]}" -gt "$newestOrder" ]; then
+                newestOrder=${copyOrder[$id]} srcBaseName=$snapshotName targetBaseName=${copyNames[$id]}
+            fi
+        done
+    done
+}
+# pickSnapshots <target>: set namesToSend, oldest first: the autosnaps after the base, and $pickedName if one was picked.
+# Other snapshots are not sent: the next autosnap's changes cover them.
+isPickedOlder=""  # the picked one is older than the base, which then stays the base
+pickSnapshots() {
+    local line snapshotName ids id isShared isPastBase="" isPickedFound=""
+    namesToSend=()
+    [ -z "$srcBaseName" ] && isPastBase=true
+    for line in "${srcSnapshots[@]}"; do
+        read -r snapshotName ids <<<"$line"
+        [ "$snapshotName" = "$srcBaseName" ] && isPastBase=true
+        isShared=""
+        for id in $ids; do [ -n "${copyNames[$id]:-}" ] && isShared=true; done
+        if [ "$snapshotName" = "$pickedName" ]; then
+            [ -z "$isShared" ] || { printToTask "Done: $1 already has $pickedName"; rm -rf "$tempPath"; exit 0; }
+            isPickedFound=true
+        fi
+        [ -z "$isShared" ] && [ -n "$isPastBase" ] && { [[ $(btrfsUnbasedName "$snapshotName") == autosnap_* ]] || [ "$snapshotName" = "$pickedName" ]; } && namesToSend+=("$snapshotName")
+    done
+    [ -n "$pickedName" ] || return 0
+    [ -n "$isPickedFound" ] || failWithError "no read-only snapshot $pickedName of $srcItem"
+    for snapshotName in "${namesToSend[@]}"; do [ "$snapshotName" = "$pickedName" ] && return; done
+    # Older than the base: btrfs sends it as the changes from the base; zfs only takes newer ones.
+    [ "$fs" = btrfs ] || failWithError "$1 already has the newer snapshot $srcBaseName, and zfs only takes snapshots newer than the ones it has: $pickedName can't be sent any more"
+    namesToSend=("$pickedName") isPickedOlder=yes
+}
+# Whether it is gone since it was picked. A source that can't be read at all doesn't count.
+isSnapshotDeleted() {
+    if [ "$fs" = zfs ]; then zfs list -H "$srcItem" >/dev/null 2>&1 && ! zfs list -H "$srcItem@$1" >/dev/null 2>&1
+    else [ -d "$srcSnapshotFolder" ] && [ ! -e "$srcSnapshotFolder/$1" ]; fi
+}
+# Where a btrfs snapshot is now: Hold and Release rename it, also during a long send.
+btrfsFindSnapshotPath() {
+    local snapshotName plainName
+    plainName=$(btrfsUnbasedName "$1")
+    for snapshotName in "$(findCurrentName "$1")" "$(findCurrentName "hold_${plainName#autosnap_}")" "$(findCurrentName "autosnap_${plainName#hold_}")" "${plainName#hold_}"; do
+        [ -e "$srcSnapshotFolder/$snapshotName" ] && { echo "$srcSnapshotFolder/$snapshotName"; return; }
+    done
+    echo "$srcSnapshotFolder/$1"
+}
+
+# ---- Bases on btrfs ----
+# What the next send to a pool builds on is named base_<time>_<period>_<pool>[+<pool>], or hold_... while held,
+# so that no schedule prunes it while that pool or server is away (include/btrfs/snapshots.php).
+
+# Its name without the pools: autosnap_<time>_<period>, or hold_... when held.
+btrfsUnbasedName() {
+    if [[ $1 =~ ^(base|hold)_([0-9]{8}-[0-9]{6}_[a-z]+)_. ]]; then
+        if [ "${BASH_REMATCH[1]}" = hold ]; then echo "hold_${BASH_REMATCH[2]}"; else echo "autosnap_${BASH_REMATCH[2]}"; fi
+    else echo "$1"; fi
+}
+# Its name now, which another replication may have changed.
+findCurrentName() {
+    local plainName snapshotPath
+    if [ "$fs" = btrfs ] && [ ! -e "$srcSnapshotFolder/$1" ]; then
+        plainName=$(btrfsUnbasedName "$1")
+        for snapshotPath in "$srcSnapshotFolder/$plainName" "$srcSnapshotFolder/base_${plainName#autosnap_}_"* "$srcSnapshotFolder/${plainName}_"*; do
+            [ -e "$snapshotPath" ] && [ "$(btrfsUnbasedName "${snapshotPath##*/}")" = "$plainName" ] && { echo "${snapshotPath##*/}"; return; }
+        done
+    fi
+    echo "$1"
+}
+# The pools it is the base for, joined with a +.
+btrfsListBasePools() { [ "$(btrfsUnbasedName "$1")" = "$1" ] || echo "${1#*_*_*_}"; }
+# btrfsRenameBase <snapshot> <pools>: rename it to be the base for those.
+btrfsRenameBase() {
+    local newName
+    newName=$(btrfsUnbasedName "$1")
+    [ -z "$2" ] || newName="${newName/#autosnap_/base_}_$2"
+    [ "$newName" = "$1" ] || [ -e "$srcSnapshotFolder/$newName" ] || mv "$srcSnapshotFolder/$1" "$srcSnapshotFolder/$newName" || printToTask "Could not rename $1 to $newName"
+}
+# btrfsMarkBase <snapshot> <the one before> <pool>: it has arrived, so it is the base for <pool> and the one before isn't.
+# SB_SAME is how many targets have a pool of that name: each keeps its base. One replication at a time does this.
+btrfsMarkBase() {
+    flock 7
+    local newName prevName pool=${3##*/} pools snapshotName plainName snapshotPath olderBases=() baseCount wasBase=0
+    if [ "$fs" != btrfs ] || [ -n "$isPickedOlder" ]; then return 0; fi
+    newName=$(btrfsFindSnapshotPath "$1") prevName=$(btrfsUnbasedName "$2")
+    newName=${newName##*/}
+    [[ $(btrfsUnbasedName "$newName") =~ ^autosnap_[0-9]{8}-[0-9]{6}_[a-z]+$ ]] || return 0
+    pools=$(btrfsListBasePools "$newName")
+    if [[ +$pools+ == *"+$pool+"* ]]; then wasBase=1; else btrfsRenameBase "$newName" "${pools:+$pools+}$pool"; fi
+    # Oldest first, as the times in their names sort.
+    while read -r snapshotName; do
+        [ "$(btrfsUnbasedName "$snapshotName")" = "$(btrfsUnbasedName "$newName")" ] && continue
+        [[ +$(btrfsListBasePools "$snapshotName")+ == *"+$pool+"* ]] && olderBases+=("$snapshotName")
+    done < <(for snapshotPath in "$srcSnapshotFolder"/base_* "$srcSnapshotFolder"/hold_*; do echo "${snapshotPath##*/}"; done | sort -t_ -k2)
+    baseCount=${#olderBases[@]}
+    # As many bases as targets: each has its own, so the one before was only this one's.
+    if [ $((baseCount + wasBase)) -ge "${SB_SAME:-1}" ]; then
+        for snapshotName in "${olderBases[@]}"; do
+            plainName=$(btrfsUnbasedName "$snapshotName")
+            [ "${plainName#*_}" = "${prevName#*_}" ] && btrfsReleaseBase "$snapshotName" "$pool" && baseCount=$((baseCount - 1))
+        done
+    fi
+    while [ "$baseCount" -ge "${SB_SAME:-1}" ] && [ "$baseCount" -gt 0 ]; do
+        snapshotName=${olderBases[-1]}
+        unset 'olderBases[-1]'
+        [ -e "$srcSnapshotFolder/$snapshotName" ] || continue
+        btrfsReleaseBase "$snapshotName" "$pool"
+        baseCount=$((baseCount - 1))
+    done
+} 7>/var/run/snapshot-browser-bases.lock
+# btrfsReleaseBase <snapshot> <pool>: it is no longer the base for <pool>.
+btrfsReleaseBase() {
+    local pools
+    pools="+$(btrfsListBasePools "$1")+"
+    pools=${pools/"+$2+"/+}
+    pools=${pools#+}
+    btrfsRenameBase "$1" "${pools%+}"
+}
+# Pass over one that was pruned or renamed during a long send, as the next one's changes cover it.
+# Only the one picked to be sent has to be there. False when it is still here.
+skipDeletedSnapshot() {
+    isSnapshotDeleted "$1" || return
+    [ "$1" != "$pickedName" ] || failWithError "$1 was deleted or renamed here before it could be sent"
+    printToTask "  skipped $1: deleted or renamed here before it could be sent"
+}
+# lockReplication <source> <target>: one at a time for each two, until the script ends.
+lockReplication() {
+    exec 8>"/var/run/snapshot-browser-remote-$(printf '%s' "$1>$2" | md5sum | cut -c1-16).lock"
+    flock -n 8 || failWithError "a replication of $1 to $2 is already running"
+}
+# takeAutosnap <suffix>: take one now, to be sent. Named as autosnapName() in schedules.php does.
+takeAutosnap() {
+    local snapshotName period
+    if [ "$fs" = zfs ]; then
+        case $1 in
+            f) period=frequently ;; h) period=hourly ;; d) period=daily ;;
+            w) period=weekly ;; m) period=monthly ;; y) period=yearly ;;
+            *) failWithError "bad suffix $1" ;;
+        esac
+        while snapshotName="autosnap_$(date +%Y-%m-%d_%H:%M:%S)_$period"; ! zfs snapshot "$srcItem@$snapshotName"; do
+            zfs list -H "$srcItem@$snapshotName" >/dev/null 2>&1 || failWithError "snapshot $srcItem@$snapshotName"
+            sleep 1  # another replication took one this very second
+        done
+        takenSnapshot="$srcItem@$snapshotName"
+    else
+        while snapshotName="autosnap_$(date +%Y%m%d-%H%M%S)_$1"; ! btrfs subvolume snapshot -r "$srcItem" "$srcSnapshotFolder/$snapshotName" >/dev/null; do
+            [ -e "$srcSnapshotFolder/$snapshotName" ] || failWithError "snapshot $srcSnapshotFolder/$snapshotName"
+            sleep 1
+        done
+        takenSnapshot="$srcSnapshotFolder/$snapshotName"
+        btrfs filesystem sync "/mnt/$srcPool"
+    fi
+    printToTask "Took $snapshotName"
+    namesToSend=("$snapshotName")
+}
+
+# ---- Space ----
+# Only a full copy is checked: how big the changes are is not known before they are sent.
+
+# readFullSize <snapshot> [zfs send flags]: the bytes a full send of it holds.
+readFullSize() {
+    local snapshotName=$1 subvolId; shift
+    if [ "$fs" = zfs ]; then
+        zfs send -nP "$@" "$srcItem@$snapshotName" 2>/dev/null | awk '$1 == "size" { print $2 }'
+        return
+    fi
+    subvolId=$(btrfs subvolume show "$srcSnapshotFolder/$snapshotName" 2>/dev/null | awk '/Subvolume ID:/ { print $3 }')
+    [ -n "$subvolId" ] && btrfs qgroup show --raw "/mnt/$srcPool" 2>/dev/null | awk -v q="0/$subvolId" '$1 == q { print $2 }'
+}
+# btrfs sizes come from quotas: turn them on if off, and wait for btrfs to finish counting.
+btrfsEnableQuota() {
+    if ! btrfs qgroup show "$1" >/dev/null 2>&1; then
+        printToTask "Turning on btrfs quotas on $1 to size the copy (one-time count, can take a while)"
+        btrfs quota enable "$1" || return
+    fi
+    btrfs quota rescan -W "$1" >/dev/null 2>&1
+}
+# checkFreeSpace <free bytes> <where> <snapshot> [zfs send flags]: fail when a full copy of it would not fit.
+checkFreeSpace() {
+    local freeBytes=$1 targetName=$2 neededBytes; shift 2
+    [ "$fs" = btrfs ] && btrfsEnableQuota "/mnt/$srcPool"
+    neededBytes=$(readFullSize "$@")
+    if [ -z "$neededBytes" ] || [ -z "$freeBytes" ] || [ "$freeBytes" = 0 ]; then printToTask "Could not size the copy; sending anyway"; return; fi
+    [ "$neededBytes" -lt "$freeBytes" ] || failWithError "not enough space on $targetName: needs $(numfmt --to=iec "$neededBytes"), $(numfmt --to=iec "$freeBytes") free"
+}

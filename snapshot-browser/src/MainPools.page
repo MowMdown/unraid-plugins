@@ -1,0 +1,29 @@
+Menu="Buttons:198"
+Link="nav-user"
+Cond="strtok($_SERVER['REQUEST_URI'], '?') == '/Main'"
+---
+<?php
+// Additions to Unraid's Main page (the Cond above): a line under each pool and the array that opens its snapshots.
+// It shares the page with other plugins, so it takes the pools from Unraid's $disks and doesn't load lib.php.
+require_once '/usr/local/emhttp/plugins/snapshot-browser/include/shared/core/assets.php';
+$sbSettings = @json_decode(@file_get_contents('/boot/config/plugins/snapshot-browser/settings.json'), true);
+$sbMain = ['pools' => [], 'disks' => [], 'display' => []];
+$sbDisks = ($sbSettings['main'] ?? true) ? $disks ?? [] : [];
+foreach ($sbDisks as $sbDisk) {
+  $sbFs = preg_replace('/^luks:/', '', $sbDisk['fsType'] ?? '');
+  $sbGroup = ['Cache' => 'pools', 'Data' => 'disks'][$sbDisk['type'] ?? ''] ?? null;
+  // A subpool (<pool>~special...) is part of its pool.
+  if ($sbGroup && strpos($sbDisk['name'], '~') === false
+      && ($sbDisk['fsStatus'] ?? '') == 'Mounted' && in_array($sbFs, ['btrfs', 'zfs']))
+    $sbMain[$sbGroup][$sbDisk['name']] = $sbFs;
+}
+foreach (['text', 'warning', 'critical'] as $sbField) $sbMain['display'][$sbField] = (int)($display[$sbField] ?? 0);
+if ($sbMain['pools'] || $sbMain['disks']):
+?>
+<script>
+window.sbMain = <?=json_encode($sbMain, JSON_HEX_TAG)?>;
+</script>
+<?php
+  sbLoadAssets('dialogs', 'pool-table', 'pool-actions', 'main');
+endif;
+?>

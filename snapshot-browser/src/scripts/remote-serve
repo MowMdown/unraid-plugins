@@ -1,0 +1,478 @@
+#!/usr/bin/php -q
+<?php
+// remote-serve <server name>: the receiving end of replication. sshd runs only this for that server's key,
+// with the request in SSH_ORIGINAL_COMMAND, each argument URL-encoded:
+//   info                                            who we are, the pools offered
+//   list      <pool> <rel>                          the received snapshots of one, with ids
+//   recv      <pool> <rel> <snap> <fs> <parent|-> <from> [aside]  receive a send stream (stdin)
+//                                                   (aside: zfs, a full copy to take the old one's place)
+//   commit    <pool> <rel> <snap> <size> <sha256>   keep it, if it all arrived
+//   get       <pool> <rel> <snap> [<parent>]        send one back (stdout)
+//   delete    <pool> <rel> <snap>                   prune one (never the newest)
+//   inventory [refresh|prune|restore]               every copy this server sent here (and what for, for the syslog)
+// <rel> is the sender's own name for it. Copies land under the sender's name, tagged <server>:<its pool>/<rel>:
+//   btrfs: /mnt/<pool>/.snapshots/<server>/<rel>/<snap>, the tag in .snapshot-browser-from
+//   zfs:   <pool>/<server>/<rel>@<snap>, read-only and unmounted, the tag in snapshot-browser:from
+define('SNAPSHOT_BROWSER_CLI', 1);
+const QUIET_FOR = 600;  // seconds without data before the sender counts as gone
+require_once __DIR__.'/../include/shared/core/lib.php';
+
+function exitWithError($message) { fwrite(STDERR, "snapshot-browser: $message\n"); exit(1); }
+function sendAnswer($data) { echo json_encode($data, JSON_UNESCAPED_SLASHES), "\n"; exit(0); }
+set_exception_handler(fn($error) => exitWithError($error->getMessage()));  // a failed runOrFail()
+// Write to the syslog here what the sender asked for.
+function writeSyslog($text) { runCommand(['logger', '-t', 'snapshot-browser', '--', "$GLOBALS[peer]: $text"]); }
+function isDataset($dataset) { return runCommand(['zfs', 'list', '-H', $dataset])[0] == 0; }
+
+$peer = $argv[1] ?? '';
+$acceptedServer = isServerName($peer) ? findAcceptedServer($peer) : null;
+if (!$acceptedServer || !$acceptedServer['enabled']) exitWithError('this server is not accepting copies from you');
+recordLogin($peer);
+if (file_exists(STOPPING)) exitWithError('the array is stopping here; try again later');
+$pools = listPools();
+$pool = $fs = $rootDataset = $rootPath = '';  // the pool this request is for (selectPool)
+$isStaged = false;               // the copy worked on is at zfsStagingDataset(rel)
+
+$args = array_map('rawurldecode', preg_split('/\s+/', trim((string)getenv('SSH_ORIGINAL_COMMAND'))));
+$request = array_shift($args);
+if ($request === 'info') {
+  writeSyslog('check connection and pools');
+  serveInfo();
+}
+if ($request === 'inventory') {
+  writeSyslog(['refresh' => 'refresh snapshots', 'prune' => 'check snapshots before pruning there',
+    'restore' => 'list snapshots to restore'][$args[0] ?? ''] ?? 'list snapshots');
+  serveInventory();
+}
+// Everything else names the pool first, then the copy.
+selectPool((string)array_shift($args));
+$relPath = checkRelPath(array_shift($args) ?? '');
+if ($request === 'list') {
+  writeSyslog("compare snapshots of $relPath on $pool");
+  serveList($relPath);
+}
+$snapshotName = checkSnapshotName(array_shift($args) ?? '');
+// A commit is the end of a recv, so not said.
+$noteFormat = ['recv' => 'receive %s on %s', 'get' => 'send back %s from %s', 'delete' => 'prune %s on %s'][$request] ?? null;
+if ($noteFormat) writeSyslog(sprintf($noteFormat, "$relPath@$snapshotName", $pool));
+// Each of these answers and exits.
+switch ($request) {
+case 'recv':   serveReceive($relPath, $snapshotName, $args);
+case 'commit': serveCommit($relPath, $snapshotName, $args);
+case 'get':    serveGet($relPath, $snapshotName, isset($args[0]) ? checkSnapshotName($args[0]) : '');
+case 'delete': serveDelete($relPath, $snapshotName);
+}
+exitWithError('unknown request');
+
+// Use one of the pools offered to the sender. Only a mounted one: otherwise /mnt/<pool> is a folder in RAM.
+function selectPool($pickedPool) {
+  global $acceptedServer, $pools, $pool, $fs, $rootDataset, $rootPath;
+  if (!in_array($pickedPool, $acceptedServer['pools'], true)) exitWithError("$pickedPool is not offered to you here");
+  if (!isset($pools[$pickedPool])) exitWithError("$pickedPool is not mounted here right now");
+  $pool = $pickedPool; $fs = $pools[$pickedPool]['fs']; $rootDataset = $pools[$pickedPool]['z']; $rootPath = "/mnt/$pickedPool";
+}
+function checkRelPath($text) {
+  if (!isValidName((string)$text)) exitWithError(NAME_RULE);
+  return $text;
+}
+function checkSnapshotName($text) {
+  if (!isValidSnapshot((string)$text) || strlen($text) > 200) exitWithError('bad snapshot name');
+  return $text;
+}
+function zfsReceivedDataset($relPath) { global $rootDataset, $peer; return "$rootDataset/$peer/$relPath"; }
+function btrfsReceivedFolder($relPath) { global $rootPath, $peer; return "$rootPath/.snapshots/$peer/$relPath"; }
+// The file beside a btrfs copy until it is committed: "<size> <sha256>" once it has all been received.
+function btrfsMarkPath($relPath, $snapshotName) { return btrfsReceivedFolder($relPath)."/.$snapshotName.receiving"; }
+
+// The sender's finished copies: rel => [snapshot => id, oldest first]. The id is the zfs guid or btrfs received_uuid.
+// A listing that fails is an error, not "none": the sender prunes by what is here.
+function listReceived($onlyRelPath = null) {
+  global $fs;
+  return $fs == 'zfs' ? zfsListReceived($onlyRelPath) : btrfsListReceived($onlyRelPath);
+}
+function zfsListReceived($onlyRelPath) {
+  global $rootDataset, $peer;
+  $parentDataset = $onlyRelPath === null ? "$rootDataset/$peer" : zfsReceivedDataset($onlyRelPath);
+  if (!isDataset($parentDataset)) return [];
+  $copies = [];
+  $listCommand = ['zfs', 'list', '-H', '-p', '-o', 'name,guid,snapshot-browser:pending', '-t', 'snapshot', '-s', 'createtxg'];
+  foreach (splitLines(runOrFail(array_merge($listCommand, $onlyRelPath === null ? ['-r'] : ['-d', '1'], [$parentDataset]))) as $line) {
+    [$name, $guid, $pending] = explode("\t", $line, 3);
+    [$dataset, $snapshotName] = explode('@', $name, 2);
+    if ($pending === '-' && $dataset !== "$rootDataset/$peer") $copies[relativeName("$rootDataset/$peer", $dataset)][$snapshotName] = $guid;
+  }
+  return $copies;
+}
+function btrfsListReceived($onlyRelPath) {
+  global $rootPath, $peer;
+  $copies = [];
+  foreach (btrfsListSubvolumes($rootPath, ['-u', '-R', '-r']) as $path => $subvol) {
+    if ($subvol['received_uuid'] == '-' || !preg_match('#^\.snapshots/'.preg_quote($peer, '#').'/(.+)/([^/]+)$#', $path, $match)) continue;
+    [, $relPath, $snapshotName] = $match;
+    if (($onlyRelPath === null || $relPath === $onlyRelPath) && !file_exists(btrfsMarkPath($relPath, $snapshotName))) $copies[$relPath][$snapshotName] = $subvol['received_uuid'];
+  }
+  return $copies;
+}
+// Just the names, as text: PHP makes 2024 a number.
+function listSnapshotNames($snapshots) { return array_map('strval', array_keys($snapshots)); }
+// The tag that says where rel's copies came from, '' when none.
+function readSrcTag($relPath) {
+  global $fs;
+  if ($fs == 'zfs') return zfsGetProperty(zfsReceivedDataset($relPath), 'snapshot-browser:from')[0];
+  return trim((string)@file_get_contents(btrfsReceivedFolder($relPath).'/.snapshot-browser-from'));
+}
+// The finished copies of rel if they are the sender's, else none: it never builds on or prunes what is not its own.
+function listSenderCopies($relPath) {
+  global $peer;
+  return strpos(readSrcTag($relPath), "$peer:") === 0 ? listReceived($relPath)[$relPath] ?? [] : [];
+}
+// Whether rel here is something without a tag: a share of this server, its snapshots, or copies from its own pools.
+function isRelPathUsed($relPath) {
+  global $fs, $rootPath, $peer;
+  if ($fs == 'zfs') return isDataset(zfsReceivedDataset($relPath));
+  return file_exists("$rootPath/$peer/$relPath") || hasCopies($relPath);
+}
+// Whether there are snapshots at rel. One that was cut off doesn't count.
+function hasCopies($relPath) {
+  global $fs;
+  if ($fs == 'zfs') return isDataset(zfsReceivedDataset($relPath));
+  foreach (@scandir(btrfsReceivedFolder($relPath)) ?: [] as $name) {
+    // A subvolume root is inode 256.
+    if ($name[0] !== '.' && @fileinode(btrfsReceivedFolder($relPath)."/$name") === 256 && !file_exists(btrfsMarkPath($relPath, $name))) return true;
+  }
+  return false;
+}
+// Whether rel is a dataset made only to hold copies of what is inside it.
+function hasOnlyChildren($relPath) {
+  global $fs;
+  $countType = fn($type) => count(splitLines(runCommand(['zfs', 'list', '-H', '-o', 'name', '-t', $type, '-d', '1', zfsReceivedDataset($relPath)])[1]));
+  return $fs == 'zfs' && $countType('snapshot') == 0 && $countType('filesystem') > 1;
+}
+// Copies of rel that arrived but were never committed, as the sender was cut off before it could.
+function listUncommitted($relPath) {
+  global $fs;
+  $snapshots = [];
+  if ($fs == 'zfs') {
+    [$exitCode, $output] = runCommand(['zfs', 'list', '-H', '-o', 'name,snapshot-browser:pending', '-t', 'snapshot', '-d', '1', zfsReceivedDataset($relPath)]);
+    foreach ($exitCode == 0 ? splitLines($output) : [] as $line) {
+      [$name, $pending] = explode("\t", $line, 2);
+      if ($pending !== '-') $snapshots[] = explode('@', $name, 2)[1];
+    }
+    return $snapshots;
+  }
+  foreach (glob(btrfsReceivedFolder($relPath).'/.*.receiving') ?: [] as $markPath)
+    if (filesize($markPath) > 0) $snapshots[] = substr(basename($markPath), 1, -strlen('.receiving'));
+  return $snapshots;
+}
+// Where a full copy is received until it is complete, under a name no sender can ask for.
+function zfsStagingDataset($relPath) { return dirname(zfsReceivedDataset($relPath)).'/.'.basename($relPath).'.receiving'; }
+function zfsDeleteStaging($relPath) {
+  if (isDataset(zfsStagingDataset($relPath))) runCommand(['zfs', 'destroy', '-r', zfsStagingDataset($relPath)]);
+}
+// Put the staged full copy in rel's place. The old copy is only renamed, and copies of datasets inside rel stay.
+// Returns the old one's new name.
+function zfsSwapReceived($relPath, $snapshotName) {
+  $srcTag = readSrcTag($relPath);
+  $oldRelPath = $relPath.'.old-'.timeStamp();
+  // Its tag follows its name first, so it never passes for the new copy.
+  runOrFail(['zfs', 'set', "snapshot-browser:from=".$srcTag.substr($oldRelPath, strlen($relPath)), zfsReceivedDataset($relPath)]);
+  [$exitCode, , $errorText] = runCommand(['zfs', 'rename', zfsReceivedDataset($relPath), zfsReceivedDataset($oldRelPath)]);
+  if ($exitCode == 0) {
+    [$exitCode, , $errorText] = runCommand(['zfs', 'set', "snapshot-browser:from=$srcTag", zfsStagingDataset($relPath)]);
+    if ($exitCode == 0) [$exitCode, , $errorText] = runCommand(['zfs', 'rename', zfsStagingDataset($relPath), zfsReceivedDataset($relPath)]);
+    if ($exitCode != 0) runCommand(['zfs', 'rename', zfsReceivedDataset($oldRelPath), zfsReceivedDataset($relPath)]);
+  }
+  if ($exitCode != 0) {
+    runCommand(['zfs', 'set', "snapshot-browser:from=$srcTag", zfsReceivedDataset($relPath)]);
+    zfsDeleteStaging($relPath);
+    exitWithError("cannot rename the old copy of $relPath, nothing changed: ".trim($errorText));
+  }
+  runOrFail(['zfs', 'inherit', 'snapshot-browser:pending', zfsReceivedDataset($relPath)."@$snapshotName"]);
+  foreach (splitLines(runCommand(['zfs', 'list', '-H', '-o', 'name', '-d', '1', zfsReceivedDataset($oldRelPath)])[1]) as $dataset)
+    if ($dataset !== zfsReceivedDataset($oldRelPath)) runCommand(['zfs', 'rename', $dataset, zfsReceivedDataset($relPath).'/'.basename($dataset)]);
+  return $oldRelPath;
+}
+// Delete one copy, and a btrfs one's receiving mark.
+function deleteCopy($relPath, $snapshotName) {
+  global $fs, $isStaged;
+  if ($isStaged) { zfsDeleteStaging($relPath); return; }
+  if ($fs == 'zfs') {
+    // A dataset made by this receive goes whole, unless copies of its children are in it.
+    [$exitCode, $output] = runCommand(['zfs', 'list', '-H', '-o', 'name', '-t', 'filesystem,snapshot', '-d', '1', zfsReceivedDataset($relPath)]);
+    runCommand($exitCode == 0 && splitLines($output) == [zfsReceivedDataset($relPath), zfsReceivedDataset($relPath)."@$snapshotName"] ? ['zfs', 'destroy', '-r', zfsReceivedDataset($relPath)] : ['zfs', 'destroy', zfsReceivedDataset($relPath)."@$snapshotName"]);
+    return;
+  }
+  // The mark stays if the delete fails, so a later receive tries again.
+  if (is_dir(btrfsReceivedFolder($relPath)."/$snapshotName") && runCommand(['btrfs', 'subvolume', 'delete', btrfsReceivedFolder($relPath)."/$snapshotName"])[0] != 0) return;
+  @unlink(btrfsMarkPath($relPath, $snapshotName));
+}
+
+// ---- Requests ----
+
+// The pools offered that are mounted now.
+function serveInfo() {
+  global $acceptedServer, $pools, $peer;
+  $offeredPools = [];
+  foreach ($acceptedServer['pools'] as $offeredPool) if (isset($pools[$offeredPool])) $offeredPools[$offeredPool] = ['fs' => $pools[$offeredPool]['fs'], 'free' => @disk_free_space("/mnt/$offeredPool")];
+  sendAnswer(['protocol' => REMOTE_PROTOCOL, 'you' => $peer, 'host' => gethostname(), 'pools' => (object)$offeredPools]);
+}
+// What the sender has here, pool by pool. missing: pools offered but not mounted, so their copies are unknown.
+function serveInventory() {
+  global $acceptedServer, $pools, $peer, $fs;
+  $copiesByPool = $missingPools = [];
+  foreach ($acceptedServer['pools'] as $offeredPool) {
+    if (!isset($pools[$offeredPool])) { $missingPools[] = $offeredPool; continue; }
+    selectPool($offeredPool);
+    $copies = [];
+    foreach (listReceived() as $relPath => $snapshots) {
+      $srcTag = readSrcTag((string)$relPath);
+      if (strpos($srcTag, "$peer:") !== 0) continue;
+      $copies[$relPath] = ['from' => substr($srcTag, strlen($peer) + 1), 'snaps' => listSnapshotNames($snapshots), 'ids' => (object)$snapshots];
+    }
+    ksort($copies, SORT_NATURAL | SORT_FLAG_CASE);
+    if ($copies) $copiesByPool[$offeredPool] = ['fs' => $fs, 'copies' => $copies];
+  }
+  sendAnswer(['protocol' => REMOTE_PROTOCOL, 'pools' => (object)$copiesByPool, 'missing' => $missingPools]);
+}
+function serveList($relPath) {
+  global $fs;
+  $receivedIds = listSenderCopies($relPath);
+  sendAnswer(['fs' => $fs, 'snaps' => listSnapshotNames($receivedIds), 'ids' => (object)$receivedIds]);
+}
+
+// Receive a copy; $args are <fs> <parent|-> <from> [aside]. It counts only after a commit with the same size and sha256:
+// a cut connection can look like a normal end of input here.
+function serveReceive($relPath, $snapshotName, $args) {
+  global $fs, $pool, $peer;
+  [$srcFs, $parentName, $srcTag, $isAside] = $args + ['', '-', '', ''];
+  if ($srcFs !== $fs) exitWithError("$pool here is $fs; a ".($srcFs ?: '?').' copy cannot go there');
+  $parentName = $parentName === '-' ? '' : checkSnapshotName($parentName);
+  $srcTag = "$peer:".checkRelPath($srcTag);
+  $isAside = $fs == 'zfs' && $parentName === '' && $isAside === 'aside';
+  // Only into a rel with this source's copies or nothing yet, never beside a share of this server or another source's copies.
+  $currentTag = readSrcTag($relPath);
+  if ($currentTag !== $srcTag && !hasCopies($relPath)) $currentTag = ''; // its last copy is gone
+  if ($currentTag !== $srcTag && hasOnlyChildren($relPath)) exitWithError("Only copies of its children are on $pool. Delete them there, then replicate again");
+  if ($currentTag !== '' && $currentTag !== $srcTag) exitWithError("$relPath on $pool here holds copies of something else; send it to another pool there, or remove them on this server");
+  if ($currentTag === '' && isRelPathUsed($relPath)) exitWithError("$relPath on $pool here is in use by this server (a share or its snapshots); send it to another pool there");
+  // Left by an earlier try that was cut off. The sender runs one replication of a rel at a time, so it can go.
+  foreach (listUncommitted($relPath) as $oldName) deleteCopy($relPath, $oldName);
+  if ($fs == 'zfs') zfsDeleteStaging($relPath);
+  $receivedIds = listReceived($relPath)[$relPath] ?? [];
+  if (isset($receivedIds[$snapshotName]) && !$isAside) exitWithError("$relPath@$snapshotName is already here");
+  if ($parentName !== '' && !isset($receivedIds[$parentName])) exitWithError("$relPath@$parentName is not here, so changes since it cannot be received");
+  $receiveCommand = $fs == 'zfs' ? zfsPrepareReceive($relPath, $snapshotName, $parentName, $isAside) : btrfsPrepareReceive($relPath, $snapshotName);
+  [$size, $checksum] = receiveStream($receiveCommand, $relPath, $snapshotName);
+  try { markPending($relPath, $snapshotName, "$size $checksum", $srcTag); }
+  catch (RuntimeException $error) { deleteCopy($relPath, $snapshotName); throw $error; }
+  sendAnswer(['size' => $size, 'sha256' => $checksum]);
+}
+// zfsPrepareReceive and btrfsPrepareReceive make ready for a receive and return its command.
+function zfsPrepareReceive($relPath, $snapshotName, $parentName, $isAside) {
+  global $rootDataset, $isStaged;
+  $dataset = zfsReceivedDataset($relPath);
+  $receiveCommand = ['zfs', 'recv', '-u', '-o', 'canmount=noauto', '-o', 'readonly=on'];
+  if (isDataset($dataset)) {
+    if ($parentName !== '') {
+      // Dropping an uncommitted copy leaves its changes, and zfs only receives onto an unchanged snapshot.
+      // While it is read-only nobody else changed it.
+      if (zfsGetProperty($dataset, 'readonly')[0] === 'on') runCommand(['zfs', 'rollback', "$dataset@$parentName"]);
+      return ['zfs', 'recv', '-u', "$dataset@$snapshotName"];
+    }
+    if (!$isAside) exitWithError("$dataset already exists here; it can only take changes since a snapshot it has");
+    $isStaged = true;
+    return array_merge($receiveCommand, [zfsStagingDataset($relPath)."@$snapshotName"]);
+  }
+  if ($parentName !== '') exitWithError("$dataset is not here");
+  // Its parents get canmount=off: a folder at the top of the pool would show up as a share.
+  $parentDataset = $rootDataset;
+  foreach (explode('/', relativeName($rootDataset, dirname($dataset))) as $part) {
+    $parentDataset .= "/$part";
+    if (!isDataset($parentDataset)) runOrFail(['zfs', 'create', '-o', 'canmount=off', $parentDataset]);
+  }
+  return array_merge($receiveCommand, ["$dataset@$snapshotName"]);
+}
+function btrfsPrepareReceive($relPath, $snapshotName) {
+  global $rootPath, $lock;
+  $folderPath = btrfsReceivedFolder($relPath);
+  if (!is_dir("$rootPath/.snapshots")) runOrFail(['btrfs', 'subvolume', 'create', "$rootPath/.snapshots"]);
+  if (!is_dir($folderPath) && !@mkdir($folderPath, 0755, true)) exitWithError("cannot create $folderPath");
+  // Earlier tries that were cut off, also received copies that were never committed.
+  runCommand([__DIR__.'/clean-incomplete', $rootPath]);
+  foreach ([$snapshotName, btrfsUnbasedName($snapshotName)] as $name) if (file_exists("$folderPath/$name")) exitWithError("$folderPath/$name already exists");
+  // Held shared until this ends, as in scripts/replicate, so clean-incomplete leaves this receive alone.
+  $lock = fopen('/var/run/snapshot-browser-recv.lock', 'c');
+  flock($lock, LOCK_SH);
+  if (@file_put_contents(btrfsMarkPath($relPath, $snapshotName), '') === false) exitWithError("cannot mark $folderPath/$snapshotName as receiving");
+  return ['btrfs', 'receive', '-q', $folderPath];
+}
+// Feed the stream on stdin to $receiveCommand. Returns its size and sha256.
+function receiveStream($receiveCommand, $relPath, $snapshotName) {
+  global $peer, $pool;
+  $addBytes = trackTransfer($peer, poolItemName($pool, $relPath), false);
+  $process = proc_open($receiveCommand, [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => STDERR], $pipes);
+  if (!is_resource($process)) exitWithError("cannot run $receiveCommand[0]");
+  // The sender is gone or the array is stopping: stop the receive and take back what it made.
+  $stopReceive = function($reason) use ($process, $pipes, $relPath, $snapshotName, $addBytes) {
+    @fclose($pipes[0]);
+    proc_terminate($process);
+    proc_close($process);
+    deleteCopy($relPath, $snapshotName);
+    $addBytes(0, 'failed');
+    if (file_exists(STOPPING)) exitWithError('its array is stopping');
+    notifyReceiveFailed($relPath, $snapshotName, $reason);
+    exit(1);
+  };
+  handleHangup(fn() => $stopReceive('the sender stopped, or the connection was lost'));
+  $input = fopen('php://stdin', 'rb');
+  $hash = hash_init('sha256');
+  $size = 0;
+  $isOk = true;
+  while ($isOk && !feof($input)) {
+    // A sender that lost its power says nothing any more, and its next try needs this copy gone.
+    $readyInputs = [$input];
+    $none = null;
+    $readyCount = @stream_select($readyInputs, $none, $none, QUIET_FOR);
+    if ($readyCount === 0) $stopReceive('nothing received for 10 minutes, dropped the unfinished copy');
+    if (!$readyCount) continue;  // a signal came
+    if (($chunk = fread($input, 1 << 20)) === false || $chunk === '') break;
+    hash_update($hash, $chunk);
+    $size += strlen($chunk);
+    $addBytes(strlen($chunk));
+    $isOk = writeAll($pipes[0], $chunk);
+  }
+  fclose($pipes[0]);
+  $exitCode = proc_close($process);
+  // A hang-up must not take the copy away now: its mark keeps it out of use until the commit.
+  handleHangup(SIG_IGN);
+  if ($exitCode != 0 || !$isOk || $size == 0) {
+    deleteCopy($relPath, $snapshotName);
+    $addBytes(0, 'failed');
+    notifyReceiveFailed($relPath, $snapshotName, $size == 0 ? 'nothing arrived' : "$receiveCommand[0] failed");
+    exitWithError("receiving $relPath@$snapshotName failed");
+  }
+  $addBytes(0, 'ok');
+  return [$size, hash_final($hash)];
+}
+function handleHangup($handler) {
+  if (!function_exists('pcntl_async_signals')) return;
+  pcntl_async_signals(true);
+  foreach ([SIGTERM, SIGINT, SIGHUP, SIGPIPE] as $signal) pcntl_signal($signal, $handler);
+}
+function writeAll($stream, $data) {
+  for ($writtenBytes = 0; $writtenBytes < strlen($data); $writtenBytes += $written) if (!($written = @fwrite($stream, substr($data, $writtenBytes)))) return false;
+  return true;
+}
+// Keep a copy out of use until it is committed with $checksum ("<size> <sha256>"), and tag where it came from.
+function markPending($relPath, $snapshotName, $checksum, $srcTag) {
+  global $fs, $isStaged, $rootPath;
+  if ($fs == 'btrfs') {
+    foreach ([btrfsMarkPath($relPath, $snapshotName) => $checksum, btrfsReceivedFolder($relPath).'/.snapshot-browser-from' => "$srcTag\n"] as $file => $text)
+      if (@file_put_contents($file, $text) === false) throw new RuntimeException("cannot write $file");
+    // On disk before the sender hears it arrived (btrfsKeepCopy in common).
+    runOrFail(['btrfs', 'filesystem', 'sync', $rootPath]);
+    return;
+  }
+  runOrFail(['zfs', 'set', "snapshot-browser:pending=$checksum", ($isStaged ? zfsStagingDataset($relPath) : zfsReceivedDataset($relPath))."@$snapshotName"]);
+  // zfsSwapReceived tags one that takes the old copy's place.
+  if (!$isStaged) runOrFail(['zfs', 'set', "snapshot-browser:from=$srcTag", zfsReceivedDataset($relPath)]);
+}
+
+// Keep the copy if $args, <size> <sha256>, is what arrived.
+function serveCommit($relPath, $snapshotName, $args) {
+  global $fs, $isStaged, $rootPath;
+  $checksum = ($args[0] ?? '').' '.strtolower($args[1] ?? '');
+  if ($fs == 'zfs') {
+    $pendingSum = zfsPendingChecksum(zfsStagingDataset($relPath)."@$snapshotName");
+    $isStaged = $pendingSum !== '';
+    if (!$isStaged) $pendingSum = zfsPendingChecksum(zfsReceivedDataset($relPath)."@$snapshotName");
+  } else $pendingSum = trim((string)@file_get_contents(btrfsMarkPath($relPath, $snapshotName)));
+  // A copy already committed is not waiting: a repeated commit leaves it be.
+  if ($pendingSum === '') exitWithError("$relPath@$snapshotName is not waiting for a commit");
+  if ($pendingSum !== $checksum) {
+    deleteCopy($relPath, $snapshotName);
+    notifyReceiveFailed($relPath, $snapshotName, 'the copy did not arrive whole');
+    exitWithError('the copy did not arrive whole');
+  }
+  if ($isStaged) {
+    $oldRelPath = zfsSwapReceived($relPath, $snapshotName);
+    notifyReceived($relPath, $snapshotName, (int)$checksum);
+    sendAnswer(['ok' => true, 'aside' => $oldRelPath]);
+  }
+  if ($fs == 'zfs') runOrFail(['zfs', 'inherit', 'snapshot-browser:pending', zfsReceivedDataset($relPath)."@$snapshotName"]);
+  else {
+    // The sender names what others build on base_ (snapshots.php); not so here.
+    $plainName = btrfsUnbasedName($snapshotName);
+    if ($plainName !== $snapshotName && !@rename(btrfsReceivedFolder($relPath)."/$snapshotName", btrfsReceivedFolder($relPath)."/$plainName")) exitWithError("cannot rename $relPath@$snapshotName to $plainName");
+    if (!@unlink(btrfsMarkPath($relPath, $snapshotName))) exitWithError("cannot keep $relPath@$snapshotName: its mark can't be deleted");
+    $snapshotName = $plainName;
+    runOrFail(['btrfs', 'filesystem', 'sync', $rootPath]);
+  }
+  notifyReceived($relPath, $snapshotName, (int)$checksum);
+  sendAnswer(['ok' => true]);
+}
+// Only a warning: the sender may have been stopped, and gives an alert itself.
+function notifyReceiveFailed($relPath, $snapshotName, $reason) {
+  global $peer, $pool;
+  writeSyslog("receiving $relPath@$snapshotName on $pool did not finish: $reason");
+  notifyFailure("recv:$peer:$pool/$relPath", 'warning', 'Receive Failed', "$relPath@$snapshotName from $peer to $pool did not finish: $reason");
+}
+function notifyReceived($relPath, $snapshotName, $size) {
+  global $peer, $pool;
+  clearFailure("recv:$peer:$pool/$relPath");
+  $size = formatSize($size);
+  writeSyslog("received $relPath@$snapshotName on $pool ($size)");
+  sendNotification('normal', 'Snapshot Received', "$relPath@$snapshotName from $peer to $pool ($size)");
+}
+// What a zfs copy waits to be committed with, '' when it doesn't.
+function zfsPendingChecksum($snapshotName) {
+  $checksum = zfsGetProperty($snapshotName, 'snapshot-browser:pending')[0];
+  return $checksum === '-' ? '' : $checksum;
+}
+
+// Send a copy back, as the changes since $parentName when there is one.
+function serveGet($relPath, $snapshotName, $parentName) {
+  global $fs, $peer, $pool;
+  $receivedIds = checkSender($relPath);
+  foreach ([$snapshotName, $parentName] as $name) if ($name !== '' && !isset($receivedIds[$name])) exitWithError("no copy $relPath@$name here");
+  // zfs: raw, so an encrypted copy goes back still encrypted.
+  if ($fs == 'zfs') $sendCommand = ['zfs', 'send', '-w', ...($parentName !== '' ? ['-i', "@$parentName"] : []), zfsReceivedDataset($relPath)."@$snapshotName"];
+  else $sendCommand = ['btrfs', 'send', '-q', ...($parentName !== '' ? ['-p', btrfsReceivedFolder($relPath)."/$parentName"] : []), btrfsReceivedFolder($relPath)."/$snapshotName"];
+  $process = proc_open($sendCommand, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => STDERR], $pipes);
+  if (!is_resource($process)) exitWithError("cannot run $sendCommand[0]");
+  $addBytes = trackTransfer($peer, poolItemName($pool, $relPath), true);
+  // The send must not outlive this: it would keep the pool busy.
+  handleHangup($stopSend = function() use ($process, $addBytes) { proc_terminate($process); $addBytes(0, 'failed'); exit(1); });
+  // Never held up in a write: a signal has to stop it also when the other end stalls.
+  stream_set_blocking(STDOUT, false);
+  while (($chunk = fread($pipes[1], 1 << 17)) !== false && $chunk !== '') {
+    $addBytes(strlen($chunk));
+    while ($chunk !== '') {
+      $none = [];
+      $writable = [STDOUT];
+      if (!@stream_select($none, $writable, $none, 1)) continue;
+      if (($written = @fwrite(STDOUT, $chunk)) === false) $stopSend();
+      $chunk = substr($chunk, $written);
+    }
+  }
+  $exitCode = proc_close($process);
+  $addBytes(0, $exitCode == 0 ? 'ok' : 'failed');
+  exit($exitCode == 0 ? 0 : 1);
+}
+// Prune one for the sender's schedule. Never the newest copy, which the next send builds on.
+function serveDelete($relPath, $snapshotName) {
+  global $fs;
+  $receivedIds = checkSender($relPath);
+  if (!isset($receivedIds[$snapshotName])) sendAnswer(['ok' => true, 'gone' => true]);
+  if ($snapshotName === (string)array_key_last($receivedIds)) exitWithError("$relPath@$snapshotName is the newest copy here; it stays as the base for the next send");
+  if ($fs == 'zfs' ? zfsGetProperty(zfsReceivedDataset($relPath)."@$snapshotName", 'userrefs')[0] > 0 : btrfsIsHeld($snapshotName)) exitWithError("$relPath@$snapshotName is held here");
+  if ($fs == 'zfs') runOrFail(['zfs', 'destroy', zfsReceivedDataset($relPath)."@$snapshotName"]);
+  else runOrFail(['btrfs', 'subvolume', 'delete', btrfsReceivedFolder($relPath)."/$snapshotName"]);
+  sendAnswer(['ok' => true]);
+}
+// listSenderCopies, or an error when what is here did not come from the sender.
+function checkSender($relPath) {
+  global $peer;
+  if (strpos(readSrcTag($relPath), "$peer:") !== 0) exitWithError("$relPath here did not come from you");
+  return listSenderCopies($relPath);
+}

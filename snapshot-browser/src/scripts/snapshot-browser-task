@@ -1,0 +1,25 @@
+#!/usr/bin/php -q
+<?php
+// Unraid task: snapshot-browser-task <base64url JSON> nchan
+// Runs what openPlugin() started, one of those below. actions.php checks everything again.
+define('SNAPSHOT_BROWSER_TASK', 1);
+// Abort in the task window stops only the command that runs, which then undoes what it did.
+// isTaskAborted tells those that go on without one.
+if (function_exists('pcntl_async_signals')) {
+  pcntl_async_signals(true);
+  pcntl_signal(SIGTERM, function() {
+    $GLOBALS['sb_aborted'] = true;
+    exec('pkill -P '.getmypid());
+  }, false);
+}
+$docroot = '/usr/local/emhttp';
+require_once "$docroot/webGui/include/publish.php";
+$request = json_decode(base64_decode(strtr($argv[1] ?? '', '-_', '+/')), true);
+if (!is_array($request) || !in_array($request['cmd'] ?? '', ['restore', 'replicate', 'restorevol', 'rollback', 'convert', 'rewrite', 'restoreremote', 'deletefolder'], true)) {
+  publish('plugins', "Error: bad arguments\n", 1, false);
+  publish('plugins', '_ERROR_', 1, false);
+  publish('plugins', '_DONE_', 1, false);
+  exit(1);
+}
+$_POST = array_intersect_key($request, array_flip(['cmd', 'pool', 'path', 'snap', 'was', 'mode', 'rel', 'target', 'name', 'server', 'rpool', 'action', 'force', 'first', 'props']));
+include "$docroot/plugins/snapshot-browser/include/actions.php";

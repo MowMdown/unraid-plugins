@@ -1,0 +1,127 @@
+Menu="SnapshotManager:3"
+Title="Schedules"
+Tag="clock-o"
+Markdown="false"
+---
+<div id="sbs">
+<div class="title"><span class="left"><i class="fa fa-clock-o title"></i>Scheduled snapshots</span></div>
+<blockquote class="inline_help">
+<p><b>Schedule:</b> Takes snapshots of a subvolume or dataset, and prunes the oldest ones past what its policy keeps.</p>
+<p><b>Policy:</b> How many frequent, hourly, daily, weekly, monthly and yearly snapshots to keep. 0 takes none of that kind.</p>
+<p><b>Recursive:</b> Includes everything inside it. Anything inside with its own schedule uses that one instead, even if it's off.</p>
+<p><b>Quiet:</b> Skips the pool while any of its hard drives are asleep, and catches up once they're awake.</p>
+<p><b>What gets pruned:</b> Only snapshots named <code>autosnap_</code>. Held snapshots and the last one replicated are always kept.</p>
+</blockquote>
+<div class="sbs-sec">
+<table class="unraid" id="sbs-jobs">
+<thead><tr><td>Enable</td><td>Subvolume / dataset</td><td>Recursive</td><td>Quiet</td><td>Policy</td><td>Keeps</td><td>Actions</td></tr></thead>
+<tbody></tbody>
+</table>
+<table class="unraid sbs-addt">
+<thead><tr><td>Pool</td><td>Subvolume / dataset</td><td></td></tr></thead>
+<tbody><tr>
+<td><select id="sbs-pool" class="sbs-pick" title="Pool or drive"></select></td>
+<td><select id="sbs-rel" class="sbs-pick" title="Subvolume or dataset"></select></td>
+<td><input type="button" id="sbs-add" value="Add schedule"></td>
+</tr></tbody>
+</table>
+<div class="sbs-row"><input type="button" class="sbs-save" data-section="jobs" value="Apply" disabled><input type="button" class="sbs-undo" data-section="jobs" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-exchange title"></i>Scheduled replication</span></div>
+<blockquote class="inline_help">
+<p><b>Replication:</b> Creates a clone of a snapshot and sends it to another pool of the same filesystem (btrfs → btrfs, zfs → zfs).<br>Future snapshots send changes incrementally when possible.</p>
+<p><b>Whole pool:</b> Takes a snapshot of the pool, including all datasets or subvolumes and their children. Recursive is enabled by default.</p>
+<p><b>Interval:</b> How often snapshots are sent. <b>Custom</b> runs on its own cron timer. <b>User script</b> mode allows you to call the task from your own script.</p>
+<p><b>Recursive:</b> Takes a snapshot of the subvolume or dataset and its children. Nested datasets or subvolumes on their own policy are skipped.</p>
+<p><b>Quiet Mode:</b> Skips the job while any hard drive of the source or target is asleep.</p>
+<p><b>Prune policy:</b> How many snapshots to keep on the target pool or remote server. <b>Mirror source:</b> snapshots are kept in sync with the source snapshots.</p>
+<p><b>Source:</b> Replication never prunes snapshots on the source. Only its snapshot schedule does.</p>
+<p><b>Target not available:</b> The replication is skipped, and picks up from the last snapshot sent once the target is back.</p>
+<p><b>Run from a script:</b> Use this command. It works for any saved replication, even one that's off, and exits with 0 only if everything worked.</p>
+<pre>#!/bin/bash
+if /usr/local/emhttp/plugins/snapshot-browser/scripts/autorepl --job source:POOL/DATASET target:POOL --quiet &gt;/dev/null 2&gt;&amp;1; then
+  echo "Sent"
+else
+  echo "Failed, see the Log tab"
+fi</pre>
+<p><b>Script names:</b> For a remote server, use <code>remote:SERVER/POOL</code> instead of <code>target:POOL</code>. For a whole pool, leave out <code>/DATASET</code>. Put quotes around names with spaces.</p>
+</blockquote>
+<div class="sbs-sec">
+<table class="unraid" id="sbs-repls">
+<thead><tr><td>Enable</td><td>Source</td><td></td><td>Target</td><td>Recursive</td><td>Quiet</td><td>Send interval</td><td>Prune policy</td><td>Actions</td><td>Last run</td></tr></thead>
+<tbody></tbody>
+</table>
+<table class="unraid sbs-addt">
+<thead><tr><td>Source pool</td><td>Subvolume / dataset</td><td></td><td>Target pool</td><td></td></tr></thead>
+<tbody><tr>
+<td><select id="sbr-pool" class="sbs-pick" title="Source pool or drive"></select></td>
+<td><select id="sbr-rel" class="sbs-pick" title="Subvolume or dataset"></select></td>
+<td><i class="fa fa-long-arrow-right"></i></td>
+<td><select id="sbr-target" class="sbs-pick" title="Target pool or drive"></select></td>
+<td><input type="button" id="sbr-add" value="Add replication"></td>
+</tr></tbody>
+</table>
+<div class="sbs-row"><input type="button" class="sbs-save" data-section="repls" value="Apply" disabled><input type="button" class="sbs-undo" data-section="repls" value="Reset" disabled></div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-history title"></i>Retention policies</span></div>
+<blockquote class="inline_help">
+<p><b>Policy:</b> How many snapshots of each kind to keep, for a schedule or a replication's target. Policies in use cannot be removed.</p>
+<p><b>Frequent:</b> How many frequent snapshots to keep. Takes a snapshot every time the policy engine runs.</p>
+<p><b>Hourly:</b> How many hourly snapshots to keep.</p>
+<p><b>Daily:</b> How many daily snapshots to keep.</p>
+<p><b>Weekly:</b> How many weekly snapshots to keep. Week starts on Sunday.</p>
+<p><b>Monthly:</b> How many monthly snapshots to keep.</p>
+<p><b>Yearly:</b> How many yearly snapshots to keep.</p>
+<p><b>Number:</b> The newest snapshots to always keep, of any kind, even when the counts above would prune them. 0 turns it off.</p>
+</blockquote>
+<div class="sbs-sec">
+<table class="unraid" id="sbs-policies">
+<thead><tr><td>Name</td><td>Frequent</td><td>Hourly</td><td>Daily</td><td>Weekly</td><td>Monthly</td><td>Yearly</td><td>Number</td><td></td></tr></thead>
+<tbody></tbody>
+</table>
+<div class="sbs-row"><input type="button" id="sbs-addpolicy" value="Add policy"></div>
+<div class="sbs-row"><input type="button" class="sbs-save" data-section="policies" value="Apply" disabled><input type="button" class="sbs-undo" data-section="policies" value="Reset" disabled></div>
+</div>
+
+<div id="sbz">
+<div class="title"><span class="left"><i class="fa fa-camera title"></i>Policy Engine <span class="sbz-what">(how often snapshots and replications are checked and run)</span></span></div>
+<blockquote class="inline_help">
+<p><b>Policy Engine Timer:</b> Controls how often to check for due snapshots and run replications. The default is every 15 minutes, the minimum is 5 minutes.</p>
+<p><b>Snapshots managed by:</b> Who takes a zfs pool's snapshots. Choose between snapshot-browser's policy engine or sanoid's own engine. (requires sanoid to be installed on this machine)</p>
+</blockquote>
+<div class="sbs-sec">
+<div id="sbz-who">
+<table class="unraid" id="sbz-pools">
+<thead><tr><td>Pool</td><td>Snapshots managed by</td></tr></thead>
+<tbody></tbody>
+</table>
+<div class="sbs-row" id="sbz-path"><label for="sbz-conf">Path of sanoid.conf</label>&nbsp;<span id="sbz-pick"><input type="text" id="sbz-conf" autocomplete="off" spellcheck="false"></span>&nbsp;<input type="button" id="sbz-edit" value="Edit"><input type="button" id="sbz-preview" value="Preview"><span id="sbz-wrong"></span></div>
+</div>
+<div class="sbs-row" id="sbz-when"><span>Policy Engine Timer (cron)</span>&nbsp;<div id="sbz-cron"></div></div>
+<div id="sbz-editor" style="display:none">
+<b id="sbz-file"></b>
+<div id="sbz-text"></div>
+<div class="sbs-row"><input type="button" id="sbz-write" value="Save file" disabled><input type="button" id="sbz-close" value="Close"></div>
+</div>
+<div class="sbs-row"><input type="button" id="sbz-save" value="Apply" disabled><input type="button" id="sbz-undo" value="Reset" disabled></div>
+</div>
+</div>
+
+<div class="title"><span class="left"><i class="fa fa-eye-slash title"></i>Exclusions</span></div>
+<blockquote class="inline_help">
+<p><b>Exclusions:</b> Hides subvolumes and datasets from the Snapshot Browser, and recursive schedules skip them. Nothing is deleted.</p>
+<p><b>Patterns:</b> One per line, matched against the name within its pool. <code>*</code> matches anything, including <code>/</code>.</p>
+</blockquote>
+<div class="sbs-sec">
+<label class="sbs-chk"><input type="checkbox" id="sbx-docker"> Exclude Docker image layers: everything inside the Docker directory (Settings › Docker) and any folder named with 64 hex digits</label>
+<b>Also exclude</b> <span class="sbs-empty">(one pattern per line)</span><br>
+<textarea id="sbx-hide" placeholder="system/libvirt*&#10;*/cache"></textarea>
+<div class="sbs-row"><input type="button" id="sbx-save" value="Apply" disabled><input type="button" id="sbx-undo" value="Reset" disabled></div>
+</div>
+
+</div>
+<link type="text/css" rel="stylesheet" href="<?autov('/webGui/styles/jquery.filetree.css')?>">
+<script src="<?autov('/webGui/javascript/jquery.filetree.js')?>"></script>
+<?require_once '/usr/local/emhttp/plugins/snapshot-browser/include/shared/core/assets.php'; sbLoadAssets('schedules')?>

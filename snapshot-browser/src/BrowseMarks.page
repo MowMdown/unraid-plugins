@@ -1,0 +1,9 @@
+Menu="Buttons:199"
+Link="nav-user"
+Cond="substr(strtok($_SERVER['REQUEST_URI'], '?'), -7) == '/Browse'"
+---
+<?php
+// Additions to Unraid's file browser: the Cond above loads this only there.
+require_once '/usr/local/emhttp/plugins/snapshot-browser/include/shared/core/assets.php';
+sbLoadAssets('dialogs', 'browse-history', 'browse');
+?>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Plugin>
+  <Name>wifi-ap</Name>
+  <PluginURL>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/wifi-ap.plg</PluginURL>
+  <PluginAuthor>mowmdown</PluginAuthor>
+  <Support>https://github.com/mowmdown/unraid-plugins/issues</Support>
+  <Project>https://github.com/mowmdown/unraid-plugins/tree/main/wifi-ap</Project>
+  <ReadMe>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/wifi-ap/README.md</ReadMe>
+  <Icon>https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/wifi-ap/icon.png</Icon>
+  <Overview>Turns the server's WiFi card into an access point, so devices can join it and use the server directly: webGUI, shares and containers. WPA3 with WPA2 for older devices, 5 GHz where the card and region allow it, and a list of connected devices. Access to the internet, the LAN and the webGUI can each be turned on or off. The network starts as soon as the plugin is installed, with a random password. Needs Unraid 7.2.0 or newer and a WiFi card that supports access point mode and isn't used for Unraid's own WiFi connection.</Overview>
+  <Category>Network:Other Tools:Utilities</Category>
+  <MinVer>7.2.0</MinVer>
+  <License>GPL-3.0-only</License>
+  <Beta>true</Beta>
+</Plugin>

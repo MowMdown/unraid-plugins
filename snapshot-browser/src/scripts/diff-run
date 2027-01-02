@@ -1,0 +1,5 @@
+#!/bin/bash
+# diff-run <command>...: runs what a Diff compares with. The page waits for it in
+# its own request, so stop-runs finds it by this name when the array stops.
+"$@"
+exit $?

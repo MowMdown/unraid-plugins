@@ -1,0 +1,27 @@
+#!/bin/bash
+# clean-incomplete <btrfs mount>...: deletes copies that never finished receiving, as after a crash or power loss.
+# One is received beside a mark, .snapshots/<rel>/.<name>.receiving, removed once it is done and on disk.
+# Nothing unmarked is ever touched. Runs only while nothing is receiving (receives hold the lock shared).
+exec 9>/var/run/snapshot-browser-recv.lock
+flock -n -x 9 || exit 0
+for mountPath in "$@"; do
+    if [ ! -d "$mountPath/.snapshots" ] || [ "$(stat -f -c %T "$mountPath" 2>/dev/null)" != btrfs ]; then continue; fi
+    while IFS= read -r -d '' markPath; do
+        snapshotName=${markPath##*/}; snapshotName=${snapshotName#.}; snapshotName=${snapshotName%.receiving}
+        copyPath="${markPath%/*}/$snapshotName"
+        # A mark with "<size> <sha256>" is a copy from a remote server that was never committed. It goes once it is
+        # 10 minutes old, as its sender may be about to commit it.
+        if [ -s "$markPath" ] && [ -z "$(find "$markPath" -mmin +10)" ]; then continue; fi
+        if [ -d "$copyPath" ]; then
+            if btrfs subvolume delete "$copyPath" >/dev/null; then
+                logger -t snapshot-browser "deleted $copyPath: it never finished receiving"
+                echo "Deleted unfinished copy $copyPath"
+            else
+                continue
+            fi
+        fi
+        rm -f "$markPath"
+    # Not into the snapshots: the marks are beside them.
+    done < <(find "$mountPath/.snapshots" -xdev -type f -name '.*.receiving' -print0 2>/dev/null)
+done
+exit 0

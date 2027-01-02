@@ -1,0 +1,27 @@
+#!/usr/bin/php -q
+<?php
+// autosanoid [-n|--dry-run] [--quiet] | --cron-file (only write the plugin's cron lines)
+// Run by cron (--quiet): runs sanoid if it is installed and a zfs pool is left to it. One run at a time.
+require_once __DIR__.'/../include/shared/core/lib.php';
+beginRun();
+
+if (in_array('--cron-file', $argv, true)) exit(writeScheduleCron() && writeSanoidCron() && writeReplicationCron() ? 0 : 1);
+$pools = listPools();
+$pickedPools = array_filter(readSettings()['sanoid'], fn($pool) => isSanoidPool($pool, $pools));
+if (!$pickedPools || !findSanoid()) exit(0);
+takeRunLock('snapshot-browser-autosanoid', 'sanoid is still running; skipping');
+$confPath = readSettings()['sanoid_conf'];
+try {
+  $extraPools = listExtraPools($confPath, readSettings()['sanoid'], $pools);
+  if ($extraPools) throw new RuntimeException("not run: $confPath also covers ".implode(', ', $extraPools).', which snapshot-browser manages');
+  [$exitCode, $output] = $isDryRun ? previewSanoid($confPath) : runSanoid($confPath);
+} catch (Throwable $error) {
+  writeLogLine('sanoid: ERROR '.$error->getMessage());
+  reportRunResult('sanoid', 'Sanoid', '', $error->getMessage());
+  exit(1);
+}
+foreach (splitLines($output) as $line) writeLogLine("sanoid: $line");
+if ($exitCode != 0) writeLogLine("sanoid: ERROR it ended with code $exitCode");
+elseif (!$isQuiet) writeLogLine('sanoid: ok');
+reportRunResult('sanoid', 'Sanoid', '', $exitCode ? "it ended with code $exitCode" : null);
+exit($exitCode ? 1 : 0);
