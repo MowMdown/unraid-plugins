@@ -56,6 +56,7 @@ pkg="$root/$name-$version.tgz"
     cd "$name"
     prebuild
     echo "$version" > "$pkg_dir/VERSION"
+    cp "$root/LICENSE" "$pkg_dir/LICENSE"   # the GPL goes with every copy
     owner=(--owner=0 --group=0)
     grep -q GNU <<<"$(tar --version 2>/dev/null)" || owner=(--uid 0 --gid 0)
     COPYFILE_DISABLE=1 tar "${owner[@]}" --exclude .DS_Store -czf "$pkg" -C "$pkg_dir" .

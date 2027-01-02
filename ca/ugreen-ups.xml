@@ -10,6 +10,6 @@
   <Overview>UPS support for the UGREEN US3000, without NUT or apcupsd. Reads the UPS over USB and trusts only what it reports right (AC present, charge, load), so its always-discharging flag no longer causes false alarms. Shuts Unraid down cleanly after a set time on battery or at a set charge, sends Unraid notifications, keeps a power event log, shows a battery with the charge in Unraid's footer and a dashboard tile, and can share the UPS as a NUT server or follow another NUT server as a client. Turn off NUT or apcupsd for this UPS. Needs Unraid 7.0.0 or newer.</Overview>
   <Category>Tools:Utilities Other:</Category>
   <MinVer>7.0.0</MinVer>
-  <License>MIT</License>
+  <License>GPL-3.0-only</License>
   <Beta>true</Beta>
 </Plugin>

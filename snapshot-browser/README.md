@@ -363,4 +363,4 @@ From the repo root: `./lint.sh snapshot-browser` checks the PHP, shell scripts, 
 
 GitHub Actions (`.github/workflows/snapshot-browser.yml`) lints every pull request that touches this folder. When one merges to main and anything in this folder changed since the last release, it publishes a release. Run the workflow by hand from the Actions tab to release without changes.
 
-MIT license (see LICENSE).
+Copyright (C) 2026 MowMdown. Licensed under the GNU General Public License, version 3 only (GPL-3.0-only); see [LICENSE](../LICENSE).
