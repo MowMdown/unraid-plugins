@@ -227,9 +227,9 @@ $(() => {
     `Version: <select id="sbd-ver">${versions.map((v, i) => option(i, v.snap)).join('')}</select>`;
 
   function save(change) {
-    const { pool } = result.query;
+    const { pool, rel } = result.query;
     const versions = versionsOf(change);
-    const get = ({ path, snap }) => download(pool, path, snap);
+    const get = ({ path, snap }) => download(pool, path, rel, snap);
     if (versions.length == 1) {
       get(versions[0]);
       return;
@@ -242,7 +242,7 @@ $(() => {
 
   // As the file browser does it: a copy next to it, or in its place.
   function restore(change) {
-    const { pool } = result.query;
+    const { pool, rel } = result.query;
     const versions = versionsOf(change);
     const text = `${versionSelect(versions)}<br>
       Action: <select id="sbd-mode">${option('copy', 'Restore a copy next to it')}
@@ -254,7 +254,7 @@ $(() => {
       const { snap, path } = versions[$('#sbd-ver').val()];
       const mode = $('#sbd-mode').val();
       const first = mode == 'replace' && $('#sbd-first').prop('checked') ? 1 : '';
-      post({ cmd: 'restore', pool, path, snap, mode, first }, (reply) =>
+      post({ cmd: 'restore', pool, path, rel, snap, mode, first }, (reply) =>
         openPlugin(reply.task, `Restore ${baseName(path)} from ${snap}`, '', 'sbDiffDone'),
       );
     });

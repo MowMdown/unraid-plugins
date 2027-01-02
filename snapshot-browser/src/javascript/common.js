@@ -111,13 +111,16 @@ window.sb = (() => {
   //   always()         runs after either
   //   quiet            no loading logo
   // When something could go wrong (warn in checks.php) it says what, and
-  // sends the command again with force if the user goes on.
+  // sends the command again with force if the user goes on, and with the
+  // passphrase when zfs needs one.
   function post(args, done = () => {}, { failed = error, always = () => {}, quiet = false } = {}) {
     if (!quiet) spin(true);
     $.post(URL, { ...args, csrf_token }, null, 'json')
       .done((reply) => {
+        const again = (fields) => post({ ...args, ...fields }, done, { failed, always, quiet });
         if (reply?.error) failed(reply.error);
-        else if (reply?.inuse) askInUse(reply, () => post({ ...args, force: 1 }, done, { failed, always, quiet }));
+        else if (reply?.inuse) askInUse(reply, () => again({ force: 1 }));
+        else if (reply?.locked) askPassphrase(reply, (passphrase) => again({ passphrase }));
         else done(reply);
       })
       .fail((xhr) => failed(xhr.responseText || 'Request failed'))
@@ -125,6 +128,23 @@ window.sb = (() => {
         if (!quiet) spin(false);
         always();
       });
+  }
+  // Not saved anywhere, zfs only unlocks the dataset with it.
+  function askPassphrase(reply, go) {
+    const wrong = reply.wrong ? '<b>Wrong passphrase, nothing changed.</b><br><br>' : '';
+    later(() =>
+      ask(
+        {
+          title: `Unlock ${esc(reply.locked.split('/').pop())}`,
+          text: `${wrong}ZFS locks this dataset during the change. Enter its passphrase to unlock it again.`,
+          type: 'input',
+          inputType: 'password',
+          confirmButtonText: 'Continue',
+          cancelButtonText: 'Abort',
+        },
+        go,
+      ),
+    );
   }
   function askInUse(reply, go) {
     later(() =>
@@ -142,9 +162,10 @@ window.sb = (() => {
   }
 
   // download saves the version of a file that a snapshot has; path is its live
-  // one, was the one it had in the snapshot if that is another.
-  function download(pool, path, snap, was = '') {
-    const fields = { cmd: 'download', pool, path, snap, was, csrf_token };
+  // one, rel the dataset or subvolume the snapshot is of, was the path it had in the
+  // snapshot if that is another.
+  function download(pool, path, rel, snap, was = '') {
+    const fields = { cmd: 'download', pool, path, rel, snap, was, csrf_token };
     const $form = $('<form method="POST" style="display:none">').attr('action', URL);
     Object.entries(fields).forEach(([name, value]) => $('<input type="hidden">').attr({ name, value }).appendTo($form));
     $form.appendTo('body').submit().remove();

@@ -74,6 +74,11 @@ case 'revert':
   if ($inside = children($items, $live)) fail("$live has child datasets (".implode(', ', $inside)."): a revert would lose them. Move them out first.");
   if ($items[$live]['mnt']) busy($items[$live]['mnt'], $live, REVERT_RISK, true);
   can_drop("$z/$live", $items[$live]['snaps'], $ds, $live);
+  if (zprop("$z/$live", 'keystatus')[0] == 'available') {
+    // After a swap it isn't a clone, and has its own key.
+    if (strpos(zprop($ds, 'origin')[0], "$z/$live@") === 0) check_key("$z/$live", $live);
+    elseif (zprop($ds, 'keystatus')[0] == 'unavailable') check_key($ds, $rel);
+  }
   $tmp = stage_path(dirname($ds));
   must(['zfs', 'rename', $ds, $tmp]);
   if ($e = zswap("$z/$live", $tmp, $ds, $live)) {
@@ -129,17 +134,11 @@ function roll_zfs($items, $z, $rel, $snap) {
   // Child datasets would go with the renamed one.
   if ($inside = children($items, $rel)) fail("$rel has child datasets (".implode(', ', $inside)."): move them out first.");
   $ds = "$z/$rel";
+  if (zprop($ds, 'keystatus')[0] == 'available') check_key($ds, $rel);
   $tmp = stage_path(dirname($ds));
   $out = aside_of($ds);
   must(['zfs', 'clone', ...zclone_opts($ds), "$ds@$snap", $tmp]);
-  [$rc, , $err] = run(['zfs', 'promote', $tmp]);
-  if ($rc != 0) {
-    run(['zfs', 'destroy', $tmp]);
-    fail('Rollback failed, nothing changed: '.trim($err));
-  }
   if ($e = zswap($ds, $tmp, $out, $rel)) {
-    // Give the snapshots back and drop the clone.
-    run(['zfs', 'promote', $ds]);
     run(['zfs', 'destroy', $tmp]);
     fail($e);
   }

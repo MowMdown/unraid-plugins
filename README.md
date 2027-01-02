@@ -72,4 +72,4 @@ main. To try one first, copy it to
 `/boot/config/plugins/dockerMan/templates-user/my-<App>.xml` on the server and
 pick it under **Docker → Add Container → Template**.
 
-MIT license (see LICENSE).
+Copyright (C) 2026 MowMdown. Licensed under the GNU General Public License, version 3 only (GPL-3.0-only); see [LICENSE](LICENSE).

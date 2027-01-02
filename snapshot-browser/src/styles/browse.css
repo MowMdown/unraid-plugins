@@ -1,5 +1,14 @@
 /* Additions to Unraid's file browser (BrowseMarks.page). */
 
+/* Show deleted, above the path. */
+.sb-showdel {
+  text-align: right;
+  margin-bottom: 8px;
+}
+.sb-showdel label {
+  cursor: pointer;
+}
+
 /* Rows from history: gray italic. A deleted one has Restore before its name,
    at full strength. */
 tr.sb-hist td {

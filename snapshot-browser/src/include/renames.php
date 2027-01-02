@@ -6,39 +6,44 @@
 // one where the name is gone takes a look, which is once for each rename.
 const RENAME_SECS = 10;
 
-// trail follows what is at $inner in $own back through its snapshots. Returns
-// [found, late]: found is [snapshot, its path in it, next] for each, newest
-// first, where next is the path it had in the snapshot after that, if it was
-// renamed in between (or null); late is whether time ran out.
-// Whatever is at $inner itself always counts, also when a program or the user
+// trail follows what is at $live back through the snapshots of all it is in ($in,
+// see containers). Returns [found, late]: found is [rel, snapshot, path, next] for
+// each, newest first, where path is the live path of the place it had then, and
+// next the one it had in the snapshot after that, if it was renamed in between (or
+// null); late is whether time ran out.
+// Whatever is at $live itself always counts, also when a program or the user
 // put another file there. Only where nothing is there is the name looked up
 // that the file had before.
-function trail($items, $own, $inner, $fs, $pool) {
+function trail($items, $in, $live, $fs, $pool) {
   $found = [];
   $until = microtime(true) + RENAME_SECS;
   $late = false;
-  $at = $inner; // its path in the snapshot gone through last, a newer one
-  // Where it was last found on each pool: a btrfs copy has inodes of its own.
-  $live = $items[$own]['mnt'].$inner;
-  $seen = info($live) ? [$pool => $live] : [];
-  $in = fn($s, $name) => ($p = snappath($items, $own, $s, $name)) !== null && info($p) ? $p : null;
-  foreach (snapkeys($items, $own) as $s) {
-    $on = $items[$own]['away'][$s]['pool'] ?? $pool;
+  $at = $live; // its place in the snapshot gone through last, a newer one
+  // Where it was last found, for each subvolume/dataset and pool: a file has
+  // another inode in each.
+  $seen = info($live) ? [array_key_first($in) => [$pool => $live]] : [];
+  $inside = fn($rel, $name) => strpos($name, $items[$rel]['mnt'].'/') === 0
+    ? substr($name, strlen($items[$rel]['mnt'])) : null;
+  $has = fn($rel, $s, $name) => ($inner = $inside($rel, $name)) !== null
+    && ($p = snappath($items, $rel, $s, $inner)) !== null && info($p) ? $p : null;
+  foreach (history_snaps($items, $in) as [$rel, $s]) {
+    $on = $items[$rel]['away'][$s]['pool'] ?? $pool;
     $next = null;
-    if (!$in($s, $at) && isset($seen[$on])) {
-      $root = snappath($items, $own, $s, '');
+    if (!$has($rel, $s, $at) && isset($seen[$rel][$on]) && ($inner = $inside($rel, $at)) !== null) {
+      $root = snappath($items, $rel, $s, '');
       $left = $until - microtime(true);
       if ($left <= 0) $old = false;
-      elseif ($fs == 'btrfs') $old = btrfs_name($seen[$on], $root);
-      else $old = zfs_name($seen[$on], $at, $root, $items[$own]['snaps'][$s]['created'], $left);
+      elseif ($fs == 'btrfs') $old = btrfs_name($seen[$rel][$on], $root);
+      else $old = zfs_name($seen[$rel][$on], $inner, $root, $items[$rel]['snaps'][$s]['created'], $left);
       if ($old === false) $late = true;
+      if ($old) $old = $items[$rel]['mnt'].$old;
       // Not in this snapshot: made after it, so it isn't in older ones.
-      if (!$old || !$in($s, $old)) [$at, $seen] = [$inner, []];
+      if (!$old || !$has($rel, $s, $old)) [$at, $seen] = [$live, []];
       else [$next, $at] = [$at, $old];
     }
-    if ($p = $in($s, $at)) $seen[$on] = $p;
-    foreach (array_unique([$inner, $at]) as $name) {
-      if ($in($s, $name)) $found[] = [$s, $name, $name === $at ? $next : null];
+    if ($p = $has($rel, $s, $at)) $seen[$rel][$on] = $p;
+    foreach (array_unique([$live, $at]) as $name) {
+      if ($has($rel, $s, $name)) $found[] = [$rel, $s, $name, $name === $at ? $next : null];
     }
   }
   return [$found, $late];
@@ -87,4 +92,45 @@ function find_file($path, $in, $depth, $secs) {
   if ($rc == 124) return false;
   $old = substr($out, 0, -1);
   return $old !== '' && same_file($path, $old) ? substr($old, strlen(rtrim($in, '/'))) : null;
+}
+
+// not_renamed: the entries of deleted_in without those that are still in the
+// folder $live under another name. $later has for each the folder in the next
+// newer snapshot (or $live), where a renamed one has its new name. That one may
+// be renamed again later, or saved as a new file, so each step is looked at.
+function not_renamed($entries, $later, $live) {
+  $read = [];
+  $in = function($dir) use (&$read) { return $read[$dir] ??= files_in($dir); };
+  $renamed = [];
+  foreach ($entries as $i => $entry) {
+    if ($later[$i] === null) continue;
+    [$then] = $in(dirname($entry['path']));
+    $file = $then[$entry['name']] ?? null;
+    if ($file === null) continue;
+    foreach ($in($later[$i])[1][$file] ?? [] as $name) {
+      // A hard link that was there already: this name of it is deleted.
+      if (($then[$name] ?? null) === $file) continue;
+      // Newest first, so what happened to the newer name is known.
+      if (isset($renamed[$name]) || info("$live/$name")) $renamed[$entry['name']] = true;
+    }
+  }
+  return array_values(array_filter($entries, fn($entry) => !isset($renamed[$entry['name']])));
+}
+
+// files_in: what is in a folder, as [name => file, file => names], where file is
+// its inode and birth time (see same_file). Without subvolumes and datasets:
+// those have inode numbers of their own.
+function files_in($dir) {
+  $stat = ['stat', '--printf', '%d\n%i %w\n%n\0'];
+  $out = run(['find', $dir, '-mindepth', '1', '-maxdepth', '1', '-exec', ...$stat, '{}', '+'])[1];
+  $dev = (string)@stat($dir)['dev'];
+  $files = $names = [];
+  foreach (explode("\0", $out, -1) as $line) {
+    [$on, $file, $path] = explode("\n", $line, 3);
+    if ($on !== $dev) continue;
+    $name = substr($path, strrpos($path, '/') + 1);
+    $files[$name] = $file;
+    $names[$file][] = $name;
+  }
+  return [$files, $names];
 }

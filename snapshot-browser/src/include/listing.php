@@ -207,15 +207,62 @@ function quota_state($top) {
 
 // ---- Paths ----
 
-// container finds the deepest subvolume/dataset holding $path: [rel, path inside it].
-function container($items, $path) {
-  $best = null;
+// containers finds the subvolumes/datasets holding $path, the deepest first:
+// rel => path inside it.
+function containers($items, $path) {
+  $in = [];
   foreach ($items as $rel => $it) {
     $m = $it['mnt'];
-    if (!$m || ($path != $m && strpos($path, "$m/") !== 0)) continue;
-    if ($best === null || strlen($m) > strlen($items[$best]['mnt'])) $best = $rel;
+    if ($m && ($path == $m || strpos($path, "$m/") === 0)) $in[$rel] = substr($path, strlen($m));
   }
-  return $best === null ? null : [$best, substr($path, strlen($items[$best]['mnt']))];
+  uasort($in, fn($a, $b) => strlen($a) <=> strlen($b));
+  return $in;
+}
+
+// history_snaps: the snapshots that can hold what containers found ($in), newest
+// first, as [rel, snapshot]; at most $max of each subvolume/dataset. What was a
+// plain folder before it got one of its own is still in the snapshots of the one
+// around it.
+function history_snaps($items, $in, $max = null) {
+  $all = [];
+  $child = null;
+  foreach (array_keys($in) as $rel) {
+    $snaps = $child === null ? snapkeys($items, $rel) : snaps_before($items, $rel, $child);
+    foreach (array_slice($snaps, 0, $max) as $s) $all[] = [$rel, $s];
+    $child = $items[$rel]['mnt'];
+  }
+  usort($all, fn($a, $b) => taken_at($items, ...$b) <=> taken_at($items, ...$a));
+  return $all;
+}
+// taken_at is when a snapshot of $rel, or a copy on another pool, was taken.
+function taken_at($items, $rel, $s) { return $items[$rel]['snaps'][$s]['taken'] ?? $items[$rel]['away'][$s]['created']; }
+
+// snaps_before: the snapshots of $rel from when the subvolume/dataset mounted at
+// $child was still a folder in it, newest first. Later ones have an empty folder
+// there, or none.
+function snaps_before($items, $rel, $child) {
+  $inner = substr($child, strlen($items[$rel]['mnt']));
+  // Whether there is anything in that folder; null when it isn't there.
+  $filled = function($s) use ($items, $rel, $inner) {
+    $dir = snappath($items, $rel, $s, $inner);
+    return $dir !== null && is_dir($dir) && !is_link($dir) ? (new FilesystemIterator($dir))->valid() : null;
+  };
+  // Reading a snapshot can mean mounting it, so not all are looked at: of those
+  // taken since $child was made, only up to the first with the empty folder. It can
+  // be made some time before it takes the folder's place.
+  $made = (int)run(['stat', '-c', '%W', $child])[1] ?: PHP_INT_MAX;
+  $snaps = $since = [];
+  foreach (snapkeys($items, $rel) as $s) {
+    if (taken_at($items, $rel, $s) > $made) array_unshift($since, $s);
+    else $snaps[] = $s;
+  }
+  foreach ($since as $s) {
+    if ($filled($s) === false) break;
+    array_unshift($snaps, $s);
+  }
+  // From the newest that has it on, all: it may have had another name before.
+  while ($snaps && !$filled($snaps[0])) array_shift($snaps);
+  return $snaps;
 }
 
 // snappath is where $inner lives inside snapshot $snap of $rel.

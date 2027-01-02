@@ -20,6 +20,7 @@ $(() => {
   const browser = {
     here: trimSlash(dir),
     info: null, // what is in this folder (actions/marks.php)
+    gone: false, // it is only in history
 
     // The server finds which pool holds a path; once known it is sent along.
     post(args, done) {
@@ -126,6 +127,7 @@ $(() => {
   function drawPath() {
     const $left = $('.title .left');
     if (!$left.find('i.fa-home.red-text').length) return;
+    browser.gone = true;
     const parts = browser.here.split('/').slice(1);
     const links = parts.map((part, i) => {
       const path = `/${parts.slice(0, i + 1).join('/')}`;

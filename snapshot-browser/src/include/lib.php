@@ -62,10 +62,16 @@ function fail($msg) { reply(['error' => $msg]); }
 
 // ---- Commands ----
 
-// run executes argv without a shell; returns [exit code, stdout, stderr].
-function run(array $argv) {
-  $p = proc_open($argv, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+// run executes argv without a shell; returns [exit code, stdout, stderr]. $input,
+// if given, is a line for it to read.
+function run(array $argv, $input = null) {
+  $p = proc_open($argv, ($input === null ? [] : [['pipe', 'r']]) + [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
   if (!is_resource($p)) return [1, '', 'cannot run '.$argv[0]];
+  if ($input !== null) {
+    fwrite($pipes[0], "$input\n");
+    fclose($pipes[0]);
+    unset($pipes[0]);
+  }
   // Both as they come: a command that fills one while the other is read to its
   // end would never finish.
   $said = [1 => '', 2 => ''];

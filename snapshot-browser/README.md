@@ -50,7 +50,8 @@ Pools and btrfs/zfs array disks get the tab; for Unassigned Devices drives
   `<name>_rollback_<time>` beside it (not mounted, so it isn't a share),
   with its newer snapshots, and **Revert** puts it back and deletes the rolled
   back version, with the snapshots taken of it since. There is one rollback at
-  a time: revert it, or delete that one to keep it, before the next;
+  a time: revert it, or delete that one to keep it, before the next. A dataset encrypted with a key of its own is unlocked
+  again from its key file, or asks for its passphrase, which isn't saved;
   only a pool's root dataset uses `zfs rollback`, which deletes the newer
   snapshots (held ones block it). btrfs swaps the subvolume for a writable copy
   of the snapshot, keeps all snapshots and saves what it was as a new one,
@@ -311,11 +312,17 @@ Replicate to another Unraid server you own that runs this plugin, over SSH.
 - Both follow a file or folder back through renames and moves, and show the
   name it had then. History lists each rename under the version it led to
   (`renamed: old -> new`, or `moved from: folder`; hover for the whole path).
-  Not across subvolumes or datasets, nor when a program saved it as a new file
-  after the rename; looking stops after 10 seconds
-- Deleted files and folders still in a snapshot show as gray rows where they
-  were, and can be restored in place (newest 50 snapshots checked); a deleted
-  folder opens its copy in the snapshot
+  Not when it moved to another subvolume or dataset, nor when a program saved it
+  as a new file after the rename; looking stops after 10 seconds
+- With **Show deleted** ticked (above the path; off at first, remembered in the
+  browser), deleted files and folders still in a snapshot show as gray rows where
+  they were, and can be restored in place (newest 50 snapshots of each dataset or
+  subvolume checked); a deleted folder opens its copy in the snapshot. One that
+  was only renamed in its folder is not listed: its older versions are under the
+  new name
+- A dataset or subvolume that was a plain folder before: History, Restore and the
+  gray rows also use the snapshots of the ones around it, from when it was still a
+  folder there, and name the dataset of each snapshot
 - The same ghost rows as in the Snapshot Browser, with **Import Subvolume** or
   **Clone Dataset**, in the folder they would be in; one from a remote server
   shows as `<server>/<rel>`
@@ -363,4 +370,4 @@ From the repo root: `./lint.sh snapshot-browser` checks the PHP, shell scripts, 
 
 GitHub Actions (`.github/workflows/snapshot-browser.yml`) lints every pull request that touches this folder. When one merges to main and anything in this folder changed since the last release, it publishes a release. Run the workflow by hand from the Actions tab to release without changes.
 
-MIT license (see LICENSE).
+Copyright (C) 2026 MowMdown. Licensed under the GNU General Public License, version 3 only (GPL-3.0-only); see [LICENSE](../LICENSE).

@@ -108,6 +108,26 @@ function slot($ds, $slot) {
     run($src == 'local' || $p == 'canmount' ? ['zfs', 'set', "$p=$v", $ds] : ['zfs', 'inherit', $p, $ds]);
 }
 
+// load_key loads the key of $ds, with the passphrase if one was typed; ['-n']
+// only tries it. Returns what run does.
+function load_key($ds, $opt = []) {
+  $typed = strtok($_POST['passphrase'] ?? '', "\r\n");
+  if ($typed !== false) return run(['zfs', 'load-key', ...$opt, '-L', 'prompt', $ds], $typed);
+  if (zprop($ds, 'keylocation')[0] == 'prompt') return [1, '', 'it needs its passphrase'];
+  return run(['zfs', 'load-key', ...$opt, $ds]);
+}
+
+// check_key stops when $ds, called $rel, has a key of its own that can't be
+// loaded again: a promote moves the key, and zfs unloads it. The page asks for a
+// passphrase and sends the command again.
+function check_key($ds, $rel) {
+  if (zprop($ds, 'encryptionroot')[0] !== $ds) return;
+  [$rc, , $err] = load_key($ds, ['-n']);
+  if ($rc == 0) return;
+  if (zprop($ds, 'keyformat')[0] == 'raw') fail("The encryption key of $rel cannot be loaded, nothing changed: ".trim($err));
+  reply(['locked' => $rel, 'wrong' => ($_POST['passphrase'] ?? '') !== '']);
+}
+
 // zswap swaps $in (unmounted) into the place of the live dataset $live;
 // $live becomes $out, unmounted and tagged with $rel. Undoes what it did
 // when a step fails.
@@ -116,7 +136,25 @@ function zswap($live, $in, $out, $rel) {
   if (in_array('', array_column($slot, 0), true)) return 'Cannot read its mount settings, nothing changed';
   // Only what was mounted is unmounted, and mounted again.
   $mounted = zprop($live, 'mounted')[0] == 'yes';
-  $remount = function() use ($live, $slot, $mounted) {
+  // From a rollback: it takes the older snapshots, and gives them back when a
+  // step fails.
+  $clone = strpos(zprop($in, 'origin')[0], "$live@") === 0;
+  $unlocked = zprop($live, 'keystatus')[0] == 'available';
+  if ($clone) {
+    [$rc, , $err] = run(['zfs', 'promote', $in]);
+    if ($rc != 0) return 'Cannot promote it, nothing changed: '.trim($err);
+    // One still loaded from before a rollback can be out of date.
+    if ($unlocked) run(['zfs', 'unload-key', $in]);
+  }
+  if ($unlocked && zprop($in, 'keystatus')[0] == 'unavailable') {
+    [$rc, , $err] = load_key($in);
+    if ($rc != 0) {
+      if ($clone) run(['zfs', 'promote', $live]);
+      return 'Cannot load its encryption key, nothing changed: '.trim($err);
+    }
+  }
+  $remount = function() use ($live, $slot, $mounted, $clone) {
+    if ($clone) run(['zfs', 'promote', $live]);
     slot($live, $slot);
     if ($mounted) run(['zfs', 'mount', $live]);
   };
@@ -139,9 +177,6 @@ function zswap($live, $in, $out, $rel) {
     $remount();
     return 'Revert failed, nothing changed: '.trim($err);
   }
-  // Coming back from a rollback: it is a clone of the one going out, so it
-  // takes its older snapshots back.
-  if (strpos(zprop($live, 'origin')[0], "$out@") === 0) run(['zfs', 'promote', $live]);
   run(['zfs', 'inherit', 'snapshot-browser:prev', $live]);
   slot($live, $slot);
   $mount = $mounted && $slot['canmount'][0] != 'off';
