@@ -1,0 +1,8 @@
+Menu="SnapshotManager:5"
+Title="Log"
+Tag="file-text-o"
+Markdown="false"
+---
+<div class="title"><span class="left"><i class="fa fa-file-text-o title"></i>Scheduled snapshots and replication</span><span class="right"><i class="fa fa-refresh" id="sbl-ref" title="Refresh"></i></span></div>
+<pre id="sbl-log">(empty)</pre>
+<?require_once '/usr/local/emhttp/plugins/snapshot-browser/include/assets.php'; sbLoadAssets('log')?>

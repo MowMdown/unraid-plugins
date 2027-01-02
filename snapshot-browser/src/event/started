@@ -1,0 +1,4 @@
+#!/bin/bash
+# Array started: scheduled runs may go again, after removing copies left unfinished by a crash or power loss.
+/usr/local/emhttp/plugins/snapshot-browser/scripts/autosnap start
+exit 0

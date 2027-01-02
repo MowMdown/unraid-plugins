@@ -1,0 +1,59 @@
+<?xml version="1.0" standalone="yes"?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name      "snapshot-browser">
+<!ENTITY author    "mowmdown">
+<!ENTITY version   "##version##">
+<!ENTITY md5       "##md5##">
+<!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
+<!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&pluginURL;" support="https://forums.unraid.net/topic/201646-plugin-snapshot-browser-zfs-btrfs-snapshots-subvolumes-and-datasets/" icon="camera" min="7.0.0">
+
+<CHANGES>
+##changes##
+</CHANGES>
+
+<FILE Name="/boot/config/plugins/&name;/&name;-&version;.tgz">
+<URL>&gitURL;/releases/download/&name;-&version;/&name;-&version;.tgz</URL>
+<MD5>&md5;</MD5>
+</FILE>
+
+<FILE Run="/bin/bash">
+<INLINE>
+rm -rf &emhttp;
+mkdir -p &emhttp;
+tar -C &emhttp; -xzf /boot/config/plugins/&name;/&name;-&version;.tgz
+chmod +x &emhttp;/scripts/* &emhttp;/event/*
+find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete
+# Remote servers allowed to send here (Remote tab) into authorized_keys, and the cron
+# lines, on the schedule set in Policy Engine: scheduled snapshots and replications,
+# sanoid if a pool is left to it, and custom replications.
+&emhttp;/scripts/autosnap install
+/usr/local/sbin/update_cron
+# A fresh install is not in /var/log/plugins yet, so update_cron leaves
+# our .cron out: add it to the live crontab ourselves, in place of the two
+# lines an older version may have left there.
+if ! crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -q '&name;/scripts/autosnap.*/scripts/autosnap replicate'; then
+  { crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -v -e '&name;/scripts/auto' -e '^# &name; scheduled' -e '^# &name; runs'; cat /boot/config/plugins/&name;/*.cron; } | crontab -c /etc/cron.d -
+fi
+echo "&name; &version; installed"
+</INLINE>
+</FILE>
+
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+# The cron entries first, then any run still going (each stops between two steps, and a
+# replication takes back its half-received copy). Remote servers can no longer log in;
+# the list stays in remotes.json.
+rm -f /boot/config/plugins/&name;/&name;.cron /boot/config/plugins/&name;/sanoid.cron /boot/config/plugins/&name;/replications.cron
+/usr/local/sbin/update_cron
+[ -x &emhttp;/scripts/autosnap ] &amp;&amp; &emhttp;/scripts/autosnap remove
+rm -rf &emhttp; /var/run/snapshot-browser.stopping /var/run/snapshot-browser-*
+# Settings, schedules, remote servers (*.json) and the ssh key
+# stay on the flash for a reinstall.
+rm -f /boot/config/plugins/&name;/&name;-*.tgz
+echo "&name; removed"
+</INLINE>
+</FILE>
+</PLUGIN>

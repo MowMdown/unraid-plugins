@@ -1,0 +1,38 @@
+#!/usr/bin/php -q
+<?php
+// snapshot-browser-task <request> nchan
+// Runs a task of the engine that a page started with Unraid's openPlugin(), and shows what it says in its window.
+$docroot = '/usr/local/emhttp'; // publish.php needs it
+require_once "$docroot/webGui/include/publish.php";
+// The window inserts what it gets as HTML, and file names end up in it.
+function printToTask($text) { publish('plugins', htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), 1, false); }
+
+$process = proc_open([__DIR__.'/autosnap', 'task', $argv[1] ?? ''], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['redirect', 1]], $pipes);
+if ($process) {
+  // Abort in the window ends this script: the engine then undoes what it began.
+  if (function_exists('pcntl_async_signals')) {
+    pcntl_async_signals(true);
+    foreach ([SIGTERM, SIGINT, SIGHUP] as $signal) pcntl_signal($signal, fn() => proc_terminate($process));
+  }
+  $output = '';
+  $isProgressShown = false; // in the last line
+  while (!feof($pipes[1])) {
+    // Not straight to fread: that would hold the signal up until there is output.
+    $readyPipes = [$pipes[1]];
+    $noPipes = null;
+    if (!@stream_select($readyPipes, $noPipes, $noPipes, 1)) continue;
+    $output .= fread($pipes[1], 8192);
+    // The window puts a text ending in \r over its last line, so only what follows progress is sent that way.
+    while (preg_match('/^[^\r\n]*(\r\n|\r|\n)/', $output, $match)) {
+      if (trim($match[0]) !== '') printToTask(rtrim($match[0], "\r\n").($isProgressShown ? "\r" : "\n"));
+      if ($match[1] !== "\r") $isProgressShown = false;
+      elseif (trim($match[0]) !== '') $isProgressShown = true;
+      $output = substr($output, strlen($match[0]));
+    }
+  }
+  if ($output !== '') printToTask("$output\n");
+}
+$exitCode = $process ? proc_close($process) : 1;
+if ($exitCode) printToTask('_ERROR_');
+printToTask('_DONE_');
+exit($exitCode ? 1 : 0);

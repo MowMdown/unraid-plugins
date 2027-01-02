@@ -1,0 +1,179 @@
+/* The pool tables (include/pool-tab.php). */
+#sb-root {
+  overflow-x: auto;
+}
+#sb-root .sb-bar {
+  margin: 10px 0;
+}
+#sb-root .sb-bar + .sb-table + .sb-bar {
+  margin: 16px 0;
+}
+#sb-root label.sb-destr,
+#sb-root label.sb-fold {
+  margin-left: 16px;
+  cursor: pointer;
+}
+#sb-root label.sb-destr.on {
+  color: #d44;
+  font-weight: bold;
+}
+
+/* Fixed columns, so the tables of all pools line up. Name and Snapshots get
+   their width from pools.js. */
+.sb-table {
+  table-layout: fixed;
+  min-width: 1019px;
+}
+.sb-table col.c-cb {
+  width: 32px;
+}
+.sb-table col.c-repl {
+  width: 170px;
+}
+.sb-table col.c-int {
+  width: 75px;
+}
+.sb-table col.c-fs {
+  width: 85px;
+}
+.sb-table col.c-type {
+  width: 90px;
+}
+.sb-table col.c-used {
+  width: 80px;
+}
+.sb-table col.c-snaps {
+  width: 85px;
+}
+.sb-table col.c-created {
+  width: 170px;
+}
+.sb-table col.c-act {
+  width: 172px;
+}
+
+.sb-table .sb-toggle {
+  cursor: pointer;
+}
+.sb-table tbody td:nth-child(2) {
+  white-space: nowrap;
+}
+.sb-table td.sb-cb {
+  width: 24px;
+  padding-right: 0;
+}
+.sb-table tr.sb-ghost td:nth-child(2) {
+  font-style: italic;
+  opacity: 0.6;
+}
+.sb-table .sb-dir {
+  margin-left: 8px;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+.sb-table td.sb-repl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-table td.sb-repl .sb-dir {
+  margin-left: 0;
+}
+.sb-table .sb-base {
+  color: #486dba;
+}
+.sb-table .sb-held {
+  color: #e68a00;
+}
+
+/* Every row is as high, with a policy or without, and all in it is centered:
+   Unraid's own spacing would move the checkboxes. The number of snapshots is
+   in the middle, or on top of what the policy keeps. */
+#sb-root .sb-table tbody td {
+  box-sizing: border-box;
+  height: 29px;
+  padding-top: 0;
+  padding-bottom: 0;
+  vertical-align: middle;
+}
+#sb-root .sb-table td.sb-cb input {
+  display: block;
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.sb-table .sb-count,
+.sb-table .sb-policy {
+  display: block;
+  line-height: 14px;
+  white-space: nowrap;
+}
+.sb-table .sb-policy {
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 12px;
+  text-overflow: ellipsis;
+  opacity: 0.65;
+}
+.sb-table .sb-most {
+  opacity: 0.65;
+}
+.sb-table .sb-policy.sb-off {
+  opacity: 0.35;
+}
+.sb-table .sb-probe {
+  position: absolute;
+  visibility: hidden;
+}
+
+/* Actions are icons, named on hover, so they fit on one line: a slot for each
+   (SLOTS in pool-table.js), as wide as its icon, so the gaps you see between
+   them are equal. The column has room for all of them, also those only there in
+   Destructive mode. */
+.sb-table td.sb-act {
+  line-height: 1;
+  white-space: nowrap;
+  overflow: visible;
+}
+.sb-table td.sb-act span {
+  display: inline-block;
+  width: 1.1em;
+  margin-right: 0.7em;
+  font-size: 1.25em;
+  line-height: 1;
+  text-align: center;
+  vertical-align: top;
+}
+.sb-table td.sb-act span:nth-child(3) {
+  width: 1em;
+}
+.sb-table td.sb-act span:nth-child(4) {
+  width: 0.95em;
+}
+.sb-table td.sb-act span:nth-child(5) {
+  width: 0.8em;
+}
+.sb-table td.sb-act span:last-child {
+  width: 0.9em;
+  margin-right: 0;
+}
+.sb-table td.sb-act a {
+  cursor: pointer;
+  text-decoration: none;
+}
+.sb-table td.sb-act a i {
+  display: inline-block;
+}
+.sb-table td.sb-act a.sb-held {
+  color: #e68a00;
+}
+.sb-table td.sb-act a.sb-danger {
+  color: #d44;
+}
+.sb-table td.sb-act a.sb-blocked {
+  color: #888;
+  opacity: 0.5;
+}
+/* Not held: the pin lies tilted, like the pencil; held, it stands up. */
+.sb-table td.sb-act a[data-a='hold'] i {
+  transform: rotate(45deg);
+}

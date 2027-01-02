@@ -1,0 +1,5 @@
+#!/bin/bash
+# Array stopping: no new runs start and the running ones stop now, so the pools are free to unmount.
+# Waits at most 20 seconds, then kills what is left.
+/usr/local/emhttp/plugins/snapshot-browser/scripts/autosnap stop
+exit 0

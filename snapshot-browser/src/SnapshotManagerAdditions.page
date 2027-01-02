@@ -1,0 +1,35 @@
+Menu="Buttons:198"
+Link="nav-user"
+---
+<?php
+// Additions to Unraid's own pages: the footer on all of them, the file browser, and on Main a line under each
+// pool and the array that opens its snapshots.
+require_once '/usr/local/emhttp/plugins/snapshot-browser/include/assets.php';
+$sbPagePath = strtok($_SERVER['REQUEST_URI'], '?');
+if (substr($sbPagePath, -7) == '/Browse'):
+  sbLoadAssets('dialogs', 'browse-history', 'browse');
+elseif ($sbPagePath == '/Main'):
+// Nothing is read from a pool until its line is opened: this is what Unraid has in $disks and $display.
+$sbSettings = @json_decode(@file_get_contents('/boot/config/plugins/snapshot-browser/settings.json'), true);
+$sbMain = ['pools' => [], 'disks' => [], 'display' => []];
+$sbDisks = ($sbSettings['main'] ?? true) ? $disks ?? [] : [];
+foreach ($sbDisks as $sbDisk) {
+  $sbFs = preg_replace('/^luks:/', '', $sbDisk['fsType'] ?? '');
+  $sbGroup = ['Cache' => 'pools', 'Data' => 'disks'][$sbDisk['type'] ?? ''] ?? null;
+  // A subpool (<pool>~special...) is part of its pool.
+  if ($sbGroup && strpos($sbDisk['name'], '~') === false
+      && ($sbDisk['fsStatus'] ?? '') == 'Mounted' && in_array($sbFs, ['btrfs', 'zfs']))
+    $sbMain[$sbGroup][$sbDisk['name']] = $sbFs;
+}
+foreach (['text', 'warning', 'critical'] as $sbField) $sbMain['display'][$sbField] = (int)($display[$sbField] ?? 0);
+if ($sbMain['pools'] || $sbMain['disks']):
+?>
+<script>
+window.sbMain = <?=json_encode($sbMain, JSON_HEX_TAG)?>;
+</script>
+<?php
+  sbLoadAssets('dialogs', 'pool-table', 'pool-actions', 'main');
+endif;
+endif;
+?>
+<script src="<?autov('/plugins/snapshot-browser/javascript/footer.js')?>" data-now="<?=time()?>"></script>

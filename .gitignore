@@ -1,0 +1,6 @@
+*.tgz
+.DS_Store
+Thumbs.db
+*/src/VERSION
+*/src/LICENSE
+snapshot-browser/src/scripts/autosnap

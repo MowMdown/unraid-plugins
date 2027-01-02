@@ -1,0 +1,334 @@
+<?xml version="1.0" standalone="yes"?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name      "snapshot-browser">
+<!ENTITY author    "mowmdown">
+<!ENTITY version   "2026.12.23c">
+<!ENTITY md5       "88c0f3d2aea866c0f41363c7ce7b2c47">
+<!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
+<!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&pluginURL;" support="https://forums.unraid.net/topic/201646-plugin-snapshot-browser-zfs-btrfs-snapshots-subvolumes-and-datasets/" icon="camera" min="7.0.0">
+
+<CHANGES>
+###&version;
+- Replication: checking whether a sent snapshot is held can no longer miss the hold
+- lint.sh runs through every plugin with the bash of macOS too
+- The plugin now runs sanoid itself, if it is installed and a pool is set to it in Policy Engine, so it needs no script or cron job of its own. What it takes and prunes shows in the Schedules log
+- Policy Engine has a Cron schedule field for it (every 15 minutes unless you change it), checked as you type. Leave it empty to run sanoid yourself
+- Preview in Policy Engine shows what sanoid would take and delete now, without doing it
+- Click the path of sanoid.conf to browse for the file
+- A sanoid.conf that also covers a pool managed by snapshot-browser is refused, so the two never prune the same snapshots
+- Schedules of a pool managed by sanoid show sanoid as their policy
+- Schedules tab: the new Policy Engine section leaves a zfs pool's snapshots to sanoid, which you install and run yourself. This plugin's snapshot schedules then skip that pool, so the two never prune the same snapshots
+- The Snapshots column shows what sanoid.conf keeps on those pools, and Edit in Policy Engine opens that file. It is saved only if sanoid could read it
+- Scheduled replication still runs on those pools: it sends sanoid's snapshots, and holds the one the next send builds on so sanoid can't delete it
+- On zfs, scheduled snapshots are now named as sanoid does (autosnap_2026-12-23_19:00:00_hourly). Ones with the old short names still count and are pruned as before; btrfs names stay the same
+- Schedules read the time of sanoid's snapshots from zfs, as their names can be in UTC
+
+###2026.12.23b
+- Added: coming from sanoid, its snapshots count as the plugin's own, now also those it names _frequently: a schedule goes on from them and prunes them by its policy. Turn sanoid off first
+- Added: syncoid's snapshots show as Syncoid in the Interval column. No schedule sends or deletes them
+- snapshot-browser: remove leftovers of early versions
+- Main page: the link to the Snapshot Browser no longer adds the pool to the address, as that page lists them all
+- Changed: sending a snapshot has the crossed arrows as its icon, so it no longer looks like Replicate, and Create here has a plus
+- Changed: the tooltips of Hold and Release are shorter
+- Added: on the Diff tab you pick a date and then one of its snapshots, for From and To, so two of the same day can be compared too. As before, From starts at the first of its day and To at the last
+- Added: Hold (the pin) works on btrfs snapshots too. btrfs has no holds of its own, so the snapshot is renamed from autosnap_... to hold_... and shows in orange. Schedules, Prune and Delete leave it alone until you release it, and it takes none of the policy's counts. Release gives the old name back, and the schedule then prunes it as any other
+- Main page: the rows have the same icons as in the Snapshot Browser: Replicate, Rename and, on zfs snapshots, Hold are there too
+- A grayed out subvolume or dataset, of which a pool only has snapshots, now has Create here (it was called Restore), with a new icon. It makes a writable copy from one of them, as before
+- Main page: it is there too, next to Browse
+- Revert has a new icon
+- Added: Add Dataset (btrfs: Add Subvolume) on the Main page, beside each pool's line once it is open, and beside the array's line, where you pick the disk. An array with both btrfs and zfs disks has one Add Dataset/Subvol button
+- Changed: the Add button of the Snapshot Browser and the pool tabs says what it adds: +Add Dataset, +Add Subvolume or, with both kinds of pools, +Add Dataset/Subvol. Its list of pools then shows which is which
+- Fixed: a dataset or subvolume you add belongs to nobody:users with permissions 777, as Unraid's shares do. Before, it belonged to root and SMB users couldn't write to it
+- Main page: a line below the array lists its btrfs and zfs disks, each with its subvolumes or datasets and their snapshots. A disk is only read when you open it
+- Main page: a line under each pool's disks opens its subvolumes or datasets and their snapshots, with Browse and Snapshot. It starts collapsed, and nothing is read from a pool until you open it
+- Show folders, Relative and Destructive mode count there too: folders have Convert, and Destructive mode adds Delete, Rollback and Revert
+- Used and Free show there as bars or text, in line with the pool's own; Free counts a dataset's or subvolume's quota (btrfs: with quotas on)
+- Show on Main, above the Snapshot Browser's table, turns it off
+- Show folders is remembered in your browser
+- Convert has a magic wand icon, so it no longer looks like a subvolume or dataset
+
+###2026.12.23a
+- Rebuild, no changes
+
+###2026.12.23
+- Changed: the plugin's support link opens its thread on the Unraid forum, no longer GitHub issues
+- Added: under the number of snapshots, the Snapshots column shows what the policy of the snapshot schedule keeps: 24H 7D 4W 3M is 24 hourly, 7 daily, 4 weekly and 3 monthly (F frequent, Y yearly). Dimmed when the schedule is off; the tooltip names the policy
+- Changed: the icons in the Actions column are closer together, and the column is narrower
+- Fixed: every row of the table is as high, and the checkboxes and icons are centered in it
+- Added: a file's History and Restore also list its versions from before it was renamed or moved, with the name it had then. History shows each rename under the version it led to, as "renamed: old -&gt; new" or "moved from: folder". Works for a folder in Restore too
+- Changed: History only looks at snapshots on the pool the file is on. Restore still offers copies on other btrfs pools
+- Changed: older versions and deleted files show just the snapshot name in the brackets
+- Changed: the Diff page says Modified instead of Changed
+- Changed: ticking a subvolume or dataset ticks all its snapshots too, not the subvolumes or datasets inside it nor their snapshots. Untick a snapshot to keep it
+- Changed: Prune deletes only snapshots that are ticked. One taken after you ticked its subvolume or dataset is not
+- Fixed: the select all box in the table's heading only ticked one pool when several were listed
+- Fixed: scheduled replication starts once the scheduled snapshots are taken, not in the same minute. A long send still never holds up snapshots.
+- Fixed: a snapshot pruned while it waits to be sent is skipped, instead of failing the whole replication. The log says which.
+- Changed: a subvolume or dataset with only snapshots on a pool says "not on this pool" in the file browser, with a tooltip that explains it on both pages. Before, one deleted here (btrfs) said it was received from another pool
+- Fixed: the Snapshot Browser shows such a deleted subvolume as Deleted, no longer as Received, nor as coming from a pool it was sent to
+
+###2026.12.22b
+- Fixed: on btrfs, once a subvolume was made from a snapshot (Restore, Rollback), every snapshot taken of it afterwards showed Fast forward, which saves nothing. Those show Roll back now, which saves the current version first
+- Added: a btrfs rollback saves what the subvolume was as a snapshot, rollback_&lt;time&gt;, which schedules never prune. Fast forward to it undoes the rollback. Fast forward itself saves nothing
+- Changed: a zfs rollback keeps the version before as &lt;name&gt;_rollback_&lt;time&gt;, not mounted. Revert puts it back and deletes the rolled back version with the snapshots taken since. One rollback at a time: revert it, or delete that one to keep it, before the next
+- Changed: recursive schedules leave out what a zfs rollback keeps
+- Changed: Convert keeps the old folder as .&lt;name&gt;.old-&lt;time&gt;
+- Changed: the rollback and revert popups are shorter and say what happens to the current version
+- Added: View snapshots in the file browser has a Date picker
+- Fixed: a manual_ or rollback_ snapshot received from another pool or server goes by the time in its name, not by when it arrived
+- Changed: Restore Snapshot on the Remote tab restores a snapshot, restores a copy next to the live one, or only fetches it. It no longer rolls back or fast forwards live data
+- Changed: on zfs each snapshot fetched from a remote server is a dataset of its own, &lt;name&gt;_&lt;snapshot&gt;, not mounted, to restore from
+- Changed: Receive on (Remote tab, Accept from) is a dropdown of checkboxes, so many pools or disks no longer make the page long
+- Fixed: a scheduled replication said "1 sent" however many snapshots went. The log now lists each snapshot sent, and it and Last run count those
+
+###2026.12.22a
+- Fixed: the gaps between the icons in the Actions column are equal. They grew to the right, as the icons differ in width
+- Added: a server says in its syslog what other servers ask of it, and why: "snapshot-browser: tower: refresh snapshots", a check before pruning, a copy received, sent back or pruned
+- Changed: opening a page no longer logs in to the remote servers. The Replication column goes by their last answer; Refresh asks them again, as does the first page opened after a replication or a change to the servers sent to
+- Changed: everything asked of a remote server (opening the pages, the check before pruning, replication, restores) goes over one SSH login, which stays open until 10 minutes after the last request. Its syslog no longer fills with logins
+- Changed: "Paired servers" is called "Remote Servers" everywhere
+
+###2026.12.22
+- Fixed: the icons in the Actions column line up. Each action has a place of its own on every row, evenly spaced, left empty where it doesn't apply, and the column has room for all of them, those of Destructive mode included
+- Fixed: what was received from a paired server didn't show in the file browser. It is there now as &lt;server&gt;/&lt;name&gt;, with the restore arrow, and says which server and pool it came from
+- Changed: a subvolume or dataset to restore is only listed on the pools that have snapshots of it. Copies on another pool alone no longer make it show up here
+- Fixed: a received subvolume inside another one could not be restored once the outer one had been
+- Added: Download on the Diff page saves a file from either snapshot to your computer
+- Added: Replace on the Diff page has the "Take a snapshot first" box too, ticked by default
+- Changed: the download arrow only ever means a download. Restore is the looping arrow everywhere
+- Removed: the Diff icon on snapshot rows. The Diff page does it, and now lists snapshots taken since it was opened
+- Fixed: stopping the array during a replication could hang until the whole send was done. Everything the plugin has running is now stopped right away, converts and restores included, and killed after 20 seconds at most
+- Fixed: zfs replication to a paired server failed with "destination has been modified" ever after when the connection dropped just as a snapshot arrived. The next replication now puts that right by itself
+- Fixed: a subvolume with others inside couldn't be replicated to a paired server once one of those had been
+- Fixed: the Restore popup showed a folder as unchanged, with no Replace, when only something deeper inside it had changed
+- Fixed: rollback popups name the copy that is kept as it is really called (.&lt;name&gt;.prev at the top of a pool)
+- A connection lost during a replication says so in the log
+- Fixed: when a server lost power up to about half a minute after a btrfs copy arrived, the copy could come back with empty files and still count as complete, so later replications built on it. A copy now counts only once its files are on disk. This applies to replication between pools, to a paired server and to restores
+- A copy that was still arriving when the power went is deleted when the array starts, and sent again by the next replication
+- If a server that receives btrfs copies lost power like that while running an earlier version, delete those copies there and replicate again
+- Internal: pages are markup only, with their JavaScript in javascript/ and styles in styles/. The include files and scripts are split by subject and the parts they shared are in one place. The README has a table of what is where
+- Added: Replace current has a "Take a snapshot first" box, ticked by default, so what is replaced can be brought back. When the snapshot fails, nothing is replaced
+- Restoring something deleted no longer says it replaces what is there now
+- A paired server that is off no longer holds up pruning here. zfs holds the last autosnap sent to it (tag snapshot-browser:&lt;server&gt;/&lt;pool&gt;) until the next one is sent, so it can carry on from there however long it was off. The lock by the snapshot's name releases it
+- When no shared snapshot is left, the next replication sends a full copy by itself. On zfs the old copy on the server is renamed beside it, never deleted
+- Added: Replicate on a snapshot's row sends that one, manual ones included. Schedules never prune it on the target
+- Changed: a snapshot schedule that is turned off never makes replication delete anything. Without any schedule the source still keeps only the newest autosnap sent, and removing the schedule of something that is replicated now warns about that
+- Changed: the Hold action's tag is now snapshot-browser:manual. Older holds still count, and holds put on by anything else are left alone
+- Replication to a paired server compares the snapshots on both servers by zfs guid or btrfs uuid, not by name, to find the one to build on. Renaming one no longer matters
+- remote-bases.json is gone: the shared snapshots are always read from the servers, so deleted or renamed ones can't put it out of step
+- zfs: a clear message when the copy on the server can't take changes any more
+- Paired servers must both run this version
+- Fixed: file history, Restore lists and the day groups sort snapshots by when they were taken, not by when a received copy arrived
+- Changed: a file's History shows one row per version that differs from the file now (by size and modified time), not one per snapshot. The Restore popup still lists every snapshot
+
+###2026.12.21c
+- Fixed: with one recursive snapshot schedule under another, both pruned the children they shared, down to the lower keep count. Each subvolume or dataset now goes by one schedule: its own, else the nearest recursive one above it
+- Changed: a schedule that is off counts too, and leaves what it covers alone, neither snapshotted nor pruned. To have the schedule above cover it, delete the one that is off
+
+###2026.12.21b
+- Fixed: after a zfs rollback or revert (since 2026.12.18) the dataset was left at canmount=noauto and did not mount at the next array start. If you did one, run: zfs set canmount=on &lt;pool&gt;/&lt;dataset&gt;
+- Fixed: a recursive snapshot schedule could snapshot and prune subvolumes and datasets that have a schedule of their own
+- Fixed: rollback and revert of an unmounted zfs dataset; Preview and Run now for paired servers and Unassigned Devices drives; one unreadable pool no longer breaks the Schedules tab
+- Diff tab: what changed between two dates, or up to now, with restore from either side
+- Paired-server restores: a copy next to it, roll back or fast forward, restore, or only fetch; zfs never receives into a live dataset
+- Restores are made under a hidden name and moved into place once complete; copies are named .restore, and what a rollback or convert replaces .prev
+- Folders a restore has to recreate get their owner and permissions back
+- Free space check before a first full replication (turns btrfs quotas on for the source pool)
+- Relative view (btrfs), Auto-refresh, and Replicate lists what paired servers offer now
+- snapmgr support removed
+
+###2026.12.21a
+- Rebuild, no changes
+
+###2026.12.21
+- Remote tab: Restore from paired servers lists each server sent to, with a Restore Snapshot popup (source, date, snapshot, pool to restore to); the replication base is marked
+- The newest copy received from a paired server shows as the replication base on the receiving server too
+- Replication column: a paired server shows by name (&lt;- tower, -&gt; backup), the full server:pool/path in the tooltip
+- Remote tab: one Paired servers list (key, host, SSH port); Send to and Accept from pick from it, each section with its own Apply and Reset
+- A paired server is named by its key (snapshot-browser@&lt;hostname&gt;); this server's own key is refused
+- Copies from a paired server land under its name: btrfs .snapshots/&lt;server&gt;/&lt;rel&gt;, zfs &lt;pool&gt;/&lt;server&gt;/&lt;rel&gt; (parents unmounted)
+- Replication column: &lt;- server:pool/rel on received copies, -&gt; server:pool/rel on the newest snapshot sent to a paired server
+- snapshot-browser: replication to paired Unraid servers over SSH
+- Fresh install now adds the cron entries itself; update_cron skipped them
+
+###2026.12.19
+- snapshot-browser: show a deleted entry that sorts first in its list
+- Convert shows one progress bar instead of every copied file, which stalled the page
+- Convert keeps the old folder as .name_old, so Unraid makes no share of it
+- snapshot-browser: no Browse on a received row with copies only on another pool
+
+###2026.12.18
+- snapshot-browser: Revert (was Swap back), also in the file browser's Action menu
+- snapshot-browser: step-by-step Convert output in the task window
+- snapshot-browser: fix Run now script paths after the actions split
+- zfs rollback keeps newer snapshots: the old data stays as &lt;name&gt;_prev_&lt;stamp&gt;, with Swap back and Delete
+- Convert plain folders into subvolumes/datasets (Show folders toggle), old folder kept as &lt;name&gt;_old
+- Warn before rollback/convert when containers, VMs or open files use it, or hardlinks would break
+- Type the name to delete a subvolume or dataset
+- Backend split by job into include/actions/*.php
+- snapshot-browser: call the Settings page Snapshot Browser
+
+###2026.12.17d
+- snapshot-browser: clean-incomplete: plain if for the mount check (SC2015)
+- Replication and restores from another pool keep each snapshot's name on the receiving pool, as btrfs and zfs receive it (no replicate_ rename). The target's Prune policy finds copies by their received flag, and a snapshot schedule never prunes received copies.
+- A btrfs copy is marked (.snapshots/&lt;rel&gt;/.&lt;name&gt;.receiving) while it is received; clean-incomplete deletes only a marked copy that is still writable, and nothing unmarked (before, any writable autosnap_, replicate_ or repl_ snapshot).
+- Restores from another pool hold the receive lock, so cleanup never deletes one mid-receive.
+- CA overview lists the main features, scheduled pruning and replication, rollback and the array-start cleanup.
+
+###2026.12.17c
+- snapshot-browser: list snapshots in the order they were taken
+
+###2026.12.17b
+- snapshot-browser: restore and roll back from a copy on another pool by its name there
+
+###2026.12.17a
+- snapshot-browser: load the Browse additions only on Browse pages
+- snapshot-browser: escape file names and keep restores inside the snapshot
+
+###2026.12.17
+- snapshot-browser: snapshot count without the +N of copies on other pools
+- snapshot-browser: one refresh path on the Browse page
+- The task watcher finds its task by command (unique arguments), then by title; it also refreshes when a seen task leaves the list, and stops after 30 s if the task never shows up.
+- The loading logo is hidden only when we showed it, so Unraid's own list redraw keeps its spinner.
+- Browse page: restores, rollbacks and replications redraw the list as soon as their task finishes, without Dismiss or F5; Unraid's own file actions fetch history again, so a deleted file shows as history.
+- Unraid's loading logo shows while a request waits (sleeping disks); popups close on confirm so it isn't hidden.
+- Snapshot picker popups center the way Unraid 7 centers dialogs.
+- Rollback no longer calls a rollback "Fast-forwarded" when its source snapshot is not in the list; download names drop line breaks.
+- build.sh: feed grep -q with &lt;&lt;&lt; instead of a pipe (ShellCheck SC2337).
+- snapshot-browser: restore cron entry on array start if the live crontab lost it
+
+###2026.12.16e
+- Replication sends the source's autosnaps as replicate_ copies with the same _h/_d/_w marker (manual snapshots are skipped)
+- Target keeps a Prune policy: Mirror source, or a retention policy
+- Quiet moved from retention policies to each snapshot schedule
+- Delete is grayed out while snapshots or other subvolumes/datasets are inside
+- Schedules page: Enable/Send interval/Prune policy columns, headed Add rows, more padding, policies below replication
+
+###2026.12.16d
+- Received subvolumes restore with a download icon; the circle is only for deleted items
+- Restore list: Pool column, labels beside the Source and Date pickers
+- Replace current for every file version, in red; Roll back and Fast forward menu icons red
+
+###2026.12.16c
+- Quiet option on retention policies and replication schedules: scheduled runs skip a pool while its hard drives are spun down, and catch up once awake
+- Snapshots are grouped by day, each day expands on its own
+- New Interval column (Hourly, Daily...) and Replication column next to Name
+- Replication base shown as a blue name with a link icon
+- Pool rows count every snapshot on the pool
+
+###2026.12.16b
+- Roll back and Restore always show Source, listing every other pool's snapshots of the subvolume, also ones this pool has
+- Picking another pool's copy of a snapshot this pool also has receives it whole, as &lt;name&gt;_&lt;pool&gt;
+- btrfs copies are found by subvolume name and received snapshots, with no tag file
+
+###2026.12.16a
+- Restore, History and Roll back also offer the copies replicated to other pools (btrfs). A copy picked there is received back first, as a task, incrementally from a snapshot both pools share when there is one.
+- A subvolume or dataset deleted here, with copies left on another pool, shows as a gray row with Restore (zfs: received as a new dataset). btrfs replication now tags its copies with the source pool for this.
+- Roll back and Restore pick a snapshot by Source, Date, then name. Dates come from when each snapshot was made, not its name.
+- New snapshot names use YYYYMMDD-HHMMSS and short periods (f, h, d, w, m, y): autosnap_20261216-150001_h, replicate_20261216-150001 (was repl_), manual_20261216-150001. Older names (YYYY-MM-DD_HH-MM-SS, _hourly, repl_) still count everywhere: replication bases, incrementals and pruning.
+- Replicate popup: three lines, and targets shown as /mnt/&lt;pool&gt;/.
+- File browser: no Restore on a whole live subvolume or dataset (it only errored).
+- btrfs: Delete no longer asks to delete the snapshots first; they stay in .snapshots to restore from. Nested subvolumes still stop it, and zfs keeps the guard.
+
+###2026.12.16
+- Snapshot Manager (Settings → User Utilities): every btrfs/zfs pool and drive in one tree, Docker image layers hidden
+- Scheduled snapshots with retention policies, and scheduled replication that prunes both ends
+- Schedules page: each section applies on its own; the log has its own tab
+- Destructive mode: Delete, Rollback, and Fast forward after a btrfs restore
+- zfs Hold and Release: held snapshots are never deleted
+- File browser: Take snapshot, Replicate, Roll back and Fast forward in the Action menu
+- File browser: deleted and received items in name order, Restore before the name; .snapshots rows hidden
+- Snapshot dialog: name hint and checkboxes
+- Stopping the array no longer waits on running snapshot or replication jobs
+
+###2026.12.15a
+- File browser: a deleted folder in history opens its copy in the snapshot
+- File browser: keep the path above the list in folders that are only in history
+- Restore received subvolumes and datasets from the pool tab and file browser
+- Pool tab: list received snapshots, show where repl_ snapshots went, keep replication bases on Prune
+- Replicate: tag received zfs datasets with their source
+
+###2026.12.15
+- Lay the repo out for several plugins
+- Move snapshot-browser into its own folder
+- Pool tab: start with .snapshots open, its folders collapsed
+- Pool tab: start with the tree collapsed
+- Lint and release from GitHub Actions on merge to main
+- File browser: pool root's .snapshots opens .snapshots/.root
+- File browser: .snapshots rows italic only, not grayed
+- File browser: gray .snapshots row inside btrfs subvolumes too
+- Pool tab: size the Name column for the widest snapshot row
+- Pool tab: no collapse toggle on the pool row
+- Name the pool tab Datasets on zfs pools, Subvolumes on btrfs
+- Show a lock next to read-only datasets, subvolumes and snapshots
+- Subvolumes tab: Snapshot and Prune buttons for the selection
+- Subvolumes tab: select snapshots with checkboxes and delete them together
+- Give new .snapshots folders their subvolume's owner and mode
+- File browser: label the zfs snapshot row .snapshots
+- File browser: camera icon on the btrfs .snapshots row
+- File browser: gray out snapshot locations, add .zfs/snapshot row
+- List btrfs snapshots under .snapshots instead of their subvolume
+- Show btrfs sizes from qgroups, with a button to turn quotas on
+- Move plugin sources from plugin/ to src/
+
+###2026.12.14
+- Remove a deleted subvolume's empty .snapshots folder
+- Release 2026.12.14
+- Show tab errors that a closing popup hid; accept pool-prefixed names
+- Add Community Applications profile, template and icon
+- Release 2026.12.14
+- snapshot-browser: pool Subvolumes tab, file browser history and restore
+</CHANGES>
+
+<FILE Name="/boot/config/plugins/&name;/&name;-&version;.tgz">
+<URL>&gitURL;/releases/download/&name;-&version;/&name;-&version;.tgz</URL>
+<MD5>&md5;</MD5>
+</FILE>
+
+<FILE Run="/bin/bash">
+<INLINE>
+rm -rf &emhttp;
+mkdir -p &emhttp;
+tar -C &emhttp; -xzf /boot/config/plugins/&name;/&name;-&version;.tgz
+chmod +x &emhttp;/scripts/* &emhttp;/event/*
+find /boot/config/plugins/&name; -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete
+# Remote servers allowed to send here (Remote tab) into authorized_keys.
+&emhttp;/scripts/remote-keys
+# Scheduled snapshots, then replications: one check every 15 minutes (see the
+# Schedules tab). Replication goes on in the background: cron skips a line
+# whose last run is still going, and a long send must not hold up snapshots.
+echo '# snapshot-browser scheduled snapshots
+*/15 * * * * &emhttp;/scripts/autosnap --quiet &gt;/dev/null 2&gt;&amp;1; &emhttp;/scripts/autorepl --quiet &gt;/dev/null 2&gt;&amp;1 &amp;' &gt; /boot/config/plugins/&name;/&name;.cron
+# And the line that runs sanoid, if a pool is left to it (sanoid.cron).
+&emhttp;/scripts/autosanoid --cron-file
+/usr/local/sbin/update_cron
+# A fresh install is not in /var/log/plugins yet, so update_cron leaves
+# our .cron out: add it to the live crontab ourselves, in place of the two
+# lines an older version may have left there.
+if ! crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -q '&name;/scripts/autosnap.*/scripts/autorepl'; then
+  { crontab -c /etc/cron.d -l 2&gt;/dev/null | grep -v -e '&name;/scripts/auto' -e '^# &name; scheduled' -e '^# &name; runs'; cat /boot/config/plugins/&name;/*.cron; } | crontab -c /etc/cron.d -
+fi
+echo "&name; &version; installed"
+</INLINE>
+</FILE>
+
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+# Stop the cron entry first, then any run still going (autosnap stops
+# between steps, replication takes back its half-received copy).
+rm -f /boot/config/plugins/&name;/&name;.cron /boot/config/plugins/&name;/sanoid.cron
+/usr/local/sbin/update_cron
+[ -x &emhttp;/scripts/stop-runs ] &amp;&amp; &emhttp;/scripts/stop-runs 20
+# Remote servers can no longer log in; the list stays in remotes.json.
+[ -x &emhttp;/scripts/remote-keys ] &amp;&amp; &emhttp;/scripts/remote-keys --remove
+rm -rf &emhttp; /var/run/snapshot-browser.stopping /var/run/snapshot-browser-auto* /var/run/snapshot-browser-remote*
+# Settings, schedules, remote servers (*.json) and the ssh key
+# stay on the flash for a reinstall.
+rm -f /boot/config/plugins/&name;/&name;-*.tgz
+echo "&name; removed"
+</INLINE>
+</FILE>
+</PLUGIN>
