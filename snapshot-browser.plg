@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "snapshot-browser">
 <!ENTITY author    "mowmdown">
-<!ENTITY version   "2026.12.26">
-<!ENTITY md5       "e2f561818eea2f6068aa4c1f9a6eb179">
+<!ENTITY version   "2027.01.01">
+<!ENTITY md5       "e7f434e697a433e69cc4112dd3c3badc">
 <!ENTITY gitURL    "https://github.com/mowmdown/unraid-plugins">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/mowmdown/unraid-plugins/main/snapshot-browser.plg">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
@@ -12,6 +12,9 @@
 
 <CHANGES>
 ###&version;
+- License changed from MIT to GPL-3.0-only
+
+###2026.12.26
 - Added: a wrench on subvolumes and datasets for the name and properties, in Destructive mode; without it a pencil renames
 - Added: Rewrite (in the wrench) copies a zfs dataset into a new one with the properties picked, with its progress in the footer
 - Added: Swap puts the rewritten dataset in the old one's place, Revert undoes it
