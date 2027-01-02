@@ -70,3 +70,7 @@ Logs go to the syslog, tagged `wifi-ap`.
     ../build.sh wifi-ap --local # the package and .plg, not released
     go test ./...
     sudo test/integration.sh    # everything but the radio, in network namespaces
+
+## License
+
+Copyright (C) 2026 MowMdown. Licensed under the GNU General Public License, version 3 only (GPL-3.0-only); see [LICENSE](../LICENSE).

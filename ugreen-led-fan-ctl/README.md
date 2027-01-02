@@ -32,3 +32,8 @@ installed with the plugin.
 Bundles the Slackware package of i2c-tools 4.3 (GPL-2.0;
 [source](https://git.kernel.org/pub/scm/utils/i2c-tools/i2c-tools.git)) for
 `i2cget` and `i2cset`, installed only when they are missing.
+
+## License
+
+Copyright (C) 2026 MowMdown. Licensed under the GNU General Public License, version 3 only (GPL-3.0-only); see [LICENSE](../LICENSE).
+The MIT licensed parts listed above keep their own notices, and i2c-tools its own license.

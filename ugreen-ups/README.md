@@ -19,3 +19,7 @@ apcupsd. Settings → User Utilities → UGREEN UPS.
 
 NUT and apcupsd must not use the UPS at the same time: turn their UPS service
 off. Works on any Unraid server the US3000 is plugged into.
+
+## License
+
+Copyright (C) 2026 MowMdown. Licensed under the GNU General Public License, version 3 only (GPL-3.0-only); see [LICENSE](../LICENSE).
